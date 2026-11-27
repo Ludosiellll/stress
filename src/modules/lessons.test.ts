@@ -15,7 +15,7 @@ const TABLE: Readonly<Record<LessonId, readonly [string, readonly PatternId[], n
   average: ['Среднее', ['t_average'], 3, 'среднее × количество = сумма.'],
   parts: ['Части и доли', ['t_parts', 't_split'], 3, 'посчитай все части и найди одну.'],
   long_division: ['Деление в столбик', ['w_div', 'w_divdec'], 4, 'меньше делителя — в частное 0.'],
-  long_multiplication: ['Умножение в столбик', ['w_mul', 'w_muldec'], 3, 'каждую новую строку — на разряд влево.'],
+  long_multiplication: ['Умножение в столбик', ['w_mul', 'w_muldec'], 3, 'каждую новую строку сдвигай влево — под ту цифру, на которую умножаешь.'],
   chain: ['Счёт цепочкой', ['m_chain'], 3, 'слева направо, без правила «сначала умножение».'],
 };
 
