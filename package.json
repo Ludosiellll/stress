@@ -8,8 +8,9 @@
     "build": "tsc --noEmit && vite build",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
+    "test": "vitest run --project unit --project jsdom",
+    "test:coverage": "vitest run --coverage --project unit --project jsdom",
+    "test:sim": "vitest run --project sim",
     "e2e": "playwright test",
     "tauri": "tauri"
   },

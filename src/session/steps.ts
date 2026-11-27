@@ -8,6 +8,7 @@ import { condPairOf, type ConditionStats } from '../engine/reaction/conditions';
 import { LAPSE_MEDIAN_FACTOR, type Stability } from '../engine/reaction/stability';
 import { penaltyPoints } from '../engine/reaction/summary';
 import type { ReactionSummary, TrialSpec } from '../engine/reaction/types';
+import { plural } from '../engine/text';
 import type { BlockFlag, InputKey, LayoutId, ModuleId, ReactionModuleId, TableModuleId } from '../engine/types';
 import type { ParamChange } from '../modules/describe';
 import type { MemoryTrial } from '../modules/memory/generate';
@@ -17,6 +18,8 @@ import type { TimedSeriesItem } from '../modules/numseries/generate';
 import type { TableCell, TableParams, TableTaskId } from '../modules/tables/gorbov';
 import type { TableRunResult } from '../modules/tables/score';
 import type { BlockAssessment } from './assessment';
+
+export { plural };
 
 /** What the session screen shows now; the UI renders `controller.step` and reports back through the controller. */
 export type Step =
@@ -230,15 +233,6 @@ export const SERIES_KEYS_HINT = 'Цифры и Enter';
 export function saveErrorMessage(e: unknown): string {
   const detail = e instanceof Error ? e.message : String(e);
   return `Не удалось сохранить результаты. Они пока в памяти: не закрывай программу и повтори сохранение. Ошибка: ${detail}`;
-}
-
-/** Russian noun form for n: plural(n, 'задача', 'задачи', 'задач'). */
-export function plural(n: number, one: string, few: string, many: string): string {
-  const d = n % 10;
-  const dd = n % 100;
-  if (d === 1 && dd !== 11) return one;
-  if (d >= 2 && d <= 4 && (dd < 12 || dd > 14)) return few;
-  return many;
 }
 
 /** «10 минут» for whole minutes, otherwise «12 секунд». */

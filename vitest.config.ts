@@ -22,13 +22,20 @@ export default defineConfig({
       include: ['src/engine/**', 'src/modules/**'],
       exclude: ['**/*.test.ts', '**/*.test.tsx'],
       reporter: ['text', 'html'],
-      thresholds: { lines: 95, branches: 95, functions: 95, statements: 95 },
+      thresholds: {
+        lines: 95,
+        branches: 95,
+        functions: 95,
+        statements: 95,
+        'src/engine/**': { lines: 100, branches: 100, functions: 100, statements: 100 },
+        'src/modules/**': { lines: 100, branches: 100, functions: 100, statements: 100 },
+      },
     },
     projects: [
       {
         extends: true,
         test: {
-          name: 'node',
+          name: 'unit',
           environment: 'node',
           include: [
             'src/engine/**/*.test.ts',
@@ -36,7 +43,6 @@ export default defineConfig({
             'src/session/**/*.test.ts',
             'src/data/**/*.test.ts',
             'src/runtime/**/*.test.ts',
-            'tests/sim/**/*.test.ts',
           ],
           exclude: domTests,
         },
@@ -48,6 +54,15 @@ export default defineConfig({
           environment: 'jsdom',
           include: domTests,
           setupFiles: ['src/testing/setupDom.ts'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'sim',
+          environment: 'node',
+          include: ['tests/sim/**/*.test.ts'],
+          testTimeout: 120_000,
         },
       },
     ],

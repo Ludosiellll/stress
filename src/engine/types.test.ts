@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ALL_PATTERN_IDS,
+  isLogicExerciseId,
+  isModuleId,
+  isPatternId,
+  LESSON_IDS,
+  LOGIC_EXERCISE_IDS,
+  MODULE_IDS,
+  NUMERIC_EXERCISES,
+  PATTERN_IDS,
+  patternOwner,
+  SET_SIZE,
+  VERBAL_EXERCISES,
+  type FamilyId,
+  type PatternId,
+} from './types';
+
+// The compiler demands every family here and nothing else: the runtime list of the 14 FamilyId values.
+const FAMILY_FLAGS: Record<FamilyId, true> = {
+  arith: true,
+  geom: true,
+  second: true,
+  alt: true,
+  fib: true,
+  linrec: true,
+  powers: true,
+  opcycle: true,
+  letters: true,
+  addsub: true,
+  primes: true,
+  powstep: true,
+  twostep: true,
+  digitsum: true,
+};
+const FAMILIES = Object.keys(FAMILY_FLAGS);
+
+describe('logic exercise ids', () => {
+  it('lists the nine exercises in the order of the spec', () => {
+    expect(LOGIC_EXERCISE_IDS).toEqual(['mental', 'written', 'percent', 'problems', 'numseries', 'words', 'proverbs', 'inference', 'details']);
+    expect(NUMERIC_EXERCISES).toEqual(['written', 'percent', 'problems', 'numseries']);
+    expect(VERBAL_EXERCISES).toEqual(['words', 'proverbs', 'inference', 'details']);
+  });
+
+  it('tells module ids and exercise ids apart', () => {
+    expect(isModuleId('numseries')).toBe(true);
+    expect(isLogicExerciseId('numseries')).toBe(true);
+    expect(isModuleId('mental')).toBe(false);
+    expect(isLogicExerciseId('mental')).toBe(true);
+    expect(isLogicExerciseId('pzmr')).toBe(false);
+    expect(isLogicExerciseId('mock')).toBe(false);
+    for (const m of MODULE_IDS) expect(isModuleId(m)).toBe(true);
+  });
+
+  it('keeps the set sizes of the exercise table', () => {
+    expect(SET_SIZE).toEqual({ mental: 20, written: 6, percent: 10, problems: 8, numseries: 10, words: 16, proverbs: 12, inference: 12, details: 8 });
+  });
+
+  it('has twelve lessons', () => {
+    expect(LESSON_IDS).toHaveLength(12);
+    expect(new Set(LESSON_IDS).size).toBe(12);
+  });
+});
+
+describe('pattern ids', () => {
+  it('has the list lengths of the spec', () => {
+    expect(Object.keys(PATTERN_IDS)).toEqual([...LOGIC_EXERCISE_IDS, 'mock']);
+    expect(Object.values(PATTERN_IDS).map((list) => list.length)).toEqual([6, 5, 15, 17, 15, 4, 2, 5, 2, 1]);
+  });
+
+  it('lists all 72 patterns once, the lists one after another, 14 of them series families', () => {
+    expect(ALL_PATTERN_IDS).toEqual(Object.values(PATTERN_IDS).flat());
+    expect(new Set(ALL_PATTERN_IDS).size).toBe(72);
+    expect(ALL_PATTERN_IDS.filter((p) => FAMILIES.includes(p))).toHaveLength(14);
+    for (const f of FAMILIES) expect(isPatternId(f)).toBe(true);
+  });
+
+  it('knows a pattern id from any other string', () => {
+    for (const p of ALL_PATTERN_IDS) expect(isPatternId(p)).toBe(true);
+    expect(isPatternId('mental')).toBe(false);
+    expect(isPatternId('')).toBe(false);
+  });
+
+  it('gives each pattern the exercise of its list', () => {
+    expect(patternOwner('arith')).toBe('numseries');
+    expect(patternOwner('s_replace')).toBe('numseries');
+    expect(patternOwner('k_fact')).toBe('mock');
+    for (const [owner, list] of Object.entries(PATTERN_IDS)) {
+      for (const p of list) expect(patternOwner(p)).toBe(owner);
+    }
+  });
+
+  it('includes the series families in PatternId (type check)', () => {
+    const p: PatternId = 'arith' satisfies FamilyId;
+    const widen = (f: FamilyId): PatternId => f;
+    expect(widen(p as FamilyId)).toBe('arith');
+  });
+});

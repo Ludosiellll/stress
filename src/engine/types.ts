@@ -64,3 +64,89 @@ export type FamilyId =
   | 'powstep'
   | 'twostep'
   | 'digitsum';
+
+/** «Счёт и логика» (0.4.0): exercises, task patterns and lessons. Identifiers only: the engine does not import modules. */
+export const LOGIC_EXERCISE_IDS = ['mental', 'written', 'percent', 'problems', 'numseries', 'words', 'proverbs', 'inference', 'details'] as const;
+export type LogicExerciseId = (typeof LOGIC_EXERCISE_IDS)[number];
+export type ExerciseId = ModuleId | LogicExerciseId;
+export type BlockModuleId = ExerciseId | 'mock';
+
+const MODULE_SET: ReadonlySet<string> = new Set<string>(MODULE_IDS);
+const LOGIC_EXERCISE_SET: ReadonlySet<string> = new Set<string>(LOGIC_EXERCISE_IDS);
+
+export function isModuleId(m: string): m is ModuleId {
+  return MODULE_SET.has(m);
+}
+
+export function isLogicExerciseId(m: string): m is LogicExerciseId {
+  return LOGIC_EXERCISE_SET.has(m);
+}
+
+export const NUMERIC_EXERCISES = ['written', 'percent', 'problems', 'numseries'] as const; // 'mental' comes every day
+export const VERBAL_EXERCISES = ['words', 'proverbs', 'inference', 'details'] as const;
+
+/** Tasks in one set of each exercise (spec §2.1); under the e2e scale the size is scaledCount(n, scale). */
+export const SET_SIZE: Readonly<Record<LogicExerciseId, number>> = {
+  mental: 20,
+  written: 6,
+  percent: 10,
+  problems: 8,
+  numseries: 10,
+  words: 16,
+  proverbs: 12,
+  inference: 12,
+  details: 8,
+};
+
+export const PATTERN_IDS = {
+  mental: ['m_addsub', 'm_mul', 'm_div', 'm_chain', 'm_fact', 'm_fracof'],
+  written: ['w_mul', 'w_muldec', 'w_div', 'w_divdec', 'w_mixed'],
+  percent: ['p_of', 'p_whole', 'p_what', 'p_change', 'p_discount', 'p_reverse', 'p_twice', 'p_rest',
+            'p_smallest', 'p_fracadd', 'p_fracmul', 'p_convert', 'p_direct', 'p_inverse', 'p_rate'],
+  problems: ['t_price', 't_profitcount', 't_margin', 't_profitpct', 't_motion', 't_towards', 't_chase', 't_river', 't_work',
+             't_parts', 't_split', 't_age', 't_average', 't_mixture', 't_units', 't_twocond', 't_peritem'],
+  numseries: ['arith', 'geom', 'second', 'alt', 'fib', 'linrec', 'powers', 'opcycle', 'letters', 'addsub', 'primes',
+              'powstep', 'twostep', 'digitsum', 's_replace'],
+  words: ['v_antonym', 'v_pair', 'v_odd', 'v_analogy'],
+  proverbs: ['pr_pair', 'pr_two'],
+  inference: ['l_cat', 'l_order', 'l_rel', 'l_curated', 'l_wordorder'],
+  details: ['d_numbers', 'd_names'],
+  mock: ['k_fact'],
+} as const;
+export type PatternId = (typeof PATTERN_IDS)[keyof typeof PATTERN_IDS][number];
+/** A series family (FamilyId) or the error-in-series pattern: the keys of the series ratings. */
+export type SeriesRatingKey = FamilyId | 's_replace';
+
+const PATTERN_OWNERS = [...LOGIC_EXERCISE_IDS, 'mock'] as const;
+
+/** All 72 patterns: the lists of PATTERN_IDS one after another. */
+export const ALL_PATTERN_IDS: readonly PatternId[] = PATTERN_OWNERS.flatMap((owner) => PATTERN_IDS[owner]);
+
+const PATTERN_SET: ReadonlySet<string> = new Set<string>(ALL_PATTERN_IDS);
+
+export function isPatternId(p: string): p is PatternId {
+  return PATTERN_SET.has(p);
+}
+
+const OWNER_OF = Object.fromEntries(
+  PATTERN_OWNERS.flatMap((owner) => PATTERN_IDS[owner].map((p) => [p, owner] as const)),
+) as Readonly<Record<PatternId, LogicExerciseId | 'mock'>>;
+
+/** The exercise of a pattern; 'mock' — the pattern appears only in «Как на тесте». */
+export function patternOwner(p: PatternId): LogicExerciseId | 'mock' {
+  return OWNER_OF[p];
+}
+
+export const LESSON_IDS = ['reverse_percent', 'percent_change', 'fraction_division', 'proportion', 'joint_work', 'motion', 'mixtures',
+                           'average', 'parts', 'long_division', 'long_multiplication', 'chain'] as const;
+export type LessonId = (typeof LESSON_IDS)[number];
+
+/** A task the user marked «Задание с ошибкой?» (spec §3.9): kept in the settings for the error report. */
+export interface FlaggedItem {
+  pattern: PatternId;
+  seed: number;
+  targetD: number;
+  given: string | null;
+  at: string;
+  appVersion: string;
+}
