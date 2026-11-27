@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import { createRng } from '../../engine/rng';
+import { ALL_PATTERN_IDS, LESSON_IDS, LOGIC_EXERCISE_IDS, PATTERN_IDS, patternOwner, type PatternId } from '../../engine/types';
+import { ALL_FAMILIES } from '../numseries/families';
+import { PATTERNS, patternsOf } from './registry';
+import { isStub, stubPattern } from './stub';
+import type { PatternDef } from './types';
+
+const FAMILIES: ReadonlySet<string> = new Set(ALL_FAMILIES);
+/** The 58 patterns of the registry: every pattern but the 14 number-series families. */
+const TASK_PATTERNS: readonly PatternId[] = ALL_PATTERN_IDS.filter((p) => !FAMILIES.has(p));
+/** The nine patterns whose tasks come from banks (spec §3.1). */
+const BANK_PATTERNS: ReadonlySet<string> = new Set(['v_antonym', 'v_pair', 'v_odd', 'v_analogy', 'pr_pair', 'pr_two', 'l_curated', 'l_wordorder', 'k_fact']);
+const LESSONS: ReadonlySet<string> = new Set(LESSON_IDS);
+const DEFS: readonly PatternDef[] = Object.values(PATTERNS);
+
+/**
+ * What is wrong with the names, D range and lesson of a finished definition (G10, §2.6 rule 5): an empty list when
+ * nothing. k_fact has a title but no tip: it appears only in «Как на тесте».
+ */
+function definitionProblems(def: PatternDef): string[] {
+  const problems: string[] = [];
+  const need = (ok: boolean, what: string): void => {
+    if (!ok) problems.push(`${def.id}: ${what}`);
+  };
+  need(def.title !== '', 'title is empty');
+  if (def.id === 'k_fact') {
+    need(def.tipName === '' && def.advice === '', 'tipName and advice must be empty');
+  } else {
+    need(def.tipName !== '', 'tipName is empty');
+    need(def.advice !== '', 'advice is empty');
+    need(def.advice.length <= 100, 'advice is longer than 100');
+    need(def.advice.endsWith('.'), 'advice does not end with a dot');
+    need(`Чаще всего ошибался в заданиях ${def.tipName}. ${def.advice}`.length <= 180, 'the tip is longer than 180');
+  }
+  need(def.dMin <= def.dMax, 'dMin is above dMax');
+  need(def.dMin % 10 === 0 && def.dMax % 10 === 0, 'dMin and dMax must be multiples of 10');
+  need(def.lesson === null || LESSONS.has(def.lesson), 'unknown lesson');
+  return problems;
+}
+
+describe('PATTERNS', () => {
+  it('holds the 58 patterns: all but the 14 number-series families', () => {
+    expect(TASK_PATTERNS).toHaveLength(58);
+    expect(Object.keys(PATTERNS).sort()).toEqual([...TASK_PATTERNS].sort());
+  });
+
+  it('keys each definition by its id, owned by the exercise of its pattern', () => {
+    for (const [key, def] of Object.entries(PATTERNS)) {
+      expect(def.id).toBe(key);
+      expect(def.exercise).toBe(patternOwner(def.id));
+    }
+  });
+
+  it('gives a generator a build and a bank pattern none', () => {
+    for (const def of DEFS) {
+      expect(def.source).toBe(BANK_PATTERNS.has(def.id) ? 'bank' : 'generator');
+      if (def.source === 'generator') expect(def.build).toBeTypeOf('function');
+      else expect(def.build).toBeNull();
+    }
+  });
+
+  it('every stub left is a stub: a generator stub throws «не реализовано» (§13.2)', () => {
+    for (const def of DEFS.filter(isStub)) {
+      expect(def).toMatchObject({ title: '', tipName: '', advice: '', lesson: null, dMin: 0, dMax: 0 });
+      const build = def.build;
+      if (build !== null) expect(() => build(createRng(1), 1000)).toThrow(/^не реализовано$/);
+    }
+  });
+
+  it('every finished definition has its names, a D range in tens and a known lesson (G10)', () => {
+    expect(DEFS.filter((def) => !isStub(def)).flatMap(definitionProblems)).toEqual([]);
+  });
+
+  it('the check of finished definitions catches what it should', () => {
+    const good: PatternDef = {
+      ...stubPattern('p_reverse', 'generator'),
+      title: 'обратный процент',
+      tipName: 'на обратный процент',
+      advice: 'Новая цена — это 100 % минус скидка; дели на эту долю.',
+      lesson: 'reverse_percent',
+      dMin: 1300,
+      dMax: 1380,
+    };
+    expect(definitionProblems(good)).toEqual([]);
+    expect(definitionProblems({ ...good, id: 'k_fact', tipName: '', advice: '', lesson: null })).toEqual([]);
+    expect(definitionProblems({ ...good, title: '', advice: 'x'.repeat(101), dMin: 1385 })).toEqual([
+      'p_reverse: title is empty',
+      'p_reverse: advice is longer than 100',
+      'p_reverse: advice does not end with a dot',
+      'p_reverse: dMin is above dMax',
+      'p_reverse: dMin and dMax must be multiples of 10',
+    ]);
+    expect(definitionProblems({ ...good, tipName: 'я'.repeat(120) })).toEqual(['p_reverse: the tip is longer than 180']);
+    expect(definitionProblems({ ...good, tipName: '', advice: '' })).toEqual([
+      'p_reverse: tipName is empty',
+      'p_reverse: advice is empty',
+      'p_reverse: advice does not end with a dot',
+    ]);
+    expect(definitionProblems({ ...good, id: 'k_fact' })).toEqual(['k_fact: tipName and advice must be empty']);
+    expect(definitionProblems({ ...good, lesson: 'chains' as unknown as PatternDef['lesson'] })).toEqual(['p_reverse: unknown lesson']);
+  });
+});
+
+describe('patternsOf', () => {
+  it('lists the patterns of an exercise in the order of PATTERN_IDS', () => {
+    expect(patternsOf('mental').map((d) => d.id)).toEqual(['m_addsub', 'm_mul', 'm_div', 'm_chain', 'm_fact', 'm_fracof']);
+    expect(patternsOf('numseries').map((d) => d.id)).toEqual(['s_replace']);
+    expect(patternsOf('mock').map((d) => d.id)).toEqual(['k_fact']);
+  });
+
+  it('gives the registry definitions, every pattern exactly once over the exercises', () => {
+    const all = [...LOGIC_EXERCISE_IDS, 'mock' as const].flatMap((e) => {
+      const defs = patternsOf(e);
+      const ids: readonly PatternId[] = PATTERN_IDS[e];
+      expect(defs.map((d) => d.id)).toEqual(ids.filter((p) => !FAMILIES.has(p)));
+      for (const def of defs) expect(PATTERNS[def.id as keyof typeof PATTERNS]).toBe(def);
+      return defs.map((d) => d.id);
+    });
+    expect(all).toEqual(TASK_PATTERNS);
+  });
+});

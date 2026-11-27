@@ -2,8 +2,12 @@ import { SERIES_FORMS, diagnosticSeriesSchedule, diagnosticSeriesSeed, seriesFor
 import { R0, familyWeights, pickWeighted, targetDifficulty } from '../../engine/elo';
 import { itemTimeLimit, structTarget } from '../../engine/itemLimit';
 import { createRng, deriveSeed, type Rng } from '../../engine/rng';
+import { selectCandidate, type DWindow } from '../tasks/select';
 import { fitPredictions, isUnique } from './check';
 import { HELD_OUT_FAMILIES, MIN_TERMS, TRAINING_FAMILIES, fitFamily, generateTerms, structDifficulty, type FamilyId } from './families';
+
+/** selectCandidate moved to tasks/select.ts unchanged (spec §2.2); the number series keep importing it from here. */
+export { selectCandidate, type DWindow } from '../tasks/select';
 
 /**
  * Highest difficulty a candidate of each family reaches under its generation ranges (R36), the new families too: the
@@ -53,21 +57,12 @@ const MIN_DISTINCT_VALUES = 3;
 /** A candidate this close to the target difficulty is taken at once. */
 const D_TOLERANCE = 150;
 
-/** Which candidates selectCandidate takes at once: D from targetD − below to targetD + above. */
-export interface DWindow {
-  below: number;
-  above: number;
-}
-
-const ANY_NEAR: DWindow = { below: D_TOLERANCE, above: D_TOLERANCE };
 /**
  * A training item is taken at most 25 above its structural target (F12): its limit follows its own D_struct, and each 25
  * above the target lengthen it by 9 % (2^(25/200)); 150 above would give 1.7 times the limit of the target (a geom item
  * of 1100 at rating 1480: 20.8 s instead of 18.2 s). Below the target the limit only gets shorter.
  */
 export const TRAINING_WINDOW: DWindow = { below: D_TOLERANCE, above: 25 };
-const PREFERRED_ATTEMPTS = 200;
-const MAX_ATTEMPTS = 2000;
 
 export interface SeriesItem {
   /** `${family}:${seed}` */
@@ -155,36 +150,6 @@ function alternatingTail(terms: readonly number[]): boolean {
 export function attemptItem(family: FamilyId, seed: number, attempt: number): SeriesItem | null {
   const terms = generateTerms(family, createRng(deriveSeed(seed, 'attempt:' + String(attempt))));
   return candidateItem(family, seed, terms);
-}
-
-/**
- * The first accepted candidate within `window` of `targetD` (default D_TOLERANCE either side); failing that, the
- * closest one accepted in the first 200 attempts (the earliest on ties). If none of those was accepted, the next
- * accepted candidate up to attempt 2000. Exported for tests.
- */
-export function selectCandidate<T extends { difficulty: number }>(
-  attempt: (i: number) => T | null,
-  targetD: number,
-  window: DWindow = ANY_NEAR,
-): T {
-  let best: T | null = null;
-  let bestGap = Infinity;
-  for (let i = 0; i < MAX_ATTEMPTS; i++) {
-    const candidate = attempt(i);
-    if (candidate !== null) {
-      const offset = candidate.difficulty - targetD;
-      if (offset >= -window.below && offset <= window.above) return candidate;
-      const gap = Math.abs(offset);
-      if (gap < bestGap) {
-        best = candidate;
-        bestGap = gap;
-      }
-    }
-    // From attempt 200 on, the best so far wins. If the first 200 accepted nothing, this is
-    // the first accepted candidate of attempts 200..1999, however far its D is from targetD.
-    if (best !== null && i + 1 >= PREFERRED_ATTEMPTS) return best;
-  }
-  throw new Error(`no acceptable series in ${String(MAX_ATTEMPTS)} attempts`);
 }
 
 /** A series of `family` with a single justified continuation, aimed at difficulty `targetD`. Deterministic. */
