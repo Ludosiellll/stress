@@ -10,6 +10,7 @@ import { createMemoryRenderer, type MemoryRenderer } from '../../runtime/memoryR
 import type { StepOf } from '../../session/steps';
 import { useApp } from '../AppContext';
 import { isEnter, useKeyDown } from '../keys';
+import { dataScreen } from '../screenIds';
 import { UNLOCK_WAIT_MS } from './ReactionView';
 
 export interface MemoryViewProps {
@@ -204,7 +205,7 @@ export default function MemoryView({ step, exposeAnswer, busy, onSubmit, onProgr
   if (trial === undefined) return null;
   const hideCursor = phase === 'present' || trial.mode !== 'positions';
   return (
-    <div className={hideCursor ? 'memory memory-no-cursor' : 'memory'}>
+    <div className={hideCursor ? 'memory memory-no-cursor' : 'memory'} {...dataScreen('memory')}>
       {phase === 'present' ? (
         <canvas ref={canvasRef} />
       ) : (

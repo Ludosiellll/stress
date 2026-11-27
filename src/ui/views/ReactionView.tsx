@@ -11,6 +11,7 @@ import { ReactionBlockRunner, type AbortReason, type StimulusRenderer } from '..
 import type { StepOf } from '../../session/steps';
 import { e2eHooks, instrumentBlock } from '../../testing/e2eHooks';
 import { useApp } from '../AppContext';
+import { dataScreen } from '../screenIds';
 
 export interface ReactionViewProps {
   step: StepOf<'reaction_block'>;
@@ -188,7 +189,7 @@ export default function ReactionView({ step, nominalFrameMs, onDone, onAbort, on
   }, [step, nominalFrameMs, audio]);
 
   return (
-    <div className="reaction">
+    <div className="reaction" {...dataScreen('reaction')}>
       <canvas ref={canvasRef} />
       {step.legend !== null && <p className="reaction-legend">{step.legend}</p>}
     </div>

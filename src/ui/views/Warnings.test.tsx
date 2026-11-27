@@ -18,6 +18,7 @@ describe('Warnings', () => {
   it('measures, then goes on by itself when power and frames are fine', async () => {
     const { onReady, measureFrames } = renderWarnings(true, Promise.resolve(frames(61, 1000 / 60)));
     expect(screen.getByText('Проверка экрана и питания…')).toBeTruthy();
+    expect(document.querySelector('[data-screen]')?.getAttribute('data-screen')).toBe('checking');
     await waitFor(() => {
       expect(onReady).toHaveBeenCalledTimes(1);
     });
@@ -37,6 +38,9 @@ describe('Warnings', () => {
     const { onReady, onBack } = renderWarnings(false, Promise.resolve(frames(61, 10)));
     expect(await screen.findByText(/^Подключи зарядку и включи режим максимальной производительности/)).toBeTruthy();
     expect(screen.getByText('Ноутбук работает от батареи.')).toBeTruthy();
+    expect(document.querySelector('[data-screen]')?.getAttribute('data-screen')).toBe('warn');
+    expect(screen.getByRole('button', { name: 'Продолжить всё равно' }).getAttribute('data-action')).toBe('primary');
+    expect(screen.getByRole('button', { name: 'Назад' }).getAttribute('data-action')).toBe('secondary');
     expect(onReady).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
     expect(onBack).toHaveBeenCalledTimes(1);

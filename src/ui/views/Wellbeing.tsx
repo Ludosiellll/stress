@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { WellbeingRow } from '../../data/rows';
+import { dataAction, dataScreen } from '../screenIds';
 
 export type WellbeingInput = Omit<WellbeingRow, 'id' | 'date'>;
 
@@ -30,6 +31,7 @@ export default function Wellbeing({ busy, onSubmit }: WellbeingProps) {
   return (
     <form
       className="screen-center wellbeing"
+      {...dataScreen('wellbeing')}
       onSubmit={(e) => {
         e.preventDefault();
         if (busy || sleepH === null || caffeine === null || mood === null) return;
@@ -70,10 +72,10 @@ export default function Wellbeing({ busy, onSubmit }: WellbeingProps) {
         ))}
       </fieldset>
       <div className="actions">
-        <button type="submit" className="primary" disabled={busy || !ready}>
+        <button type="submit" className="primary" {...dataAction('primary')} disabled={busy || !ready}>
           Сохранить
         </button>
-        <button type="button" disabled={busy} onClick={() => { onSubmit(null); }}>
+        <button type="button" {...dataAction('secondary')} disabled={busy} onClick={() => { onSubmit(null); }}>
           Пропустить
         </button>
       </div>

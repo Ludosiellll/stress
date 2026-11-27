@@ -11,6 +11,10 @@ import { nextTask } from '../../testing/domFakes';
 import { renderWithApp } from '../testUtils';
 import Free from './Free';
 
+/** The data-screen of the screen on display (spec §8.14). */
+const shownScreen = (): string | null => document.querySelector('[data-screen]')?.getAttribute('data-screen') ?? null;
+const attrOf = (name: string, attr: string): string | null => screen.getByRole('button', { name }).getAttribute(attr);
+
 async function renderFree(repo = new MemoryRepository()) {
   const onStart = vi.fn();
   const onBack = vi.fn();
@@ -20,6 +24,16 @@ async function renderFree(repo = new MemoryRepository()) {
 }
 
 describe('Free', () => {
+  it('the root is exercises; every module button names its module; «Назад» goes home (spec §8.14)', async () => {
+    const repo = new MemoryRepository();
+    renderWithApp(<Free onStart={vi.fn()} onBack={vi.fn()} />, createFakePlatform({ repo }), repo);
+    expect(shownScreen()).toBe('loading');
+    await screen.findByRole('button', { name: moduleTitles.rdo });
+    expect(shownScreen()).toBe('exercises');
+    for (const m of MODULE_IDS) expect(attrOf(moduleTitles[m], 'data-exercise')).toBe(m);
+    expect(attrOf('Назад', 'data-nav')).toBe('home');
+  });
+
   it('lists every module', async () => {
     await renderFree();
     const list = screen.getByRole('list', { name: 'Модули' });
@@ -97,6 +111,8 @@ describe('Free', () => {
     const onBack = vi.fn();
     renderWithApp(<Free onStart={vi.fn()} onBack={onBack} />, createFakePlatform({ repo }), repo);
     expect(await screen.findByText('Не удалось загрузить данные: база занята')).toBeTruthy();
+    expect(shownScreen()).toBe('load-error');
+    expect(attrOf('Назад', 'data-nav')).toBe('home');
     fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
     expect(onBack).toHaveBeenCalledTimes(1);
     await waitFor(async () => {

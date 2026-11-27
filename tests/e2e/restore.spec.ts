@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
+import type { ModuleId } from '../../src/engine/types';
 import { chooseExportFile, exportedFile, openApp, playSession } from './bot';
-import { E2E_URL, expect, freshPage, test } from './fixtures';
+import { E2E_URL, expect, freshPage, goTo, primary, screenIs, startExercise, test } from './fixtures';
 
 /**
  * Restore from an export file in the web build (Task 14): the file a page saved with «Экспорт данных» is loaded
@@ -10,20 +11,17 @@ import { E2E_URL, expect, freshPage, test } from './fixtures';
 // Free trainings at scale 0.02 still take tens of seconds each.
 test.describe.configure({ timeout: 240_000 });
 
-const home = (page: Page) => page.getByRole('button', { name: 'Начать тренировку' });
-
 /** Plays one free training of `module` to its end screen and goes back to Home. */
-async function freeTraining(page: Page, module: string): Promise<void> {
-  await page.getByRole('button', { name: 'Свободная тренировка' }).click();
-  await page.getByRole('button', { name: module, exact: true }).click();
+async function freeTraining(page: Page, module: ModuleId): Promise<void> {
+  await startExercise(page, module);
   await playSession(page);
-  await page.getByRole('button', { name: 'На главную' }).click();
-  await expect(home(page)).toBeVisible();
+  await primary(page);
+  await screenIs(page, 'home');
 }
 
 /** The rows of «История сессий» as [date, type, blocks], or [] when there are none. */
 async function sessionLines(page: Page): Promise<string[][]> {
-  await page.getByRole('button', { name: 'Прогресс' }).click();
+  await goTo(page, 'results');
   await expect(page.getByRole('heading', { name: 'История сессий' })).toBeVisible();
   const rows = page.getByRole('table', { name: 'История сессий' }).locator('tbody tr');
   const lines: string[][] = [];
@@ -31,26 +29,24 @@ async function sessionLines(page: Page): Promise<string[][]> {
     const cells = await row.locator('td').allInnerTexts();
     lines.push([cells[0] ?? '', cells[1] ?? '', cells[3] ?? '']);
   }
-  await page.getByRole('button', { name: 'Назад' }).click();
-  await expect(home(page)).toBeVisible();
+  await goTo(page, 'home');
   return lines;
 }
 
 /** Settings → file → preview → «Восстановить» → the result; back on Home afterwards. */
 async function restore(page: Page, text: string, preview: RegExp, result: RegExp): Promise<void> {
-  await page.getByRole('button', { name: 'Настройки' }).click();
+  await goTo(page, 'settings');
   await chooseExportFile(page, text);
   await expect(page.getByText(/^В файле:/)).toHaveText(preview);
   await page.getByRole('button', { name: 'Восстановить', exact: true }).click();
   await expect(page.getByText(/^Готово\./)).toHaveText(result);
-  await page.getByRole('button', { name: 'Назад' }).click();
-  await expect(home(page)).toBeVisible();
+  await goTo(page, 'home');
 }
 
 test('export in one page, restore in a fresh page, Progress shows the same sessions', async ({ page, browser }) => {
   await openApp(page, E2E_URL);
-  await freeTraining(page, 'ПЗМР');
-  await freeTraining(page, 'Струп');
+  await freeTraining(page, 'pzmr');
+  await freeTraining(page, 'stroop');
   const expected = await sessionLines(page);
   expect(expected).toHaveLength(2);
   const text = await exportedFile(page);
@@ -65,7 +61,7 @@ test('export in one page, restore in a fresh page, Progress shows the same sessi
 
 test('restoring the same file twice adds nothing', async ({ page, browser }) => {
   await openApp(page, E2E_URL);
-  await freeTraining(page, 'ПЗМР');
+  await freeTraining(page, 'pzmr');
   const text = await exportedFile(page);
 
   const b = await freshPage(browser);
@@ -84,7 +80,7 @@ test('restoring the same file twice adds nothing', async ({ page, browser }) => 
 
 test('a damaged file shows the error and changes nothing', async ({ page }) => {
   await openApp(page, E2E_URL);
-  await page.getByRole('button', { name: 'Настройки' }).click();
+  await goTo(page, 'settings');
   await chooseExportFile(page, '{"appVersion": "0.2.0", "sessions": [');
   await expect(page.getByRole('alert')).toHaveText('Файл не читается как JSON.');
   await expect(page.getByRole('button', { name: 'Восстановить', exact: true })).toHaveCount(0);
@@ -105,6 +101,6 @@ test('a damaged file shows the error and changes nothing', async ({ page }) => {
     'Запись sessions[0]: поле startedAt должно быть датой и временем ISO, например 2026-10-14T09:00:00.000Z.',
   );
   await expect(page.getByRole('button', { name: 'Восстановить', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Назад' }).click();
+  await goTo(page, 'home');
   expect(await sessionLines(page)).toEqual([]);
 });

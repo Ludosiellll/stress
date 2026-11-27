@@ -120,11 +120,13 @@ describe('MemoryView', () => {
   it('shows the trial on a canvas with the cursor hidden, then the response screen', async () => {
     const { container } = renderView(step([trial()]));
     expect(container.querySelector('.memory canvas')).not.toBeNull();
+    expect(container.querySelector('.memory')?.getAttribute('data-screen')).toBe('memory');
     expect(container.querySelector('.memory')?.classList.contains('memory-no-cursor')).toBe(true);
     expect(container.querySelector('.memory-response')).toBeNull();
     await showTrial();
     expect(container.querySelector('.memory canvas')).toBeNull();
     expect(screen.getByText('Проба 1 из 1')).toBeTruthy();
+    expect(container.querySelector('.memory')?.getAttribute('data-screen')).toBe('memory');
     // Keyboard modes keep the cursor hidden on the response screen too.
     expect(container.querySelector('.memory')?.classList.contains('memory-no-cursor')).toBe(true);
   });

@@ -4,12 +4,13 @@ import type { SessionPlan } from '../../engine/planner';
 import { moduleTitles } from '../../modules/registry';
 import type { Platform } from '../../platform';
 import { isBlockStep, SessionController, type SessionStartOptions } from '../../session/controller';
-import { discardText, RESTART_USED_HINT, type BlockSummaryView, type SeriesAnswer, type Step } from '../../session/steps';
+import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type BlockSummaryView, type SeriesAnswer, type Step } from '../../session/steps';
 import { e2eHooks } from '../../testing/e2eHooks';
 import { useApp } from '../AppContext';
 import { logEvent } from '../errorLog';
 import { collectFrameTimestamps, FALLBACK_FRAME_MS } from '../frameSampler';
 import { useKeyDown } from '../keys';
+import { dataAction, dataScreen } from '../screenIds';
 import BlockSummary from '../views/BlockSummary';
 import Done from '../views/Done';
 import Instruction from '../views/Instruction';
@@ -280,13 +281,13 @@ function SessionFlow({
     case 'check':
       return <Warnings measureFrames={measureFrames} onReady={begin} onBack={exit} />;
     case 'starting':
-      return <p className="screen-center">Загрузка…</p>;
+      return <p className="screen-center" {...dataScreen('loading')}>Загрузка…</p>;
     case 'failed':
       return (
-        <div className="screen-center">
+        <div className="screen-center" {...dataScreen('start-failed')}>
           <p role="alert">Не удалось начать сессию: {phase.message}</p>
           <div className="actions">
-            <button type="button" autoFocus onClick={exit}>
+            <button type="button" {...dataAction('primary')} autoFocus onClick={exit}>
               На главную
             </button>
           </div>
@@ -301,6 +302,7 @@ function SessionFlow({
     return (
       <Notice
         text={notice}
+        reason={notice === FOCUS_LOST ? 'focus' : 'error'}
         onContinue={() => {
           setNotice(null);
         }}
@@ -465,6 +467,7 @@ function SessionFlow({
         <Notice
           title="Повтор блока"
           text={step.text}
+          reason={step.text === UNRELIABLE_REPLAY_NOTICE ? 'timing' : 'restart'}
           onContinue={() => {
             run((c) => {
               c.ackNotice();
@@ -555,10 +558,10 @@ class SessionBoundary extends Component<BoundaryProps, { failed: boolean }> {
   render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="screen-center">
+      <div className="screen-center" {...dataScreen('crash')}>
         <p role="alert">Что-то пошло не так. Данные пройденных блоков сохранены.</p>
         <div className="actions">
-          <button type="button" className="primary" autoFocus onClick={this.props.onExit}>
+          <button type="button" className="primary" {...dataAction('primary')} autoFocus onClick={this.props.onExit}>
             На главную
           </button>
         </div>

@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from 
 import { ALPHABET, letterFromKey, letterPosition } from '../../modules/numseries/letters';
 import { parseAnswer } from '../../modules/numseries/parse';
 import { SERIES_LETTER_HINT, type SeriesAnswer, type StepOf } from '../../session/steps';
+import { dataScreen } from '../screenIds';
 
 export interface NumSeriesViewProps {
   step: StepOf<'numseries_block'>;
@@ -131,7 +132,7 @@ export default function NumSeriesView({ step, exposeAnswer, busy, onProgress, on
   if (item === undefined) return null;
   const leftMs = left !== null && (left.index === index || itemLimitMs === null) ? left.ms : limitMs;
   return (
-    <div className="screen-center series">
+    <div className="screen-center series" {...dataScreen('series')}>
       <p className="muted">
         Задача {index + 1} из {items.length}
       </p>

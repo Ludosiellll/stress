@@ -23,6 +23,10 @@ function frames(count: number, step: number, hiccupEvery = 0): number[] {
   return out;
 }
 
+/** The data-screen of the screen on display (spec §8.14). */
+const shownScreen = (): string | null => document.querySelector('[data-screen]')?.getAttribute('data-screen') ?? null;
+const attrOf = (name: string, attr: string): string | null => screen.getByRole('button', { name }).getAttribute(attr);
+
 async function renderSettings(
   { audio, ...options }: FakePlatformOptions & { audio?: AudioOut } = {},
   measureFrames = vi.fn(() => Promise.resolve(frames(181, 1000 / 60))),
@@ -34,6 +38,17 @@ async function renderSettings(
   await screen.findByText(/Версия приложения/);
   return { repo, platform, onBack, measureFrames, view };
 }
+
+describe('Settings hooks (spec §8.14)', () => {
+  it('the root is settings, «Загрузка…» is loading; «Назад» goes home', async () => {
+    const repo = new MemoryRepository();
+    renderWithApp(<Settings onBack={vi.fn()} />, createFakePlatform({ repo }), repo);
+    expect(shownScreen()).toBe('loading');
+    await screen.findByText(/Версия приложения/);
+    expect(shownScreen()).toBe('settings');
+    expect(attrOf('Назад', 'data-nav')).toBe('home');
+  });
+});
 
 describe('Settings layout and date', () => {
   it('shows the saved layout and saves a new one', async () => {
@@ -232,6 +247,8 @@ describe('Settings failures and cancellation', () => {
     const onBack = vi.fn();
     renderWithApp(<Settings onBack={onBack} />, createFakePlatform({ repo }), repo);
     await screen.findByText(/Не удалось загрузить настройки: база недоступна/);
+    expect(shownScreen()).toBe('load-error');
+    expect(attrOf('Назад', 'data-nav')).toBe('home');
     fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
     expect(onBack).toHaveBeenCalledTimes(1);
     await waitFor(async () => {

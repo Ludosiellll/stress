@@ -5,6 +5,7 @@ import type { BlockAssessment } from '../../session/assessment';
 import type { BlockSummaryView } from '../../session/steps';
 import { decimal, noBreakUnits } from '../format';
 import { fromControl, isEnter, useKeyDown } from '../keys';
+import { dataAction, dataScreen } from '../screenIds';
 
 export interface BlockSummaryProps {
   view: BlockSummaryView;
@@ -46,7 +47,7 @@ export default function BlockSummary({ view, busy, onContinue }: BlockSummaryPro
   const flags = view.levelNote === null ? view.flags : view.flags.filter((f) => !NOTE_FLAGS.has(f));
 
   return (
-    <div className="screen-center summary">
+    <div className="screen-center summary" {...dataScreen('summary')}>
       <h2 tabIndex={-1}>{view.title}</h2>
       {view.levelNote !== null ? (
         <p className="summary-level">{view.levelNote}</p>
@@ -87,7 +88,7 @@ export default function BlockSummary({ view, busy, onContinue }: BlockSummaryPro
       ))}
       <p className="hint">Enter — дальше</p>
       <div className="actions">
-        <button type="button" disabled={busy} onClick={onContinue}>
+        <button type="button" {...dataAction('primary')} disabled={busy} onClick={onContinue}>
           Дальше
         </button>
       </div>

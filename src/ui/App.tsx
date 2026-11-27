@@ -5,6 +5,7 @@ import { getPlatform, type Platform } from '../platform';
 import { browserAudioOut } from '../runtime/audio/audioOut';
 import { AppContext } from './AppContext';
 import { bootstrap } from './bootstrap';
+import { dataAction, dataScreen } from './screenIds';
 import Free from './screens/Free';
 import Home from './screens/Home';
 import Progress from './screens/Progress';
@@ -79,16 +80,16 @@ export default function App({ platform: given }: AppProps) {
   return (
     <main>
       <h1>Тренажёр отбора</h1>
-      {boot.status === 'loading' && <p>Загрузка…</p>}
+      {boot.status === 'loading' && <p {...dataScreen('loading')}>Загрузка…</p>}
       {boot.status === 'failed' && (
-        <>
+        <div {...dataScreen('boot-error')}>
           <p role="alert">Не удалось открыть базу данных: {boot.message}</p>
           <div className="actions">
-            <button type="button" onClick={retry}>
+            <button type="button" {...dataAction('primary')} onClick={retry}>
               Повторить
             </button>
           </div>
-        </>
+        </div>
       )}
       {boot.status === 'ready' && (
         <AppContext.Provider value={{ platform, repo: boot.repo, audio }}>

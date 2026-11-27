@@ -1,0 +1,81 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the control diagnostic > a diagnostic run is the one of 0.3.0 1`] = `
+{
+  "blocks": [
+    {
+      "kind": "reaction_block",
+      "module": "pzmr",
+      "paramsJson": "{"windowMs":1000,"isiMin":500,"isiMax":2500,"band":0,"bandLabel":"красный круг","trials":50,"noise":null,"audio":null,"layout":"keyboard"}",
+      "sha256": "aea65712788f4a6f73980648896d7f9d62905444c4fa19c10843e2cb0cf6ceb9",
+    },
+    {
+      "kind": "reaction_block",
+      "module": "szmr",
+      "paramsJson": "{"windowMs":1500,"nColors":2,"nKeys":2,"shapeDistractor":false,"inversion":false,"band":0,"bandLabel":"2 цвета на 2 клавиши","trials":70,"noise":null,"audio":null,"mapping":null,"layout":"keyboard"}",
+      "sha256": "a0818deeb0d0713ae0cf543bc0a0cc00eb73ae164a2754cc38ff38994403a29b",
+    },
+    {
+      "kind": "reaction_block",
+      "module": "gonogo",
+      "paramsJson": "{"windowMs":446,"noGoRatio":0.2,"noGoStimulus":"green_circle","isiMin":500,"isiMax":2500,"swapped":false,"band":0,"bandLabel":"no-go 20 %, интервал 0,5–2,5 с","trials":60,"noise":null,"audio":null,"layout":"keyboard"}",
+      "sha256": "11924f014a96c773ca188c3349f63c1b2a2e6ada701eefcc2f950bbb146c7b34",
+    },
+    {
+      "kind": "reaction_block",
+      "module": "rdo",
+      "paramsJson": "{"periodMs":3000,"toleranceMs":60,"isiMin":800,"isiMax":1500,"trials":50,"layout":"keyboard"}",
+      "sha256": "e24ebf56679437d5a1cb0357e4940be8d8d9a9ca3f2dfb9203784e266753f23c",
+    },
+    {
+      "kind": "table_block",
+      "module": "gorbov",
+      "paramsJson": "{"task":"black_up","timeLimitMs":120000,"reshuffleEvery":null,"size":7,"table":"series","tableSeed":209216224}",
+      "sha256": "501a484cfd8b131964dba8feab363bbe03d8b2c3af20a2db5fad73abe3444462",
+    },
+    {
+      "kind": "table_block",
+      "module": "gorbov",
+      "paramsJson": "{"task":"red_down","timeLimitMs":120000,"reshuffleEvery":null,"size":7,"table":"series","tableSeed":209216224}",
+      "sha256": "8fdf1d94ae23436367ef31f26883d70e596e33b742f00836508d4c47dda9e711",
+    },
+    {
+      "kind": "table_block",
+      "module": "gorbov",
+      "paramsJson": "{"task":"alternate","timeLimitMs":192000,"reshuffleEvery":null,"size":7,"table":"series","tableSeed":209216224}",
+      "sha256": "e979f9a16b9103dbc9693c1caf1371c8137d179c96ed55755e82e3f41cb81514",
+    },
+    {
+      "kind": "numseries_block",
+      "module": "numseries",
+      "paramsJson": "{"items":20,"itemLimitsMs":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null],"totalLimitMs":600000}",
+      "sha256": "57868171b00d6ba3021ee739412f8d147eb63a017c56eada401b5a925839d5c4",
+    },
+    {
+      "kind": "reaction_block",
+      "module": "pomeh",
+      "paramsJson": "{"windowMs":456,"mode":"simple","isiMin":500,"isiMax":2500,"noise":{"distractors":7,"lifetimeMs":610,"flicker":true,"farOnly":true,"forbidden":[{"shape":"circle","color":"red"}]},"audio":null,"band":0,"bandLabel":"простая реакция, помехи далеко","trials":40,"mapping":null,"layout":"keyboard"}",
+      "sha256": "2472212338744b6c2873ec17f6f90c8f34712fb90c1ac042eb156c675f0965d1",
+    },
+    {
+      "kind": "reaction_block",
+      "module": "stroop",
+      "paramsJson": "{"windowMs":1099,"nColors":3,"incongruentRatio":0.66,"legend":true,"isiMin":500,"isiMax":2000,"band":1,"bandLabel":"3 цвета, подсказка клавиш","trials":48,"noise":null,"audio":null,"reverse":false,"mapping":null,"layout":"keyboard"}",
+      "sha256": "65287f222f8b3115d1aaace39946aaec373d93e9744ca2b62fdff5d4529ac6c3",
+    },
+    {
+      "kind": "reaction_block",
+      "module": "taskswitch",
+      "paramsJson": "{"windowMs":1369,"rules":["color","shape"],"switchProb":0.3,"cueLeadMs":475,"band":1,"bandLabel":"2 правила, подсказка заранее","trials":48,"noise":null,"audio":null,"runs":false,"layout":"keyboard"}",
+      "sha256": "d54ac24c06ab4b8e4e6c0fda5759c8865a3e0dc6784e8214bcd80f6397dd8af4",
+    },
+    {
+      "kind": "memory_block",
+      "module": "memory",
+      "paramsJson": "{"protocol":"span","mode":"digits","length":3,"itemMs":1000,"gapMs":250,"exposureMs":null,"rows":null,"sound":false,"trials":20}",
+      "sha256": "f690c839b88b5bf6ed305335fb1eb0b45635a8e3061604aa8f149add26d2a783",
+    },
+  ],
+  "resultsJson": "{"pzmrMedianRt":300,"pzmrMeanRt":300,"szmrMedianRt":300,"szmrMeanRt":300,"pzmrSdRt":0,"szmrSdRt":0,"pzmrIqrRt":0,"szmrIqrRt":0,"pzmrFalseStarts":0,"szmrFalseStarts":0,"szmrWrong":0,"gonogoCommissions":0,"gonogoOmissions":0,"rdoEarly":0,"rdoLate":0,"rdoSignedBiasMs":0,"gonogoScore":100,"rdoMeanAbsErrorMs":0,"gorbov":{"V":7.35,"P":14.7,"Pi":0},"numseriesCorrect":20,"pomehQuietRt":300,"pomehNoisyRt":300,"pomehDeltaMs":0,"stroopCongruentRt":300,"stroopIncongruentRt":300,"stroopInterferenceMs":0,"switchRepeatRt":300,"switchSwitchRt":300,"switchCostMs":0,"memorySpan":12,"unreliable":[],"restarts":{},"gorbovOneTable":true,"seriesForm":"v2","seriesFormIndex":0}",
+}
+`;

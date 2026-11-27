@@ -33,6 +33,12 @@ describe('BlockSummary', () => {
     expect(screen.getByText('Enter — дальше')).toBeTruthy();
   });
 
+  it('carries the e2e hooks: data-screen on the root, data-action on the button (spec §8.14)', () => {
+    const { container } = render(<BlockSummary view={VIEW} busy={false} onContinue={vi.fn()} />);
+    expect(container.firstElementChild?.getAttribute('data-screen')).toBe('summary');
+    expect(screen.getByRole('button', { name: 'Дальше' }).getAttribute('data-action')).toBe('primary');
+  });
+
   it('a change keeps its numbers and units on one line (T-R26, T-R78)', () => {
     const changes = [
       { label: 'Окно ответа', from: '412 мс', to: '398 мс' },

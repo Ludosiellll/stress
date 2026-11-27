@@ -29,6 +29,10 @@ async function seedDiagnostic(repo: MemoryRepository, number: number, results: P
   await repo.addDiagnostic({ id: `d${String(number)}`, sessionId: `diag-${String(number)}`, number, at, resultsJson: JSON.stringify({ ...base, ...results }) });
 }
 
+/** The data-screen of the screen on display (spec §8.14). */
+const shownScreen = (): string | null => document.querySelector('[data-screen]')?.getAttribute('data-screen') ?? null;
+const attrOf = (name: string, attr: string): string | null => screen.getByRole('button', { name }).getAttribute(attr);
+
 async function renderProgress(repo = new MemoryRepository()) {
   const onBack = vi.fn();
   renderWithApp(<Progress onBack={onBack} />, createFakePlatform({ repo }), repo);
@@ -547,6 +551,9 @@ describe('Progress edge cases', () => {
     const onBack = vi.fn();
     renderWithApp(<Progress onBack={onBack} />, createFakePlatform({ repo }), repo);
     expect((await screen.findByRole('alert')).textContent).toContain('диск занят');
+    expect(shownScreen()).toBe('load-error');
+    expect(attrOf('Повторить', 'data-action')).toBe('primary');
+    expect(attrOf('Назад', 'data-nav')).toBe('home');
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(await screen.findByRole('heading', { name: 'Контрольные диагностики' })).toBeTruthy();
     expect(read).toHaveBeenCalledTimes(2);
@@ -555,6 +562,15 @@ describe('Progress edge cases', () => {
 });
 
 describe('Progress navigation', () => {
+  it('the root is results, «Загрузка…» is loading; «Назад» goes home (spec §8.14)', async () => {
+    const repo = new MemoryRepository();
+    renderWithApp(<Progress onBack={vi.fn()} />, createFakePlatform({ repo }), repo);
+    expect(shownScreen()).toBe('loading');
+    await screen.findByRole('heading', { name: 'Контрольные диагностики' });
+    expect(shownScreen()).toBe('results');
+    expect(attrOf('Назад', 'data-nav')).toBe('home');
+  });
+
   it('«Назад» and Escape go back', async () => {
     const { onBack } = await renderProgress();
     fireEvent.click(screen.getByRole('button', { name: 'Назад' }));

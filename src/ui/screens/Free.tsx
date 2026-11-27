@@ -10,6 +10,7 @@ import { phaseOfDay } from '../homeModel';
 import { logEvent } from '../errorLog';
 import { localDate } from '../format';
 import { useKeyDown } from '../keys';
+import { dataNav, dataScreen } from '../screenIds';
 
 export interface FreeProps {
   onStart: (plan: SessionPlan) => void;
@@ -61,37 +62,37 @@ export default function Free({ onStart, onBack }: FreeProps) {
 
   if (error !== null) {
     return (
-      <section aria-label="Свободная тренировка">
+      <section aria-label="Свободная тренировка" {...dataScreen('load-error')}>
         <p role="alert">Не удалось загрузить данные: {error}</p>
         <div className="actions">
-          <button type="button" autoFocus onClick={onBack}>
+          <button type="button" {...dataNav('home')} autoFocus onClick={onBack}>
             Назад
           </button>
         </div>
       </section>
     );
   }
-  if (context === null) return <p>Загрузка…</p>;
+  if (context === null) return <p {...dataScreen('loading')}>Загрузка…</p>;
 
   const start = (module: ModuleId): void => {
     onStart(planFree(module, hashString(`free:${localDate()}:${module}:${String(context.sessions)}`), context.phase, context.layout));
   };
 
   return (
-    <section aria-label="Свободная тренировка">
+    <section aria-label="Свободная тренировка" {...dataScreen('exercises')}>
       <h2>Свободная тренировка</h2>
       <p className="muted">Выбери модуль. Подход длится 5 минут.</p>
       <ul aria-label="Модули" className="module-list">
         {MODULE_IDS.map((m, i) => (
           <li key={m}>
-            <button type="button" autoFocus={i === 0} onClick={() => { start(m); }}>
+            <button type="button" data-exercise={m} autoFocus={i === 0} onClick={() => { start(m); }}>
               {moduleTitles[m]}
             </button>
           </li>
         ))}
       </ul>
       <div className="actions">
-        <button type="button" onClick={onBack}>
+        <button type="button" {...dataNav('home')} onClick={onBack}>
           Назад
         </button>
       </div>

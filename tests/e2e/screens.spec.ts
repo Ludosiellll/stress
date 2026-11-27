@@ -14,7 +14,23 @@ import {
   type Screen,
 } from './bot';
 import { NORM_HINTS } from '../../src/engine/norms';
-import { E2E_URL, escapeUntil, expect, expectFitsWidth, freshPage, lineCount, pauseWithEscape, shot, test } from './fixtures';
+import {
+  action,
+  E2E_URL,
+  escapeUntil,
+  expect,
+  expectFitsWidth,
+  freshPage,
+  goTo,
+  lineCount,
+  pauseWithEscape,
+  primary,
+  screenIs,
+  shot,
+  startDiagnostic,
+  startExercise,
+  test,
+} from './fixtures';
 
 /**
  * Screenshots of every screen at 1280×800 into test-results/screens/<name>.png for the visual check
@@ -46,23 +62,24 @@ async function shootStimulus(page: Page, module: string, name: string): Promise<
 async function untilInstruction(page: Page, title: string, text?: string, onScreen?: (kind: Screen) => Promise<void>): Promise<void> {
   for (;;) {
     await playSession(page, { stopAt: 'instruction', ...(onScreen === undefined ? {} : { onScreen }) });
-    const heading = await page.locator('.instruction h2').innerText();
-    if (heading === title && (text === undefined || (await page.locator('.instruction').innerText()).includes(text))) return;
-    await page.getByRole('button', { name: 'Начать (Enter)' }).click();
-    await expect(page.locator('.instruction h2')).toHaveCount(0);
+    const instruction = page.locator('[data-screen="instruction"]');
+    const heading = await instruction.locator('h2').innerText();
+    if (heading === title && (text === undefined || (await instruction.innerText()).includes(text))) return;
+    await primary(page);
+    await expect(instruction).toHaveCount(0);
   }
 }
 
-/** Ends the session from the block summary on display (Escape → «Завершить сессию») and waits for Home. */
-async function endSessionFromSummary(page: Page): Promise<void> {
+/** Ends the session from the screen on display (Escape → the pause → its exit) and waits for Home. */
+async function endSession(page: Page): Promise<void> {
   await pauseWithEscape(page);
-  await page.getByRole('button', { name: 'Завершить сессию' }).click();
-  await expect(page.getByRole('button', { name: 'Начать тренировку' })).toBeVisible();
+  await action(page, 'exit');
+  await screenIs(page, 'home');
 }
 
-/** Clicks «Начать (Enter)» on the instruction on screen. */
+/** Starts the block from the instruction on screen (its main action). */
 async function begin(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Начать (Enter)' }).click();
+  await primary(page);
 }
 
 /** What a full-screen canvas shows, read from its pixels (colours as 0xRRGGBB; the tests run at device scale 1). */
@@ -284,7 +301,7 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
   await expect(page.getByText('Фаза: база')).toBeVisible();
   await shot(page, 'home');
 
-  await page.getByRole('button', { name: 'Настройки' }).click();
+  await goTo(page, 'settings');
   await page.getByRole('button', { name: 'Проверить тайминги (3 с)' }).click();
   await expect(page.getByText(/^Частота: \d+ Гц$/)).toBeVisible({ timeout: 10_000 });
   await shot(page, 'settings');
@@ -293,26 +310,27 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
   await sound.evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
   await expect(sound).toBeInViewport({ ratio: 1 });
   await shot(page, 'settings-sound');
-  await page.getByRole('button', { name: 'Назад' }).click();
+  await goTo(page, 'home');
 
-  await page.getByRole('button', { name: 'Свободная тренировка' }).click();
+  await goTo(page, 'exercises');
   await expect(page.getByRole('heading', { name: 'Свободная тренировка' })).toBeVisible();
   await shot(page, 'free');
-  await page.getByRole('button', { name: 'Назад' }).click();
+  await goTo(page, 'home');
 
-  await page.getByRole('button', { name: 'Контрольная диагностика' }).click();
+  await startDiagnostic(page);
   await untilInstruction(page, 'ПЗМР');
   await shot(page, 'instruction');
   // A long press delay keeps the first circle on screen for the shot (window 1000 ms at level 0).
   await setPressDelay(page, 800);
-  await page.getByRole('button', { name: 'Начать (Enter)' }).click();
+  await begin(page);
   await shootStimulus(page, 'pzmr', 'reaction-pzmr');
   // Escape restarts the task once (F11): the notice, then a second Escape shows the hint at the top of the running block.
   await cancelPendingPresses(page);
   await page.keyboard.press('Escape');
+  await expect(page.locator('[data-screen="notice"]')).toHaveAttribute('data-reason', 'restart');
   await expect(page.getByRole('heading', { name: 'Повтор блока' })).toBeVisible();
   await shot(page, 'notice-diagnostic-restart');
-  await page.getByRole('button', { name: 'Дальше (Enter)' }).click();
+  await primary(page);
   await expect(page.locator('.reaction canvas')).toBeVisible();
   await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => { requestAnimationFrame(() => { r(); }); })));
   const hint = page.getByText('Перезапуск уже использован — доведи задание до конца.');
@@ -332,7 +350,7 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
   });
   expect(summaryShot).toBe(true);
   await untilInstruction(page, 'Реакция на движущийся объект');
-  await page.getByRole('button', { name: 'Начать (Enter)' }).click();
+  await begin(page);
   await shootStimulus(page, 'rdo', 'reaction-rdo');
 
   await playSession(page, { stopAt: 'table' });
@@ -379,7 +397,7 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
       await expect(results.locator('tbody tr')).toHaveCount(12);
       // The restart by Escape is in its row; the details lines under the table; the table fits without a scroll.
       await expect(results.locator('tbody tr').first().locator('td').last()).toHaveText('да');
-      await expectFitsWidth(page.locator('.screen-center.done'), '«Сессия завершена»');
+      await expectFitsWidth(page.locator('[data-screen="done"]'), '«Сессия завершена»');
       await shot(page, 'done-diagnostic');
       await results.evaluate((el) => { el.scrollIntoView({ block: 'start' }); });
       await shot(page, 'done-diagnostic-table');
@@ -390,11 +408,12 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
     },
   });
   await expect(page.getByRole('table', { name: 'Результаты диагностики' })).toBeVisible();
-  await page.getByRole('button', { name: 'На главную' }).click();
+  await primary(page);
+  await screenIs(page, 'home');
   await expect(page.locator('.readiness')).toBeVisible();
   await shot(page, 'home-with-data');
 
-  await page.getByRole('button', { name: 'Прогресс' }).click();
+  await goTo(page, 'results');
   await expect(page.locator('.chart-point').first()).toBeVisible();
   await shot(page, 'progress');
   await shot(page, 'progress-full', true);
@@ -405,12 +424,12 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
     await expect(page.locator('.chart-card').filter({ hasText: title }).locator('.chart-point'), title).not.toHaveCount(0);
   }
   await shot(page, 'progress-new-charts');
-  await page.getByRole('button', { name: 'Назад' }).click();
+  await goTo(page, 'home');
 
   // The restore preview: this page's export, chosen in a fresh page with no history.
   const text = await exportedFile(page);
   const fresh = await freshPage(browser);
-  await fresh.page.getByRole('button', { name: 'Настройки' }).click();
+  await goTo(fresh.page, 'settings');
   await chooseExportFile(fresh.page, text);
   await expect(fresh.page.getByText(/^В файле:/)).toHaveText(/Новых: 1, уже есть: 0\./);
   await fresh.page.getByRole('heading', { name: 'Восстановление из файла экспорта' }).scrollIntoViewIfNeeded();
@@ -422,11 +441,11 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
 
 test('screens: a training session with pause, wellbeing and done; schulte', async ({ page }) => {
   await openApp(page, E2E_URL);
-  await page.getByRole('button', { name: 'Начать тренировку' }).click();
+  await primary(page);
   await playSession(page, { stopAt: 'instruction' });
   await pauseWithEscape(page);
   await shot(page, 'pause');
-  await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
+  await primary(page);
 
   // The first summary of the day is ПЗМР's, the longest one: six metric lines and the «Оценка» of a first block
   // (step, goal, two norm lines, history). On a 720 px high window «Дальше» is reached by scrolling the session.
@@ -436,11 +455,11 @@ test('screens: a training session with pause, wellbeing and done; schulte', asyn
     onScreen: async (kind) => {
       if (kind !== 'summary' || summaryShot) return;
       summaryShot = true;
-      await expect(page.locator('.summary h2')).toHaveText('ПЗМР');
+      await expect(page.locator('[data-screen="summary"] h2')).toHaveText('ПЗМР');
       await shot(page, 'summary-training');
       await page.setViewportSize({ width: 1280, height: 720 });
       await shot(page, 'summary-training-720');
-      const next = page.getByRole('button', { name: 'Дальше' });
+      const next = page.locator('[data-screen="summary"] [data-action="primary"]');
       await next.scrollIntoViewIfNeeded();
       await expect(next).toBeInViewport({ ratio: 1 });
       await expect(page.getByText('Enter — дальше')).toBeInViewport({ ratio: 1 });
@@ -451,8 +470,9 @@ test('screens: a training session with pause, wellbeing and done; schulte', asyn
   expect(summaryShot).toBe(true);
   await shot(page, 'wellbeing');
   await playSession(page, { onScreen: async (kind) => { if (kind === 'done') await shot(page, 'done-training'); } });
+  await screenIs(page, 'done');
   await expect(page.getByRole('heading', { name: 'Сессия завершена' })).toBeVisible();
-  await page.getByRole('button', { name: 'На главную' }).click();
+  await primary(page);
 
   /** The grid size of every Шульте table played; the bot finishes each one. */
   const grids: number[] = [];
@@ -460,19 +480,17 @@ test('screens: a training session with pause, wellbeing and done; schulte', asyn
     if (kind === 'table') grids.push(Math.round(Math.sqrt(await page.locator('.table-grid .table-cell').count())));
   };
   // The first days' plan has no Шульте (W2-R11): the table is opened from free training.
-  await page.getByRole('button', { name: 'Свободная тренировка' }).click();
-  await page.getByRole('button', { name: 'Таблицы Шульте' }).click();
+  await startExercise(page, 'schulte');
   await untilInstruction(page, 'Таблицы Шульте');
-  await page.getByRole('button', { name: 'Начать (Enter)' }).click();
+  await begin(page);
   await expect(page.locator('.table-grid')).toHaveAttribute('data-task', 'schulte');
   await shot(page, 'table-schulte');
   // The first Шульте session ends after its first summary, so exactly one 5×5 block is stored before the second (A-R4).
   await playSession(page, { stopAt: 'summary', onScreen: recordGrid });
-  await endSessionFromSummary(page);
+  await endSession(page);
 
   // The second session's first block is compared with the first one and gets the paper norm.
-  await page.getByRole('button', { name: 'Свободная тренировка' }).click();
-  await page.getByRole('button', { name: 'Таблицы Шульте' }).click();
+  await startExercise(page, 'schulte');
   await playSession(page, { stopAt: 'summary', onScreen: recordGrid });
   const assessment = page.getByRole('list', { name: 'Оценка' }).getByRole('listitem');
   await expect(assessment.filter({ hasText: 'Раньше в этом блоке: прошлый раз' })).toHaveCount(1);
@@ -481,14 +499,15 @@ test('screens: a training session with pause, wellbeing and done; schulte', asyn
   // The rest of the session is played through to «Сессия завершена» (FW12). The bot is fast, so the level may pass 8
   // and the grid grow to 6×6.
   await playSession(page, { onScreen: recordGrid });
+  await screenIs(page, 'done');
   await expect(page.getByRole('heading', { name: 'Сессия завершена' })).toBeVisible();
   await expect(page.getByRole('list', { name: 'Итог по модулям' }).getByRole('listitem')).toHaveText([/^Таблицы Шульте: блоков \d+, уровень /]);
-  await page.getByRole('button', { name: 'На главную' }).click();
+  await primary(page);
 
   // «Прогресс» shows the largest finished grid.
   expect(grids[0]).toBe(5);
   const n = String(Math.max(...grids));
-  await page.getByRole('button', { name: 'Прогресс' }).click();
+  await goTo(page, 'results');
   const schulte = page.getByRole('table', { name: 'Оценка по модулям' }).getByRole('row', { name: new RegExp(`^Таблицы Шульте — ${n}×${n} `) });
   await expect(schulte.getByRole('cell').filter({ hasText: /^\d+,\d\sс \/ \d+,\d\sс$/ })).toHaveCount(1);
   // Trained and untrained modules side by side: the right-aligned column («282 мс / 282 мс», «ещё не
@@ -656,16 +675,16 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await shot(page, 'home-test-format-day');
 
   // The run opens the session: its instruction, its block, its summary with the bests of the one earlier СЗМР run.
-  await page.getByRole('button', { name: 'Начать тренировку' }).click();
+  await primary(page);
   await playSession(page, { stopAt: 'instruction' });
-  await expect(page.locator('.instruction')).toContainText('Прогон в формате теста:');
+  await expect(page.locator('[data-screen="instruction"]')).toContainText('Прогон в формате теста:');
   await shot(page, 'instruction-test-format');
   await playSession(page, { stopAt: 'summary' });
-  const summary = page.locator('.summary');
+  const summary = page.locator('[data-screen="summary"]');
   await expect(summary.locator('h2')).toHaveText('Прогон в формате теста · СЗМР');
   await expect(summary.getByRole('list', { name: 'Показатели' }).getByRole('listitem').first()).toContainText('(лучшее 400)');
   await shot(page, 'summary-test-format');
-  await page.getByRole('button', { name: 'Дальше' }).click();
+  await primary(page);
 
   // The warm-up at L_saved − 1 = 13 (band 3): the form of the day against the usual one, the window on its floor.
   await playSession(page, { stopAt: 'summary' });
@@ -674,11 +693,10 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await expect(lines).toContainText(/Форма дня: медиана \d+\sмс \(обычно \d+\) · разброс \d+\sмс \(обычно \d+\) — /);
   await expect(lines).toContainText(/Окно ответа: \d+\sмс — твой минимум для этой нагрузки \(по уровню — 219\sмс\)\./);
   await shot(page, 'summary-warmup');
-  await endSessionFromSummary(page);
+  await endSession(page);
 
   // Free ПЗМР at L 13: far distractors and the jittered circle; one false start («рано»), then hits on the floor.
-  await page.getByRole('button', { name: 'Свободная тренировка' }).click();
-  await page.getByRole('button', { name: 'ПЗМР', exact: true }).click();
+  await startExercise(page, 'pzmr');
   await playSession(page, { stopAt: 'instruction' });
   await setPressDelay(page, 40);
   await begin(page);
@@ -694,19 +712,18 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
 
   // The next block, stopped after 2 of its 5 signals: counted as 0, the level drops.
   const shown = await page.evaluate(() => window.__bot?.stimuli.length ?? 0);
-  await page.getByRole('button', { name: 'Дальше' }).click();
+  await primary(page);
   await playSession(page, { stopAt: 'reaction' });
   await page.waitForFunction((n) => (window.__bot?.stimuli.length ?? 0) >= n, shown + 2);
   await cancelPendingPresses(page);
   await pauseWithEscape(page);
   await expect(page.getByText(/^Блок прерван на \d+\s% — засчитан как 0, уровень [\d,]+\s→\s[\d,]+\.$/)).toBeVisible();
   await shot(page, 'pause-counted');
-  await page.getByRole('button', { name: 'Завершить сессию' }).click();
-  await expect(page.getByRole('button', { name: 'Начать тренировку' })).toBeVisible();
+  await action(page, 'exit');
+  await screenIs(page, 'home');
 
   // Free Струп at L 0, with the key legend: every press 40 ms after the word is early, and «рано» clears the legend.
-  await page.getByRole('button', { name: 'Свободная тренировка' }).click();
-  await page.getByRole('button', { name: 'Струп' }).click();
+  await startExercise(page, 'stroop');
   await playSession(page, { stopAt: 'instruction' });
   await setPressDelay(page, 40);
   await begin(page);
@@ -721,12 +738,10 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   expect(markBottom, 'the mark ends above the key legend').toBeLessThan(legendTop);
   await cancelPendingPresses(page);
   await setPressDelay(page, 280);
-  await pauseWithEscape(page);
-  await page.getByRole('button', { name: 'Завершить сессию' }).click();
-  await expect(page.getByRole('button', { name: 'Начать тренировку' })).toBeVisible();
+  await endSession(page);
 
   // «Прогресс»: each new section on its own, then the page; nothing sticks out sideways.
-  await page.getByRole('button', { name: 'Прогресс' }).click();
+  await goTo(page, 'results');
   await expect(page.locator('.chart-point').first()).toBeVisible();
   await expectFitsWidth(page.locator('html'), 'the page');
   const section = (heading: string) => page.locator('section').filter({ has: page.getByRole('heading', { name: heading, exact: true }) }).last();
@@ -747,14 +762,13 @@ test('screens: the overload phase on Home; memory grid, card and grid answer', a
   // Scale 0.3: a 90 s memory budget reaches the third block (digits → positions → card).
   await openApp(page, '/?e2e=1&scale=0.3');
   await installLook(page);
-  await page.getByRole('button', { name: 'Настройки' }).click();
+  await goTo(page, 'settings');
   await page.getByLabel('Дата теста').fill(await pageDate(page, 20));
-  await page.getByRole('button', { name: 'Назад' }).click();
+  await goTo(page, 'home');
   await expect(page.getByText('Фаза: перегрузка')).toBeVisible();
   await shot(page, 'home-phase-overload');
 
-  await page.getByRole('button', { name: 'Свободная тренировка' }).click();
-  await page.getByRole('button', { name: 'Память' }).click();
+  await startExercise(page, 'memory');
   await untilInstruction(page, 'Память', 'Клетки загораются');
   await begin(page);
   await shootMemoryTrial(page, { row: 'memory-grid' });
@@ -771,7 +785,5 @@ test('screens: the overload phase on Home; memory grid, card and grid answer', a
   await shot(page, 'instruction-memory-card');
   await begin(page);
   await shootMemoryTrial(page, { row: 'memory-card' });
-  await pauseWithEscape(page);
-  await page.getByRole('button', { name: 'Завершить сессию' }).click();
-  await expect(page.getByRole('button', { name: 'Начать тренировку' })).toBeVisible();
+  await endSession(page);
 });

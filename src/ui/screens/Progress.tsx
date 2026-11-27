@@ -15,6 +15,7 @@ import {
   type TestFormatProgress,
   type TrendView,
 } from '../progressModel';
+import { dataAction, dataNav, dataScreen } from '../screenIds';
 import { moduleTitles } from '../../modules/registry';
 import { periodSeconds, plural, signedMs } from '../../session/steps';
 import ReadinessBlock from '../views/ReadinessBlock';
@@ -404,10 +405,14 @@ export default function Progress({ onBack }: ProgressProps) {
   }, [repo, attempt]);
 
   return (
-    <section aria-label="Прогресс" className="progress">
+    <section
+      aria-label="Прогресс"
+      className="progress"
+      {...dataScreen(error !== null && model === null ? 'load-error' : model === null ? 'loading' : 'results')}
+    >
       <h2>Прогресс</h2>
       <div className="actions">
-        <button type="button" onClick={onBack}>
+        <button type="button" {...dataNav('home')} onClick={onBack}>
           Назад
         </button>
       </div>
@@ -415,7 +420,7 @@ export default function Progress({ onBack }: ProgressProps) {
         <>
           <p role="alert">Не удалось загрузить данные: {error}</p>
           <div className="actions">
-            <button type="button" onClick={() => { setError(null); setAttempt((n) => n + 1); }}>
+            <button type="button" {...dataAction('primary')} onClick={() => { setError(null); setAttempt((n) => n + 1); }}>
               Повторить
             </button>
           </div>

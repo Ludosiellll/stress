@@ -3,6 +3,7 @@ import { measureRefresh } from '../../engine/timing';
 import { useApp } from '../AppContext';
 import { FALLBACK_FRAME_MS } from '../frameSampler';
 import { useKeyDown } from '../keys';
+import { dataAction, dataScreen } from '../screenIds';
 
 export interface WarningsProps {
   /** Frame timestamps for about 1 s (requestAnimationFrame); stops when `signal` aborts. */
@@ -69,7 +70,7 @@ export default function Warnings({ measureFrames, onReady, onBack }: WarningsPro
 
   if (check.kind === 'measuring') {
     return (
-      <div className="screen-center">
+      <div className="screen-center" {...dataScreen('checking')}>
         <p>Проверка экрана и питания…</p>
         <p className="muted">Не нажимай клавиши, это займёт секунду.</p>
       </div>
@@ -77,7 +78,7 @@ export default function Warnings({ measureFrames, onReady, onBack }: WarningsPro
   }
   const headline = check.battery ? HEADLINE.battery : check.droppedRatio !== null ? HEADLINE.dropping : HEADLINE.failed;
   return (
-    <div className="screen-center">
+    <div className="screen-center" {...dataScreen('warn')}>
       <p role="alert" className="warning">
         {headline}
       </p>
@@ -87,10 +88,10 @@ export default function Warnings({ measureFrames, onReady, onBack }: WarningsPro
         {check.failed && headline !== HEADLINE.failed && <li>{HEADLINE.failed}</li>}
       </ul>
       <div className="actions">
-        <button type="button" className="primary" autoFocus onClick={() => { onReady(check.frameMs); }}>
+        <button type="button" className="primary" {...dataAction('primary')} autoFocus onClick={() => { onReady(check.frameMs); }}>
           Продолжить всё равно
         </button>
-        <button type="button" onClick={onBack}>
+        <button type="button" {...dataAction('secondary')} onClick={onBack}>
           Назад
         </button>
       </div>

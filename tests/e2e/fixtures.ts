@@ -1,5 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { test as base, expect, type Browser, type Locator, type Page } from '@playwright/test';
+import type { ModuleId } from '../../src/engine/types';
+import type { ActionId, NavId, ScreenId } from '../../src/ui/screenIds';
 import { openApp } from './bot';
 
 /** Collects the page's console errors and uncaught errors into `errors`. */
@@ -61,24 +63,71 @@ export async function shot(page: Page, name: string, fullPage = false): Promise<
 }
 
 /**
- * Presses Escape until `what` shows: a heading of that name, or the locator. A session screen listens to keys only
+ * Presses Escape until `what` shows (a screen by its `data-screen`, or a hint). A session screen listens to keys only
  * while no controller call runs, and from the task after it mounted (useKeyDown attaches its listener in a timeout), so
  * an Escape pressed right after a screen came up can be lost. The press is repeated until `what` is visible, so it
  * must be a screen a further press leaves as it is: the pause menu ignores Escape, the hint of a used-up restart only
- * shows again. Not for the diagnostic restart notice: Escape on it opens «Пауза» over it, so a repeated press would hide
+ * shows again. Not for the diagnostic restart notice: Escape on it opens the pause over it, so a repeated press would hide
  * it (press once in a running reaction block instead, whose own listener is attached while it plays).
  */
-export async function escapeUntil(page: Page, what: string | Locator): Promise<void> {
-  const target = typeof what === 'string' ? page.getByRole('heading', { name: what }) : what;
+export async function escapeUntil(page: Page, what: Locator): Promise<void> {
   await expect(async () => {
     await page.keyboard.press('Escape');
-    await expect(target).toBeVisible({ timeout: 1_000 });
+    await expect(what).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 20_000 });
 }
 
-/** Opens the pause menu with Escape and waits for it (escapeUntil «Пауза»). */
+/** Opens the pause menu with Escape and waits for it (escapeUntil the pause screen). */
 export function pauseWithEscape(page: Page): Promise<void> {
-  return escapeUntil(page, 'Пауза');
+  return escapeUntil(page, page.locator('[data-screen="pause"]'));
+}
+
+/**
+ * The hooks of spec §8.14: e2e tests drive the app by `data-screen`, `data-action`, `data-nav` and `data-exercise` only;
+ * texts are read to check content, never to find a button or tell a screen.
+ */
+
+/** Waits until the screen `id` is on display. */
+export async function screenIs(page: Page, id: ScreenId): Promise<void> {
+  await expect(page.locator(`[data-screen="${id}"]`)).toBeVisible();
+}
+
+/** Clicks the button with `data-action` `id` on the screen on display. */
+export async function action(page: Page, id: ActionId): Promise<void> {
+  await page.locator(`[data-action="${id}"]`).click();
+}
+
+/** Clicks the main action of the screen on display. */
+export function primary(page: Page): Promise<void> {
+  return action(page, 'primary');
+}
+
+/** A section with its navigation item. */
+const SECTIONS = ['home', 'results', 'exercises', 'settings'] as const satisfies readonly NavId[];
+
+/**
+ * Goes to a section by its navigation item and waits for it. Until the top bar, the sections are reached from Home:
+ * from another section «Назад» (`data-nav="home"`) leads there first.
+ */
+export async function goTo(page: Page, where: NavId): Promise<void> {
+  const shown = page.locator(SECTIONS.map((id) => `[data-screen="${id}"]`).join(', '));
+  await expect(shown).toBeVisible();
+  const current = await shown.getAttribute('data-screen');
+  if (current === where) return;
+  if (where !== 'home' && current !== 'home') await goTo(page, 'home');
+  await page.locator(`[data-nav="${where}"]`).click();
+  await screenIs(page, where);
+}
+
+/** From Home: «Свободная тренировка», then the exercise by its `data-exercise`; the session screen comes up. */
+export async function startExercise(page: Page, module: ModuleId): Promise<void> {
+  await goTo(page, 'exercises');
+  await page.locator(`[data-exercise="${module}"]`).click();
+}
+
+/** From Home: the control diagnostic, the second action of Home. */
+export async function startDiagnostic(page: Page): Promise<void> {
+  await page.locator('[data-screen="home"] [data-action="secondary"]').click();
 }
 
 /** Nothing inside the element sticks out sideways: its scrollWidth is within its clientWidth (A-R24). */

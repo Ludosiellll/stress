@@ -116,6 +116,12 @@ function restartCells(): string[] {
 }
 
 describe('Done', () => {
+  it('carries the e2e hooks: data-screen on the root, data-action on the button (spec §8.14)', () => {
+    const { container } = render(<Done diagnostic={null} seriesTotal={null} summaries={[]} onHome={vi.fn()} />);
+    expect(container.firstElementChild?.getAttribute('data-screen')).toBe('done');
+    expect(screen.getByRole('button', { name: 'На главную' }).getAttribute('data-action')).toBe('primary');
+  });
+
   it('lists the twelve diagnostic results, the W2 ones after the number series', () => {
     render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} onHome={vi.fn()} />);
     expect(cells()).toEqual([

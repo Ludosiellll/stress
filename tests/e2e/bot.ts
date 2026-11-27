@@ -5,6 +5,7 @@ import { MemoryRepository } from '../../src/data/memoryRepository';
 import type { BlockRow } from '../../src/data/rows';
 import { LETTER_KEY_CODES } from '../../src/modules/numseries/letters';
 import type { StimulusEvent } from '../../src/testing/e2eHooks';
+import { SCREEN_IDS, type ScreenId } from '../../src/ui/screenIds';
 
 /**
  * A bot that plays the app perfectly in e2e mode (`?e2e=1`).
@@ -14,7 +15,9 @@ import type { StimulusEvent } from '../../src/testing/e2eHooks';
  *   and nothing on no-go trials. The runner stamps presses with `event.timeStamp`, so the synthetic events
  *   are timed like real ones.
  * - Tables are clicked in task order with real mouse clicks, number series and memory rows are answered from
- *   `data-e2e-answer`, and every other screen is driven through its visible buttons, like a user.
+ *   `data-e2e-answer`, and every other screen is driven through its buttons, like a user.
+ * - Screens are told apart by `data-screen` on their root and buttons by `data-action` (spec §8.14), never by
+ *   their texts: texts and looks may change, the hooks stay.
  */
 
 interface BotState {
@@ -102,83 +105,56 @@ export async function cancelPendingPresses(page: Page): Promise<void> {
   });
 }
 
-export type Screen =
-  | 'none'
-  | 'loading'
-  | 'checking'
-  | 'warn'
-  | 'instruction'
-  | 'reaction'
-  | 'table'
-  | 'series'
-  /** A memory block (presentation and answers, every trial of the block). */
-  | 'memory'
-  /** The strategy lesson before the first 3×3 card (F13). */
-  | 'lesson'
-  | 'summary'
-  | 'fatigue'
-  | 'notice'
-  /** A diagnostic reaction block with dropped frames is replayed once (headless Chromium can drop frames). */
-  | 'replay'
-  | 'pause'
-  | 'save_error'
-  | 'wellbeing'
-  | 'done'
-  | 'unknown';
-
-/** Screens the driver acts on; the others it waits through. */
-const ACTIONABLE: readonly Screen[] = [
-  'warn',
-  'instruction',
-  'table',
-  'series',
-  'memory',
-  'lesson',
-  'summary',
-  'fatigue',
-  'replay',
-  'wellbeing',
-  'done',
-];
+/**
+ * A screen by its `data-screen` (spec §8.14); `none` — nothing on screen yet (a session between two steps), `unknown` —
+ * a session screen without a known `data-screen`: the bot stops on it.
+ */
+export type Screen = ScreenId | 'none' | 'unknown';
 
 /**
- * The current session screen. A screen that needs an action is returned once (`fresh`): the call marks
- * its root element, so the same screen is not acted on twice while the app is still busy with the first
- * action. `stopAt` is never marked.
+ * Screens the driver acts on; it waits through the others (`checking`, `loading`, `reaction`). A `notice` is acted on
+ * only for a diagnostic replay (`data-reason` `timing` or `restart`).
  */
-async function claimScreen(page: Page, stopAt: Screen): Promise<{ kind: Screen; fresh: boolean }> {
-  return page.evaluate(({ actionable, stopAt }) => {
-    const root = document.querySelector('.session')?.firstElementChild ?? null;
-    if (root === null) return { kind: 'none' as const, fresh: false };
-    const has = (c: string): boolean => root.classList.contains(c);
-    const heading = root.querySelector('h2')?.textContent ?? '';
-    const text = root.textContent;
-    let kind: Screen;
-    if (has('reaction')) kind = 'reaction';
-    else if (has('table-screen')) kind = 'table';
-    else if (has('series')) kind = 'series';
-    else if (has('memory')) kind = 'memory';
-    else if (has('lesson')) kind = 'lesson';
-    else if (has('instruction')) kind = 'instruction';
-    else if (has('summary')) kind = 'summary';
-    else if (has('wellbeing')) kind = 'wellbeing';
-    else if (has('done')) kind = 'done';
-    else if (heading === 'Пауза') kind = 'pause';
-    else if (heading === 'Усталость') kind = 'fatigue';
-    else if (heading === 'Блок прерван') kind = 'notice';
-    else if (heading === 'Повтор блока') kind = 'replay';
-    else if (heading === 'Ошибка сохранения') kind = 'save_error';
-    else if (text.includes('Проверка экрана')) kind = 'checking';
-    else if (text.includes('Продолжить всё равно')) kind = 'warn';
-    else if (text.includes('Загрузка')) kind = 'loading';
-    else kind = 'unknown';
-    if (!actionable.includes(kind)) return { kind, fresh: false };
+const ACTIONABLE: readonly Screen[] = ['warn', 'instruction', 'table', 'series', 'memory', 'lesson', 'summary', 'fatigue', 'notice', 'wellbeing', 'done'];
+/** Notices a perfect player still meets: a diagnostic block replayed after dropped frames or restarted by the first Esc. */
+const PASSED_NOTICES: readonly string[] = ['timing', 'restart'];
+/** Screens a perfect player never sees: the bot fails on them. */
+const STOPPERS: readonly Screen[] = ['notice', 'pause', 'save-error', 'history-error', 'crash', 'start-failed', 'boot-error', 'load-error', 'unknown'];
+
+/**
+ * The current screen: inside a session its screen (`.session [data-screen]`), otherwise the page's. A screen that needs
+ * an action is returned once (`fresh`): the call marks its root element, so the same screen is not acted on twice while
+ * the app is still busy with the first action. `stopAt` is never marked.
+ */
+async function claimScreen(page: Page, stopAt: Screen): Promise<{ kind: Screen; reason: string | null; fresh: boolean }> {
+  type Lists = { ids: readonly string[]; actionable: readonly string[]; passed: readonly string[]; stopAt: string };
+  const found = await page.evaluate(({ ids, actionable, passed, stopAt }: Lists) => {
+    const session = document.querySelector('.session');
+    const root = session === null ? document.querySelector('[data-screen]') : session.querySelector('[data-screen]');
+    if (root === null) {
+      // An empty session screen is between two steps; anything else in it without a mark is a screen the bot cannot know.
+      const kind = session === null || session.firstElementChild === null ? 'none' : 'unknown';
+      return { kind, reason: null, fresh: false };
+    }
+    const id = root.getAttribute('data-screen') ?? '';
+    const kind = ids.includes(id) ? id : 'unknown';
+    const reason = root.getAttribute('data-reason');
+    if (!actionable.includes(kind) || (kind === 'notice' && !passed.includes(reason ?? ''))) return { kind, reason, fresh: false };
     const seen = (window.__botSeen ??= new WeakSet());
     const fresh = !seen.has(root);
     // The screen the caller stops at is left unclaimed: the next playSession acts on it.
     if (kind !== stopAt) seen.add(root);
-    return { kind, fresh };
-  }, { actionable: ACTIONABLE, stopAt });
+    return { kind, reason, fresh };
+  }, { ids: SCREEN_IDS, actionable: ACTIONABLE, passed: PASSED_NOTICES, stopAt });
+  return { ...found, kind: found.kind as Screen };
+}
+
+/** The main action of Home: it is there once Home has loaded. */
+const HOME_START = '[data-screen="home"] [data-action="primary"]';
+
+/** Clicks the button with this `data-action` on the session screen. */
+async function act(page: Page, action: 'primary' | 'secondary'): Promise<void> {
+  await page.locator(`.session [data-action="${action}"]`).click();
 }
 
 type TableTask = 'black_up' | 'red_down' | 'alternate' | 'schulte';
@@ -296,8 +272,8 @@ async function pressLetterKeys(page: Page, letters: readonly string[]): Promise<
 export async function playMemory(page: Page): Promise<void> {
   for (;;) {
     const next = await page.waitForFunction(() => {
-      const root = document.querySelector('.session')?.firstElementChild ?? null;
-      if (root === null || !root.classList.contains('memory')) return { done: true, answer: '', mode: '', counter: '' };
+      const root = document.querySelector('.session [data-screen]');
+      if (root?.getAttribute('data-screen') !== 'memory') return { done: true, answer: '', mode: '', counter: '' };
       const r = root.querySelector('.memory-response[data-e2e-answer]');
       if (r === null) return null;
       return {
@@ -329,13 +305,25 @@ export async function playMemory(page: Page): Promise<void> {
   }
 }
 
-/** «Экспорт данных» in Settings; returns the text of the trainer-export-*.json download (back on Home after). */
+/** From Home to Settings by its navigation item. */
+async function openSettings(page: Page): Promise<void> {
+  await page.locator('[data-nav="settings"]').click();
+  await expect(page.locator('[data-screen="settings"]')).toBeVisible();
+}
+
+/** From Settings back to Home by its navigation item. */
+async function backHome(page: Page): Promise<void> {
+  await page.locator('[data-nav="home"]').click();
+  await expect(page.locator(HOME_START)).toBeVisible();
+}
+
+/** «Экспорт данных» in Settings; returns the text of the trainer-export-*.json download (from Home, back on Home after). */
 export async function exportedFile(page: Page): Promise<string> {
-  await page.getByRole('button', { name: 'Настройки' }).click();
+  await openSettings(page);
   const download = page.waitForEvent('download', { predicate: (d) => /^trainer-export-.*\.json$/.test(d.suggestedFilename()) });
   await page.getByRole('button', { name: 'Экспорт данных (JSON и CSV)' }).click();
   const path = await (await download).path();
-  await page.getByRole('button', { name: 'Назад' }).click();
+  await backHome(page);
   return readFileSync(path, 'utf8');
 }
 
@@ -389,14 +377,13 @@ export async function historyBundle(page: Page, o: { sessions: { daysAgo: number
   return exportBundle(repo, '0.2.0');
 }
 
-/** Settings → the file → «Восстановить» → «Готово.» → «Назад»: back on Home with the history of `text`. */
+/** Home → Settings → the file → «Восстановить» → «Готово.» → Home again, with the history of `text`. */
 export async function restoreBundle(page: Page, text: string): Promise<void> {
-  await page.getByRole('button', { name: 'Настройки' }).click();
+  await openSettings(page);
   await chooseExportFile(page, text);
   await page.getByRole('button', { name: 'Восстановить', exact: true }).click();
   await expect(page.getByText(/^Готово\./)).toBeVisible();
-  await page.getByRole('button', { name: 'Назад' }).click();
-  await expect(page.getByRole('button', { name: 'Начать тренировку' })).toBeVisible();
+  await backHome(page);
 }
 
 /** The page's local date `days` from today, YYYY-MM-DD (the app counts days in the page's time zone). */
@@ -413,7 +400,7 @@ export async function fillWellbeing(page: Page): Promise<void> {
   await page.getByRole('spinbutton', { name: 'Сон прошлой ночью, часов' }).fill('7.5');
   await page.getByRole('radio', { name: 'Нет', exact: true }).check();
   await page.getByRole('radio', { name: '4', exact: true }).check();
-  await page.getByRole('button', { name: 'Сохранить' }).click();
+  await act(page, 'primary');
 }
 
 export interface PlayOptions {
@@ -427,8 +414,9 @@ export interface PlayOptions {
 }
 
 /**
- * Plays the session on screen to the end (`done`, left on screen) or until `stopAt`. Fails on an
- * interruption notice, a save error, a pause or an unknown screen: a perfect player never sees them.
+ * Plays the session on screen to the end (`done`, left on screen) or until `stopAt`. Fails on an interruption notice
+ * (other than a diagnostic replay), a save or read error, a pause, a crash or a screen without a known `data-screen`:
+ * a perfect player never sees them.
  */
 export async function playSession(page: Page, o: PlayOptions = {}): Promise<Screen[]> {
   const stopAt = o.stopAt ?? 'done';
@@ -437,7 +425,7 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
   let last: Screen = 'none';
   for (;;) {
     if (Date.now() > deadline) throw new Error(`playSession: timed out; screens so far: ${seen.join(' → ')}`);
-    const { kind, fresh } = await claimScreen(page, stopAt);
+    const { kind, reason, fresh } = await claimScreen(page, stopAt);
     if (kind !== last) {
       seen.push(kind);
       last = kind;
@@ -446,9 +434,9 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
       if (fresh && o.onScreen !== undefined) await o.onScreen(kind);
       return seen;
     }
-    if (kind === 'notice' || kind === 'save_error' || kind === 'pause' || kind === 'unknown') {
-      const text = await page.locator('.session').innerText();
-      throw new Error(`playSession: unexpected ${kind} screen: ${text}`);
+    if (STOPPERS.includes(kind) && !(kind === 'notice' && PASSED_NOTICES.includes(reason ?? ''))) {
+      const text = await page.locator('main').innerText();
+      throw new Error(`playSession: unexpected ${kind} screen${reason === null ? '' : ` (${reason})`}: ${text}`);
     }
     if (!fresh) {
       await page.waitForTimeout(20);
@@ -457,10 +445,11 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
     if (o.onScreen !== undefined) await o.onScreen(kind);
     switch (kind) {
       case 'warn':
-        await page.getByRole('button', { name: 'Продолжить всё равно' }).click();
-        break;
       case 'instruction':
-        await page.getByRole('button', { name: 'Начать (Enter)' }).click();
+      case 'lesson':
+      case 'summary':
+      case 'notice':
+        await act(page, 'primary');
         break;
       case 'table':
         await playTable(page);
@@ -471,20 +460,11 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
       case 'memory':
         await playMemory(page);
         break;
-      case 'lesson':
-        await page.getByRole('button', { name: 'Понятно (Enter)' }).click();
-        break;
-      case 'summary':
-        await page.getByRole('button', { name: 'Дальше' }).click();
-        break;
       case 'fatigue':
-        await page.getByRole('button', { name: 'Продолжить' }).click();
-        break;
-      case 'replay':
-        await page.getByRole('button', { name: 'Дальше (Enter)' }).click();
+        await act(page, 'secondary');
         break;
       case 'wellbeing':
-        if (o.wellbeing === 'skip') await page.getByRole('button', { name: 'Пропустить' }).click();
+        if (o.wellbeing === 'skip') await act(page, 'secondary');
         else await fillWellbeing(page);
         break;
       case 'done':
@@ -498,6 +478,6 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
 /** Opens the app in e2e mode and waits for Home with the reaction bot installed. */
 export async function openApp(page: Page, url: string): Promise<void> {
   await page.goto(url);
-  await expect(page.getByRole('button', { name: 'Начать тренировку' })).toBeVisible();
+  await expect(page.locator(HOME_START)).toBeVisible();
   await installReactionBot(page);
 }

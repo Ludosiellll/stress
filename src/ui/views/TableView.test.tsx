@@ -55,7 +55,8 @@ const order = (): string[] =>
 
 describe('TableView', () => {
   it('marks the grid with its task and every cell with its value and colour (stable hooks for the e2e bot)', () => {
-    render(<TableView step={step()} busy={false} onProgress={vi.fn()} onSubmit={vi.fn()} />);
+    const { container } = render(<TableView step={step()} busy={false} onProgress={vi.fn()} onSubmit={vi.fn()} />);
+    expect(container.querySelector('.table-screen')?.getAttribute('data-screen')).toBe('table');
     const grid = screen.getByRole('group', { name: 'Таблица' });
     expect(grid.dataset['task']).toBe('schulte');
     const cells = within(grid).getAllByRole('button');

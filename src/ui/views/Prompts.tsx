@@ -1,19 +1,20 @@
 import type { SaveErrorWhat } from '../../session/steps';
 import { noBreakUnits } from '../format';
 import { fromControl, isEnter, useKeyDown } from '../keys';
+import { dataAction, dataScreen, type NoticeReason } from '../screenIds';
 
 /** Small session screens: fatigue question, save error, interruption notice, lesson, pause menu. */
 
 export function FatiguePrompt({ busy, onAnswer }: { busy: boolean; onAnswer: (stop: boolean) => void }) {
   return (
-    <div className="screen-center">
+    <div className="screen-center" {...dataScreen('fatigue')}>
       <h2 tabIndex={-1}>Усталость</h2>
       <p>Похоже на усталость: реакция замедлилась, ошибок больше. Закончить этот модуль?</p>
       <div className="actions">
-        <button type="button" className="primary" autoFocus disabled={busy} onClick={() => { onAnswer(true); }}>
+        <button type="button" className="primary" {...dataAction('primary')} autoFocus disabled={busy} onClick={() => { onAnswer(true); }}>
           Закончить модуль
         </button>
-        <button type="button" disabled={busy} onClick={() => { onAnswer(false); }}>
+        <button type="button" {...dataAction('secondary')} disabled={busy} onClick={() => { onAnswer(false); }}>
           Продолжить
         </button>
       </div>
@@ -47,22 +48,22 @@ const ABANDON: Record<SaveErrorWhat, { label: string; note: string | null }> = {
 export function SaveError({ message, canAbandon, what, busy, onRetry, onAbandon, onExit }: SaveErrorProps) {
   const abandon = ABANDON[what];
   return (
-    <div className="screen-center">
+    <div className="screen-center" {...dataScreen('save-error')}>
       <h2 tabIndex={-1}>Ошибка сохранения</h2>
       <p role="alert" className="warning">
         {message}
       </p>
       {canAbandon && abandon.note !== null && <p className="muted">{abandon.note}</p>}
       <div className="actions">
-        <button type="button" className="primary" autoFocus disabled={busy} onClick={onRetry}>
+        <button type="button" className="primary" {...dataAction('primary')} autoFocus disabled={busy} onClick={onRetry}>
           Повторить
         </button>
         {canAbandon ? (
-          <button type="button" disabled={busy} onClick={onAbandon}>
+          <button type="button" {...dataAction('secondary')} disabled={busy} onClick={onAbandon}>
             {abandon.label}
           </button>
         ) : (
-          <button type="button" disabled={busy} onClick={onExit}>
+          <button type="button" {...dataAction('exit')} disabled={busy} onClick={onExit}>
             Завершить сессию
           </button>
         )}
@@ -78,16 +79,16 @@ export function SaveError({ message, canAbandon, what, busy, onRetry, onAbandon,
  */
 export function HistoryError({ busy, onRetry, onExit }: { busy: boolean; onRetry: () => void; onExit: () => void }) {
   return (
-    <div className="screen-center">
+    <div className="screen-center" {...dataScreen('history-error')}>
       <h2 tabIndex={-1}>Ошибка чтения</h2>
       <p role="alert" className="warning">
         Не удалось прочитать историю тренировок. Данные не изменены.
       </p>
       <div className="actions">
-        <button type="button" className="primary" autoFocus disabled={busy} onClick={onRetry}>
+        <button type="button" className="primary" {...dataAction('primary')} autoFocus disabled={busy} onClick={onRetry}>
           Повторить
         </button>
-        <button type="button" disabled={busy} onClick={onExit}>
+        <button type="button" {...dataAction('exit')} disabled={busy} onClick={onExit}>
           На главную
         </button>
       </div>
@@ -99,29 +100,31 @@ export interface NoticeProps {
   /** Heading; default «Блок прерван». */
   title?: string;
   text: string;
+  /** Why the block starts again (`data-reason`, spec §8.14). */
+  reason: NoticeReason;
   onContinue: () => void;
   /** Offered after repeated failures: leave the session instead of trying again. */
   onExit?: (() => void) | undefined;
 }
 
 /** Why the block was thrown away; Enter goes on to a fresh block. */
-export function Notice({ title = 'Блок прерван', text, onContinue, onExit }: NoticeProps) {
+export function Notice({ title = 'Блок прерван', text, reason, onContinue, onExit }: NoticeProps) {
   useKeyDown((e) => {
     if (!isEnter(e) || fromControl(e)) return;
     e.preventDefault();
     onContinue();
   });
   return (
-    <div className="screen-center">
+    <div className="screen-center" {...dataScreen('notice')} data-reason={reason}>
       <h2 tabIndex={-1}>{title}</h2>
       <p className="notice">{text}</p>
       <p className="hint">Нажми Enter, чтобы продолжить. Esc — пауза.</p>
       <div className="actions">
-        <button type="button" className="primary" onClick={onContinue}>
+        <button type="button" className="primary" {...dataAction('primary')} onClick={onContinue}>
           Дальше (Enter)
         </button>
         {onExit !== undefined && (
-          <button type="button" onClick={onExit}>
+          <button type="button" {...dataAction('exit')} onClick={onExit}>
             Завершить сессию
           </button>
         )}
@@ -145,7 +148,7 @@ export function Lesson({ lines, onContinue }: LessonProps) {
   });
   const [title = '', ...points] = lines;
   return (
-    <div className="screen-center lesson">
+    <div className="screen-center lesson" {...dataScreen('lesson')}>
       <h2 tabIndex={-1}>{title}</h2>
       <ul className="lesson-points">
         {points.map((line) => (
@@ -154,7 +157,7 @@ export function Lesson({ lines, onContinue }: LessonProps) {
       </ul>
       <p className="hint">Нажми Enter, чтобы продолжить. Esc — пауза.</p>
       <div className="actions">
-        <button type="button" className="primary" onClick={onContinue}>
+        <button type="button" className="primary" {...dataAction('primary')} onClick={onContinue}>
           Понятно (Enter)
         </button>
       </div>
@@ -174,15 +177,15 @@ export interface PauseMenuProps {
 /** Escape does nothing here: going on takes Enter on the focused button or a click. */
 export function PauseMenu({ text, restartBlock, onResume, onExit }: PauseMenuProps) {
   return (
-    <div className="screen-center">
+    <div className="screen-center" {...dataScreen('pause')}>
       <h2 tabIndex={-1}>Пауза</h2>
       {text !== '' && <p>{noBreakUnits(text)}</p>}
       <p>Уже сохранённые блоки не пропадут.</p>
       <div className="actions">
-        <button type="button" className="primary" autoFocus onClick={onResume}>
+        <button type="button" className="primary" {...dataAction('primary')} autoFocus onClick={onResume}>
           {restartBlock ? 'Продолжить блок заново' : 'Продолжить'}
         </button>
-        <button type="button" onClick={onExit}>
+        <button type="button" {...dataAction('exit')} onClick={onExit}>
           Завершить сессию
         </button>
       </div>

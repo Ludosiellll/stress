@@ -43,7 +43,8 @@ afterEach(() => {
 
 describe('NumSeriesView', () => {
   it('shows the series large with a question mark and focuses the answer field', () => {
-    render(<NumSeriesView step={step([A, B])} exposeAnswer={false} busy={false} onProgress={vi.fn()} onSubmit={vi.fn()} />);
+    const { container } = render(<NumSeriesView step={step([A, B])} exposeAnswer={false} busy={false} onProgress={vi.fn()} onSubmit={vi.fn()} />);
+    expect(container.firstElementChild?.getAttribute('data-screen')).toBe('series');
     expect(screen.getByText('2, 5, 11, 23, 47, ?')).toBeTruthy();
     expect(screen.getByText('Задача 1 из 2')).toBeTruthy();
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Ответ' });

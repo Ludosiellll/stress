@@ -11,6 +11,10 @@ import { planLine } from '../homeModel';
 import { renderWithApp } from '../testUtils';
 import Home from './Home';
 
+/** The data-screen of the screen on display (spec §8.14). */
+const shownScreen = (): string | null => document.querySelector('[data-screen]')?.getAttribute('data-screen') ?? null;
+const attrOf = (name: string, attr: string): string | null => screen.getByRole('button', { name }).getAttribute(attr);
+
 const DEFERRED_NOTE = 'Новые показатели войдут в индекс со следующей диагностики.';
 
 function noResults(over: Partial<DiagnosticResults>): string {
@@ -404,6 +408,21 @@ describe('Home day change', () => {
   });
 });
 
+describe('Home hooks (spec §8.14)', () => {
+  it('the root is home; the start is the main action, the diagnostic the second; the sections are navigation', async () => {
+    const repo = new MemoryRepository();
+    renderWithApp(<Home onStart={vi.fn()} onFree={vi.fn()} onProgress={vi.fn()} onSettings={vi.fn()} />, createFakePlatform({ repo }), repo);
+    expect(shownScreen()).toBe('loading');
+    await settleUntil(() => screen.queryByRole('button', { name: 'Начать тренировку' }) !== null, 'Home');
+    expect(shownScreen()).toBe('home');
+    expect(attrOf('Начать тренировку', 'data-action')).toBe('primary');
+    expect(attrOf('Контрольная диагностика', 'data-action')).toBe('secondary');
+    expect(attrOf('Свободная тренировка', 'data-nav')).toBe('exercises');
+    expect(attrOf('Прогресс', 'data-nav')).toBe('results');
+    expect(attrOf('Настройки', 'data-nav')).toBe('settings');
+  });
+});
+
 describe('Home load failure', () => {
   it('logs the error and keeps «Повторить» and «Настройки» available', async () => {
     const repo = new MemoryRepository();
@@ -411,6 +430,9 @@ describe('Home load failure', () => {
     const handlers = { onStart: vi.fn(), onFree: vi.fn(), onProgress: vi.fn(), onSettings: vi.fn() };
     renderWithApp(<Home {...handlers} />, createFakePlatform({ repo }), repo);
     await screen.findByText(/Не удалось загрузить данные: плохая дата/);
+    expect(shownScreen()).toBe('load-error');
+    expect(attrOf('Повторить', 'data-action')).toBe('primary');
+    expect(attrOf('Настройки', 'data-nav')).toBe('settings');
     await vi.waitFor(async () => {
       expect((await repo.listLog(5)).some((r) => r.level === 'error' && r.message.includes('плохая дата'))).toBe(true);
     });

@@ -9,6 +9,7 @@ import { useApp } from '../AppContext';
 import { buildReport, logEvent, safeAppVersion } from '../errorLog';
 import { decimal, localDate, localStamp } from '../format';
 import { collectFrameTimestamps } from '../frameSampler';
+import { dataNav, dataScreen } from '../screenIds';
 import RestoreSection from '../views/RestoreSection';
 
 export interface SettingsProps {
@@ -349,21 +350,21 @@ export default function Settings({ onBack, measureFrames = (signal) => collectFr
 
   if (loadError !== null) {
     return (
-      <div className="settings">
+      <div className="settings" {...dataScreen('load-error')}>
         <h2>Настройки</h2>
         <p role="alert">Не удалось загрузить настройки: {loadError}</p>
         <div className="actions">
-          <button type="button" onClick={onBack}>
+          <button type="button" {...dataNav('home')} onClick={onBack}>
             Назад
           </button>
         </div>
       </div>
     );
   }
-  if (!loaded) return <p>Загрузка…</p>;
+  if (!loaded) return <p {...dataScreen('loading')}>Загрузка…</p>;
 
   return (
-    <div className="settings">
+    <div className="settings" {...dataScreen('settings')}>
       <h2>Настройки</h2>
       {platform.kind === 'web' && (
         <p className="muted">Веб-версия: данные хранятся только до закрытия страницы.</p>
@@ -459,7 +460,7 @@ export default function Settings({ onBack, measureFrames = (signal) => collectFr
 
       <p>Версия приложения: {version ?? 'неизвестна'}</p>
       <div className="actions">
-        <button type="button" disabled={restoring} onClick={onBack}>
+        <button type="button" {...dataNav('home')} disabled={restoring} onClick={onBack}>
           Назад
         </button>
       </div>

@@ -9,7 +9,7 @@ import { NO_STRESSORS } from '../../modules/reaction/common';
 import { moduleTitles } from '../../modules/registry';
 import type { BlockTimeline, TrialSpec } from '../../engine/reaction/types';
 import type { DiscardOutcome, SessionStartOptions } from '../../session/controller';
-import type { BlockSummaryView, Step, StepOf } from '../../session/steps';
+import { DIAGNOSTIC_RESTART_NOTICE, UNRELIABLE_REPLAY_NOTICE, type BlockSummaryView, type Step, type StepOf } from '../../session/steps';
 import { frameStamps, manualFrames, mockCanvas, nextTask, settleUntil, stamped, type ManualFrames } from '../../testing/domFakes';
 import { createAudioOut, type AudioOut } from '../../runtime/audio/audioOut';
 import { FakeAudioContext } from '../../testing/fakeAudio';
@@ -99,6 +99,11 @@ type FakeDriver = { step: Step; escAllowed: boolean } & {
 };
 
 const RESTARTED: DiscardOutcome = { kind: 'restarted' };
+
+/** The data-screen of the screen on display (spec §8.14). */
+const shownScreen = (): string | null => document.querySelector('.session [data-screen]')?.getAttribute('data-screen') ?? null;
+/** The data-action of the button `name`. */
+const actionOf = (name: string): string | null => screen.getByRole('button', { name }).getAttribute('data-action');
 
 function fakeDriver(first: Step): FakeDriver {
   return {
@@ -210,7 +215,7 @@ describe('Session start', () => {
     await renderSession(async () => {
       // Plain timers, not nextTask: this runs inside the act() of renderSession's own wait.
       for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0));
-      loadingSeen = screen.queryByText('Загрузка…') !== null;
+      loadingSeen = screen.queryByText('Загрузка…') !== null && shownScreen() === 'loading';
       return fakeDriver(INSTRUCTION);
     });
     expect(loadingSeen).toBe(true);
@@ -314,6 +319,9 @@ describe('Session start', () => {
 
   it('on battery asks first; «Назад» leaves without starting', async () => {
     const { onExit, startSession, platform } = await renderSession(fakeDriver(INSTRUCTION), { charging: false });
+    expect(shownScreen()).toBe('warn');
+    expect(actionOf('Продолжить всё равно')).toBe('primary');
+    expect(actionOf('Назад')).toBe('secondary');
     await click('Назад');
     expect(onExit).toHaveBeenCalledTimes(1);
     expect(startSession).not.toHaveBeenCalled();
@@ -343,10 +351,71 @@ describe('Session start', () => {
       repo,
     );
     expect(await screen.findByText('Не удалось начать сессию: диск недоступен')).toBeTruthy();
+    expect(shownScreen()).toBe('start-failed');
+    expect(actionOf('На главную')).toBe('primary');
     await click('На главную');
     expect(onExit).toHaveBeenCalledTimes(1);
     expect(platform.fullscreen[0]).toBe(true);
     expect(platform.fullscreen.at(-1)).toBe(false);
+  });
+});
+
+describe('Session hooks (spec §8.14)', () => {
+  it('the frame measurement is the checking screen', async () => {
+    const repo = new MemoryRepository();
+    renderWithApp(
+      <Session plan={PLAN} onExit={vi.fn()} measureFrames={() => new Promise<number[]>(() => undefined)} startSession={vi.fn()} />,
+      createFakePlatform({ repo, charging: true }),
+      repo,
+    );
+    expect(await screen.findByText('Проверка экрана и питания…')).toBeTruthy();
+    expect(shownScreen()).toBe('checking');
+  });
+
+  it('every step has its data-screen root; the text screens mark their buttons', async () => {
+    const done: Step = { kind: 'done', sessionId: 's', diagnostic: null, seriesTotal: null, indexDeferred: false, comparison: null, layout: 'keyboard' };
+    const cases: Array<[Step, string, Record<string, string>]> = [
+      [INSTRUCTION, 'instruction', { 'Начать (Enter)': 'primary' }],
+      [REACTION, 'reaction', {}],
+      [TABLE, 'table', {}],
+      [SERIES, 'series', {}],
+      [MEMORY, 'memory', {}],
+      [{ kind: 'lesson', lines: CARD_LESSON }, 'lesson', { 'Понятно (Enter)': 'primary' }],
+      [{ kind: 'summary', view: SUMMARY }, 'summary', { Дальше: 'primary' }],
+      [{ kind: 'fatigue_prompt', module: 'szmr' }, 'fatigue', { 'Закончить модуль': 'primary', Продолжить: 'secondary' }],
+      [
+        { kind: 'save_error', message: 'Не удалось сохранить результаты.', canAbandon: true, what: 'block' },
+        'save-error',
+        { Повторить: 'primary', 'Пропустить этот блок': 'secondary' },
+      ],
+      [
+        { kind: 'save_error', message: 'Не удалось сохранить результаты.', canAbandon: false, what: 'session_start' },
+        'save-error',
+        { Повторить: 'primary', 'Завершить сессию': 'exit' },
+      ],
+      [{ kind: 'history_error' }, 'history-error', { Повторить: 'primary', 'На главную': 'exit' }],
+      [{ kind: 'wellbeing' }, 'wellbeing', { Сохранить: 'primary', Пропустить: 'secondary' }],
+      [done, 'done', { 'На главную': 'primary' }],
+    ];
+    for (const [step, id, actions] of cases) {
+      await renderSession(fakeDriver(step));
+      expect(shownScreen(), step.kind).toBe(id);
+      for (const [name, action] of Object.entries(actions)) expect(actionOf(name), `${id}: ${name}`).toBe(action);
+      cleanup();
+    }
+  });
+
+  it('a diagnostic notice says why the block starts again: dropped frames or the first Esc', async () => {
+    for (const [text, reason] of [
+      [UNRELIABLE_REPLAY_NOTICE, 'timing'],
+      [DIAGNOSTIC_RESTART_NOTICE, 'restart'],
+    ] as const) {
+      await renderSession(fakeDriver({ kind: 'notice', module: 'pzmr', text }));
+      expect(shownScreen()).toBe('notice');
+      expect(document.querySelector('[data-screen="notice"]')?.getAttribute('data-reason')).toBe(reason);
+      expect(actionOf('Дальше (Enter)')).toBe('primary');
+      cleanup();
+    }
   });
 });
 
@@ -460,6 +529,7 @@ describe('Session steps', () => {
     await renderSession(c);
     await press('Escape');
     expect(screen.getByRole('heading', { name: 'Пауза' })).toBeTruthy();
+    expect(actionOf('Продолжить')).toBe('primary');
     expect(c.discardBlock).not.toHaveBeenCalled();
     await click('Продолжить');
     expect(document.querySelector('.lesson')).not.toBeNull();
@@ -654,9 +724,11 @@ describe('Session reaction blocks', () => {
       await nextTask();
     };
     await fail();
+    expect(document.querySelector('[data-screen="notice"]')?.getAttribute('data-reason')).toBe('error');
     expect(screen.queryByRole('button', { name: 'Завершить сессию' })).toBeNull();
     await click('Дальше (Enter)');
     await fail();
+    expect(actionOf('Завершить сессию')).toBe('exit');
     await click('Завершить сессию');
     expect(onExit).toHaveBeenCalledTimes(1);
   });
@@ -704,6 +776,8 @@ describe('Session reaction blocks', () => {
     });
     expect(c.discardBlock).toHaveBeenCalledWith('focus_lost', 0);
     expect(screen.getByText('Окно потеряло фокус. Блок будет повторён.')).toBeTruthy();
+    expect(shownScreen()).toBe('notice');
+    expect(document.querySelector('[data-screen="notice"]')?.getAttribute('data-reason')).toBe('focus');
     expect(document.querySelector('canvas')).toBeNull();
     await nextTask();
     await press('Enter');
@@ -769,6 +843,9 @@ describe('Session reaction blocks', () => {
     expect(screen.getByRole('heading', { name: 'Пауза' })).toBeTruthy();
     expect(screen.getByText('Блок прерван в начале — не засчитан.')).toBeTruthy();
     expect(screen.getByText('Уже сохранённые блоки не пропадут.')).toBeTruthy();
+    expect(shownScreen()).toBe('pause');
+    expect(actionOf('Продолжить блок заново')).toBe('primary');
+    expect(actionOf('Завершить сессию')).toBe('exit');
     // Escape in the menu does nothing: going on takes Enter or a click.
     await press('Escape');
     expect(screen.getByRole('heading', { name: 'Пауза' })).toBeTruthy();
@@ -1110,6 +1187,8 @@ describe('Session save errors and failures', () => {
       expect((await repo.listLog(10)).map((l) => l.message)).toContain('Сбой экрана сессии: нет такого шага');
     });
     expect(platform.fullscreen.at(-1)).toBe(false);
+    expect(shownScreen()).toBe('crash');
+    expect(actionOf('На главную')).toBe('primary');
     await click('На главную');
     expect(onExit).toHaveBeenCalledTimes(1);
   });

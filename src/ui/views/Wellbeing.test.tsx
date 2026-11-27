@@ -5,6 +5,13 @@ import Wellbeing from './Wellbeing';
 const save = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить' });
 
 describe('Wellbeing', () => {
+  it('carries the e2e hooks: data-screen on the root, data-action on the buttons (spec §8.14)', () => {
+    const { container } = render(<Wellbeing busy={false} onSubmit={vi.fn()} />);
+    expect(container.firstElementChild?.getAttribute('data-screen')).toBe('wellbeing');
+    expect(save().getAttribute('data-action')).toBe('primary');
+    expect(screen.getByRole('button', { name: 'Пропустить' }).getAttribute('data-action')).toBe('secondary');
+  });
+
   it('«Пропустить» submits null', () => {
     const onSubmit = vi.fn();
     render(<Wellbeing busy={false} onSubmit={onSubmit} />);

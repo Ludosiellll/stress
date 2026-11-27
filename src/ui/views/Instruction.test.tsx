@@ -12,6 +12,12 @@ describe('Instruction', () => {
     expect(screen.getByText('Нажми Enter, чтобы начать. Esc — пауза.')).toBeTruthy();
   });
 
+  it('carries the e2e hooks: data-screen on the root, data-action on the button (spec §8.14)', () => {
+    const { container } = render(<Instruction title="ПЗМР" text="Жми пробел." keysHint="Пробел" onStart={vi.fn()} />);
+    expect(container.firstElementChild?.getAttribute('data-screen')).toBe('instruction');
+    expect(screen.getByRole('button', { name: 'Начать (Enter)' }).getAttribute('data-action')).toBe('primary');
+  });
+
   it('keeps a number with its unit on one line (T-R26, T-R61)', () => {
     const text = 'Нажми Пробел точно на отметке. Скорость: оборот за 1,5 с. Нагрузка: интервал 0,3–3 с.';
     render(<Instruction title="РДО" text={text} keysHint="Пробел" onStart={vi.fn()} />);

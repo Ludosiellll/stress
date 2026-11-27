@@ -15,6 +15,7 @@ import {
 import { whole, type BlockSummaryView, type DiagnosticComparison } from '../../session/steps';
 import { decimal, noBreakUnits } from '../format';
 import { ruDate, THREE_TABLES } from '../progressModel';
+import { dataAction, dataScreen } from '../screenIds';
 import { DEFERRED_NOTE } from './ReadinessBlock';
 
 export interface DoneProps {
@@ -226,7 +227,7 @@ export default function Done({
   const lines = moduleLines(summaries);
   const index = comparison === null ? null : indexLine(comparison);
   return (
-    <div className="screen-center done">
+    <div className="screen-center done" {...dataScreen('done')}>
       <h2 tabIndex={-1}>Сессия завершена</h2>
       {diagnostic !== null && <ResultsTable d={diagnostic} seriesTotal={seriesTotal} comparison={comparison} layout={layout} />}
       {diagnostic !== null && <DetailLines d={diagnostic} />}
@@ -249,7 +250,7 @@ export default function Done({
         </ul>
       )}
       <div className="actions">
-        <button type="button" className="primary" autoFocus onClick={onHome}>
+        <button type="button" className="primary" {...dataAction('primary')} autoFocus onClick={onHome}>
           На главную
         </button>
       </div>

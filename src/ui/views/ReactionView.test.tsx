@@ -187,6 +187,7 @@ describe('ReactionView', () => {
     mockCanvas();
     const { container } = renderView();
     const root = container.querySelector('.reaction');
+    expect(root?.getAttribute('data-screen')).toBe('reaction');
     expect(root?.querySelector('canvas')).toBeTruthy();
     expect(root?.querySelectorAll('button, input')).toHaveLength(0);
   });

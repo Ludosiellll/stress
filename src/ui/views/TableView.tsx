@@ -3,6 +3,7 @@ import { createRng, deriveSeed } from '../../engine/rng';
 import { taskSequence, type TableCell } from '../../modules/tables/gorbov';
 import { reshuffle, type TableClick, type TableRun } from '../../modules/tables/score';
 import type { StepOf } from '../../session/steps';
+import { dataScreen } from '../screenIds';
 
 export interface TableViewProps {
   step: StepOf<'table_block'>;
@@ -93,7 +94,7 @@ export default function TableView({ step, busy, onProgress, onSubmit }: TableVie
 
   const style = { '--size': params.size } as CSSProperties;
   return (
-    <div className="table-screen">
+    <div className="table-screen" {...dataScreen('table')}>
       <div role="group" aria-label="Таблица" className="table-grid" data-task={task} style={style}>
         {cells.map((cell) => (
           <button

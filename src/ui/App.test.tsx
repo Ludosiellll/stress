@@ -8,6 +8,10 @@ import { settleUntil } from '../testing/domFakes';
 import { createFakePlatform, type FakePlatformOptions } from '../testing/fakePlatform';
 import App from './App';
 
+/** The data-screen of the screen on display (spec §8.14). */
+const shownScreen = (): string | null => document.querySelector('[data-screen]')?.getAttribute('data-screen') ?? null;
+const attrOf = (name: string, attr: string): string | null => screen.getByRole('button', { name }).getAttribute(attr);
+
 async function renderApp(options: FakePlatformOptions = {}) {
   const platform = createFakePlatform(options);
   render(<App platform={platform} />);
@@ -67,7 +71,10 @@ describe('App', () => {
     const platform = createFakePlatform();
     platform.openRepository = () => Promise.reject(new Error('файл занят'));
     render(<App platform={platform} />);
+    expect(shownScreen()).toBe('loading');
     expect(await screen.findByText(/Не удалось открыть базу данных.*файл занят/)).toBeTruthy();
+    expect(shownScreen()).toBe('boot-error');
+    expect(attrOf('Повторить', 'data-action')).toBe('primary');
   });
 
   it('retries opening the database on «Повторить»', async () => {
