@@ -194,7 +194,7 @@ describe('lint 3: options, keys and the shape of a record', () => {
 
   it('two or three premises, four to eight words, four options or «да» and «нет»', () => {
     expect(lintAdded('syllogisms', { ...SYLLOGISM, premises: ['Башня А выше башни Б.'] })).toEqual(['авторские силлогизмы №100 (линт 3): нужно 2 или 3 утверждения']);
-    expect(lintAdded('syllogisms', { ...SYLLOGISM, premises: ['Башня А выше башни Б.', 'Башня Б выше башни В.', 'Башня В выше башни Г.', 'Башня Г выше башни Д.'] })).toEqual([
+    expect(lintAdded('syllogisms', { ...SYLLOGISM, premises: ['Башня А выше башни Б.', 'Башня Б выше башни В.', 'Башня В выше башни Г.', 'Башня Г ниже башни А.'] })).toEqual([
       'авторские силлогизмы №100 (линт 3): нужно 2 или 3 утверждения',
     ]);
     expect(lintAdded('wordOrder', { ...ORDER, words: ['идёт', 'дождь', 'днём'], sentence: 'Дождь идёт днём.' })).toEqual(['порядок слов №100 (линт 3): нужно от 4 до 8 слов']);
@@ -235,6 +235,13 @@ describe('lint 4: alphabet and length', () => {
     expect(lintAdded('knowledge', { ...FACT, options: ['12', '24 h', '36', '48'] })).toEqual(['общие вопросы №100 (линт 4): латиница: «24 h»']);
   });
 
+  it('an explanation of more than one sentence (L-R13)', () => {
+    expect(lintAdded('antonyms', { ...ANTONYM, why: 'Громкий звук слышно издалека. Тихий — едва.' })).toEqual(['антонимы №100 (линт 4): пояснение — больше одного предложения']);
+    expect(lintAdded('knowledge', { ...FACT, why: 'Сутки — день и ночь! Это 24 часа.' })).toEqual(['общие вопросы №100 (линт 4): пояснение — больше одного предложения']);
+    expect(lintAdded('wordPairs', { ...PAIR, why: 'Это синонимы? Да, по смыслу.' })).toEqual(['пары слов №100 (линт 4): пояснение — больше одного предложения']);
+    expect(lintAdded('antonyms', { ...ANTONYM, why: 'Громкий звук слышно издалека, тихий — едва. ' })).toEqual([]);
+  });
+
   it('an empty and a too long explanation; Latin letters in it', () => {
     expect(lintAdded('antonyms', { ...ANTONYM, why: '' })).toEqual(['антонимы №100 (линт 4): пустое пояснение']);
     expect(lintAdded('antonyms', { ...ANTONYM, why: 'а'.repeat(121) })).toEqual(['антонимы №100 (линт 4): пояснение длиннее 120 знаков']);
@@ -255,8 +262,14 @@ describe('lint 5: capital letters only at the start and after a full stop', () =
     expect(lintAdded('proverbPairs', { ...PROVERBS, b: 'Кто работает, тот добьётся. Это правда! Разве нет? «Да».' })).toEqual([]);
   });
 
-  it('lets a curated syllogism name its participants by single letters, nothing longer', () => {
-    expect(lintAdded('syllogisms', { ...SYLLOGISM, why: 'Выходит: А выше Б, а Б выше В.' })).toEqual([]);
+  it('lets a curated syllogism name its participants by the single letters А, Б, В, Г, nothing else (L-R11)', () => {
+    expect(lintAdded('syllogisms', { ...SYLLOGISM, why: 'Выходит: А выше Б, а Б выше В, В выше Г.' })).toEqual([]);
+    expect(lintAdded('syllogisms', { ...SYLLOGISM, conclusion: 'Башня А выше башни Д.' })).toEqual([
+      'авторские силлогизмы №100 (линт 5): заглавная буква в середине фразы: «Башня А выше башни Д.»',
+    ]);
+    expect(lintAdded('syllogisms', { ...SYLLOGISM, why: 'Выходит: А выше Б, а Б выше Ж.' })).toEqual([
+      'авторские силлогизмы №100 (линт 5): заглавная буква в середине фразы: «Выходит: А выше Б, а Б выше Ж.»',
+    ]);
     expect(lintAdded('syllogisms', { ...SYLLOGISM, conclusion: 'Башня Ив выше башни В.' })).toEqual([
       'авторские силлогизмы №100 (линт 5): заглавная буква в середине фразы: «Башня Ив выше башни В.»',
     ]);

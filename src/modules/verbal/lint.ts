@@ -26,13 +26,13 @@ function root4(word: string): string {
 
 /**
  * Whether a capital letter stands elsewhere than at the start of the text or of a sentence (after «.», «!», «?», «…»,
- * opening quotes and dashes may stand between). With `letters`, a capital letter that is a word by itself is allowed:
- * curated syllogisms name their participants А, Б, В (§3.4).
+ * opening quotes and dashes may stand between). With `letters`, the standalone letters А, Б, В, Г are allowed: curated
+ * syllogisms name their participants so (§3.4, L-R11); any other capital letter is an error there too.
  */
 function capitalInside(text: string, letters: boolean): boolean {
   for (const m of text.matchAll(/\p{Lu}/gu)) {
     const before = text.slice(0, m.index).replace(/[\s«„"(—–-]+$/u, '');
-    const alone = !/\p{L}/u.test(text.charAt(m.index - 1)) && !/\p{L}/u.test(text.charAt(m.index + 1));
+    const alone = 'АБВГ'.includes(m[0]) && !/\p{L}/u.test(text.charAt(m.index - 1)) && !/\p{L}/u.test(text.charAt(m.index + 1));
     if (before !== '' && !/[.!?…]$/.test(before) && !(letters && alone)) return true;
   }
   return false;
@@ -50,13 +50,14 @@ class Linter {
     this.out.push(`${BANK_NAMES[this.bank]} №${String(id)} (линт ${String(lint)}): ${what}`);
   }
 
-  /** Items 1 and 4 for every record: the number, the explanation. */
+  /** Items 1 and 4 for every record: the number, the explanation (one sentence, L-R13). */
   record(r: BankBase, letters = false): void {
     if (!Number.isInteger(r.id) || r.id <= 0) this.say(r.id, 1, 'номер записи — не положительное целое');
     else if (this.ids.has(r.id)) this.say(r.id, 1, 'номер записи повторяется');
     this.ids.add(r.id);
     if (r.why.trim() === '') this.say(r.id, 4, 'пустое пояснение');
     if (r.why.length > MAX_WHY) this.say(r.id, 4, `пояснение длиннее ${String(MAX_WHY)} знаков`);
+    if (/[.!?] \p{Lu}/u.test(r.why)) this.say(r.id, 4, 'пояснение — больше одного предложения');
     this.text(r.id, r.why, letters);
   }
 
@@ -138,7 +139,8 @@ function lintOddWords(records: readonly OddWordItem[]): string[] {
     l.words(r.id, r.options);
     l.optionSet(r.id, r.options);
     l.options(r.id, r.options, r.key);
-    // Two options of one root make a second split into 4 + 1 (our reading of item 6 for «лишнее слово», see the report).
+    // Item 6 for «лишнее слово» (L-R12): no two options share their first four letters — two words of one root give a
+    // 2 + 3 cue. That no option is the general word for the others, or a part, source or stage of another, is checked by hand.
     r.options.forEach((x, i) => {
       for (const y of r.options.slice(i + 1)) {
         if (norm(x).slice(0, 4) === norm(y).slice(0, 4)) l.say(r.id, 6, `варианты «${x}» и «${y}» начинаются с одних и тех же четырёх букв`);

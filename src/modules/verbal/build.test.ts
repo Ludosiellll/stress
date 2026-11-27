@@ -89,14 +89,14 @@ describe('bankTask: shuffled options', () => {
     }
   });
 
-  it('v_analogy: «{a} — {b}. Так же {c} — …?» over five shuffled words', () => {
+  it('v_analogy: «{a} — {b}. Так же {c} — …?» with a capital first letter (L-R10) over five shuffled words', () => {
     for (const r of FIXTURE_BANKS.analogies) {
       for (const seed of SEEDS) {
         const task = bankTask('v_analogy', r.id, seed);
         const order = shuffledOrder(seed, 5);
         expect(task.prompt).toEqual({
           kind: 'choice',
-          stem: `${r.a} — ${r.b}. Так же ${r.c} — …?`,
+          stem: `${r.a.charAt(0).toUpperCase()}${r.a.slice(1)} — ${r.b}. Так же ${r.c} — …?`,
           context: [],
           options: order.map((i) => r.options[i]),
           order,
@@ -105,6 +105,12 @@ describe('bankTask: shuffled options', () => {
         expectCommon(task, 'v_analogy', r, seed);
       }
     }
+  });
+
+  it('v_analogy: the first letter of the question is capital, the bank words stay as written', () => {
+    const prompt = bankTask('v_analogy', 1, 1).prompt;
+    expect(prompt.kind === 'choice' && prompt.stem).toBe('Спица — колесо. Так же страница — …?');
+    expect(FIXTURE_BANKS.analogies[0]?.a).toBe('спица');
   });
 
   it('pr_two: a pick2 prompt over five shuffled phrases; the key is the pair in ascending order', () => {
@@ -252,9 +258,8 @@ describe('bankTask: errors and the active banks', () => {
     for (const p of ['m_mul', 'l_cat', 'geom'] as PatternId[]) expect(() => bankTask(p, 1, 1)).toThrow(RangeError);
   });
 
-  it('reads the active banks: the full banks hold no fixture record now', () => {
+  it('reads the active banks: with the antonyms emptied, record 1 is gone', () => {
     expect(bankTask('v_antonym', 1, 1).seed).toBe(1);
-    setActiveBanks(null);
     const set = { ...FIXTURE_BANKS, antonyms: [] };
     setActiveBanks(set);
     expect(() => bankTask('v_antonym', 1, 1)).toThrow(RangeError);

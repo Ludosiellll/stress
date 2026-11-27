@@ -17,7 +17,8 @@ function compareTimes(a: string, b: string): number {
  * The number of the record of the bank of `pattern` (active banks) to show next. Among the records not in `excluded`
  * the smallest key wins: |D of the record − targetD|, then the time it was last shown (never shown — before all), and
  * among equal records the rng picks. So the bank goes round without repeats while records of the needed difficulty
- * remain unshown. Draws from `rng` exactly once. RangeError for a pattern without a bank or when no record is left.
+ * remain unshown. Draws from `rng` exactly once. RangeError for a pattern without a bank, for a targetD that is not
+ * finite, and when every record is excluded or the bank is empty: the caller owns the fallback.
  */
 export function pickBankItem(
   pattern: PatternId,
@@ -31,6 +32,7 @@ export function pickBankItem(
   },
 ): number {
   const p = bankPatternOf(pattern);
+  if (!Number.isFinite(targetD)) throw new RangeError(`pickBankItem: targetD must be finite, got ${String(targetD)}`);
   const records: readonly BankBase[] = activeBanks()[BANK_OF[p]];
   /** Negative when record a comes before record b. */
   const compare = (a: BankBase, b: BankBase): number => {

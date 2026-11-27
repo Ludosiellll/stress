@@ -63,17 +63,18 @@ describe('blindSheet', () => {
 
   it('takes only the records with numbers in the range and says how many', () => {
     const sheet = blindSheet('antonyms', FIXTURE_BANKS, { from: 2, to: 3 });
-    expect(sheet.startsWith('Слепой лист: антонимы, записи 2–3, всего 2.\n')).toBe(true);
+    expect(sheet.startsWith('Слепой лист: антонимы, номера 2–3: 2 записи.\n')).toBe(true);
+    expect(blindSheet('antonyms', FIXTURE_BANKS, { from: 1, to: 1 }).startsWith('Слепой лист: антонимы, номера 1–1: 1 запись.\n')).toBe(true);
     expect(sheet.match(/^№ \d+$/gm)).toEqual(['№ 2', '№ 3']);
-    expect(blindSheet('antonyms', FULL_BANKS, { from: 1, to: 9 })).toBe(
-      'Слепой лист: антонимы, записи 1–9, всего 0.\nОтвечай номером варианта; в «выбери две» — двумя номерами.\n',
+    expect(blindSheet('antonyms', { ...FIXTURE_BANKS, antonyms: [] }, { from: 1, to: 9 })).toBe(
+      'Слепой лист: антонимы, номера 1–9: 0 записей.\nОтвечай номером варианта; в «выбери две» — двумя номерами.\n',
     );
   });
 
   it('prints a whole record as the screen shows it', () => {
     expect(blindSheet('proverbPairs', FIXTURE_BANKS, { from: 4, to: 4 })).toBe(
       [
-        'Слепой лист: пары пословиц, записи 4–4, всего 1.',
+        'Слепой лист: пары пословиц, номера 4–4: 1 запись.',
         'Отвечай номером варианта; в «выбери две» — двумя номерами.',
         '',
         '№ 4',

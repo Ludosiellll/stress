@@ -91,7 +91,9 @@ function draft(set: BankSet, pattern: BankPatternId, id: number, shuffleSeed: nu
     }
     case 'v_analogy': {
       const r = recordOf(set.analogies, id, pattern);
-      return shuffled(r, `${r.a} — ${r.b}. Так же ${r.c} — …?`, r.options, r.key, shuffleSeed);
+      // The question starts with a capital letter; the bank words stay lower case (L-R10).
+      const stem = `${r.a} — ${r.b}. Так же ${r.c} — …?`;
+      return shuffled(r, stem.charAt(0).toUpperCase() + stem.slice(1), r.options, r.key, shuffleSeed);
     }
     case 'pr_pair': {
       const r = recordOf(set.proverbPairs, id, pattern);

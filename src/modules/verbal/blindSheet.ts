@@ -2,6 +2,7 @@
  * The blind sheet of the bank protocol (spec §3.5): the records of a range as the screen shows them — the lines above
  * the question, the question, the options numbered in the shuffled order — without keys and explanations.
  */
+import { plural } from '../../engine/text';
 import { bankTaskFrom } from './build';
 import { BANK_NAMES, BANK_OF, type BankPatternId, type BankSet } from './source';
 
@@ -11,7 +12,7 @@ const PATTERN_OF = Object.fromEntries(Object.entries(BANK_OF).map(([pattern, ban
 export function blindSheet(bank: keyof BankSet, set: BankSet, o: { from: number; to: number }): string {
   const ids = set[bank].map((r) => r.id).filter((id) => id >= o.from && id <= o.to);
   const lines = [
-    `Слепой лист: ${BANK_NAMES[bank]}, записи ${String(o.from)}–${String(o.to)}, всего ${String(ids.length)}.`,
+    `Слепой лист: ${BANK_NAMES[bank]}, номера ${String(o.from)}–${String(o.to)}: ${String(ids.length)} ${plural(ids.length, 'запись', 'записи', 'записей')}.`,
     'Отвечай номером варианта; в «выбери две» — двумя номерами.',
   ];
   for (const id of ids) {

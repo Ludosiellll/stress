@@ -103,6 +103,11 @@ describe('pickBankItem', () => {
     );
   });
 
+  it('a targetD that is not finite is a RangeError', () => {
+    useAntonyms([1, 2]);
+    for (const targetD of [NaN, Infinity, -Infinity]) expect(() => pick(targetD)).toThrow(RangeError);
+  });
+
   it('all records excluded, an empty bank or a pattern that is not a bank pattern is a RangeError', () => {
     useAntonyms([1, 2]);
     expect(() => pick(900, { excluded: new Set([1, 2]) })).toThrow(RangeError);
