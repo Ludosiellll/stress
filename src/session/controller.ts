@@ -12,7 +12,7 @@ import { OVERLOAD_LEVEL_STEP, isTestFormat, warmupLevel, type ModuleState, type 
 import { stabilityOf } from '../engine/reaction/stability';
 import type { BlockTimeline, TrialResult } from '../engine/reaction/types';
 import { readinessOfLatest } from '../engine/readiness';
-import { BAND_MODULES, isBandModule, isReactionModule, type BlockFlag, type FamilyId, type LayoutId, type ModuleId } from '../engine/types';
+import { BAND_MODULES, isBandModule, isModuleId, isReactionModule, type BlockFlag, type FamilyId, type LayoutId, type ModuleId } from '../engine/types';
 import { CARD_LESSON } from '../modules/memory/params';
 import { memorySpan, scoreMemoryBlock, type MemoryAnswer } from '../modules/memory/score';
 import { bandIndex } from '../modules/reaction/common';
@@ -509,7 +509,7 @@ export class SessionController {
       if (kind === undefined) continue;
       appendBlock(history, row, kind);
       appendPast(past, row, kind);
-      if (isCountedSession(kind) && movesLevel(row.flags)) levelBlocks.set(row.module, (levelBlocks.get(row.module) ?? 0) + 1);
+      if (isCountedSession(kind) && movesLevel(row.flags) && isModuleId(row.module)) levelBlocks.set(row.module, (levelBlocks.get(row.module) ?? 0) + 1);
     }
     return { history, past, levelBlocks };
   }

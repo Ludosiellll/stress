@@ -1,8 +1,8 @@
 import { defaultModuleState, MODULE_IDS } from '../engine/derive';
 import type { Rating } from '../engine/elo';
 import type { ModuleState } from '../engine/planner';
-import type { BlockFlag, FamilyId, ModuleId, SessionKind } from '../engine/types';
-import { assertBlockPayload, DEFAULT_SETTINGS, LOG_LIMIT, SETTINGS_KEYS, type HistoryTable, type Repository } from './repository';
+import type { BlockFlag, BlockModuleId, FamilyId, ModuleId, PatternId, SessionKind } from '../engine/types';
+import { assertBlockPayload, defaultSettings, LOG_LIMIT, SETTINGS_KEYS, type HistoryTable, type Repository } from './repository';
 import type {
   BlockLevelRow,
   BlockRow,
@@ -62,6 +62,11 @@ interface LogicItemDb {
   /** 0002; NULL in rows stored before 0.2.0. */
   time_limit_ms: number | null;
   at: string;
+  /** 0003 (the four below); NULL in rows stored before 0.4.0. */
+  answer_text: string | null;
+  given_text: string | null;
+  d_eff: number | null;
+  review_stage: number | null;
 }
 interface DiagnosticDb {
   id: string;
@@ -133,8 +138,9 @@ const INSERT_BLOCK = `INSERT INTO blocks (id, session_id, module, l_before, l_af
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 const INSERT_TRIAL = `INSERT INTO trials (id, block_id, idx, stimulus_json, response_json, onset_ts, response_ts, rt_ms, outcome, frame_dropped)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-const INSERT_ITEM = `INSERT INTO logic_items (id, block_id, family, seed, difficulty, answer, given, correct, time_ms, time_limit_ms, at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+const INSERT_ITEM = `INSERT INTO logic_items (id, block_id, family, seed, difficulty, answer, given, correct, time_ms, time_limit_ms, at,
+    answer_text, given_text, d_eff, review_stage)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 /** Repository over SQLite (tauri-plugin-sql in the app, sql.js in tests). Ties are ordered by rowid = insertion. */
 export class SqliteRepository implements Repository {
@@ -194,6 +200,10 @@ export class SqliteRepository implements Repository {
           i.timeMs,
           i.timeLimitMs,
           i.at,
+          i.answerText,
+          i.givenText,
+          i.dEff,
+          i.reviewStage,
         ]);
       }
     });
@@ -252,7 +262,7 @@ export class SqliteRepository implements Repository {
     return rows.map((r) => ({
       id: r.id,
       sessionId: r.session_id,
-      module: r.module as ModuleId,
+      module: r.module as BlockModuleId,
       lBefore: r.l_before,
       lAfter: r.l_after,
       paramsJson: r.params_json,
@@ -269,7 +279,7 @@ export class SqliteRepository implements Repository {
    * `true` or `"2"` stays one, so storedBand reads it as it reads the full row); a key that is absent becomes null, and
    * params that are no JSON become `{}` (json_object would reject them).
    */
-  async listBlockLevels(module: ModuleId): Promise<BlockLevelRow[]> {
+  async listBlockLevels(module: BlockModuleId): Promise<BlockLevelRow[]> {
     const rows = await this.db.select<Pick<BlockDb, 'id' | 'session_id' | 'module' | 'l_after' | 'flags_json' | 'started_at' | 'params_json'>>(
       `SELECT id, session_id, module, l_after, flags_json, started_at,
          CASE WHEN json_valid(params_json)
@@ -281,7 +291,7 @@ export class SqliteRepository implements Repository {
     return rows.map((r) => ({
       id: r.id,
       sessionId: r.session_id,
-      module: r.module as ModuleId,
+      module: r.module as BlockModuleId,
       lAfter: r.l_after,
       flags: JSON.parse(r.flags_json) as BlockFlag[],
       startedAt: r.started_at,
@@ -306,7 +316,7 @@ export class SqliteRepository implements Repository {
     return rows.map((r) => ({
       id: r.id,
       blockId: r.block_id,
-      family: r.family as FamilyId,
+      family: r.family as PatternId,
       seed: r.seed,
       difficulty: r.difficulty,
       answer: r.answer,
@@ -315,6 +325,10 @@ export class SqliteRepository implements Repository {
       timeMs: r.time_ms,
       timeLimitMs: r.time_limit_ms,
       at: r.at,
+      answerText: r.answer_text,
+      givenText: r.given_text,
+      dEff: r.d_eff,
+      reviewStage: r.review_stage as LogicItemRow['reviewStage'],
     }));
   }
 
@@ -395,7 +409,7 @@ export class SqliteRepository implements Repository {
 
   async getSettings(): Promise<Settings> {
     const rows = await this.db.select<SettingDb>('SELECT key, value FROM settings');
-    const s: Settings = { ...DEFAULT_SETTINGS };
+    const s = defaultSettings();
     for (const r of rows) {
       if ((SETTINGS_KEYS as readonly string[]).includes(r.key)) Object.assign(s, { [r.key]: JSON.parse(r.value) as unknown });
     }

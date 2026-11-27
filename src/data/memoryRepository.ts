@@ -1,8 +1,8 @@
 import { defaultModuleState, MODULE_IDS } from '../engine/derive';
 import type { Rating } from '../engine/elo';
 import type { ModuleState } from '../engine/planner';
-import type { FamilyId, ModuleId } from '../engine/types';
-import { assertBlockPayload, DEFAULT_SETTINGS, LOG_LIMIT, SETTINGS_KEYS, type HistoryTable, type Repository } from './repository';
+import type { BlockModuleId, FamilyId, ModuleId } from '../engine/types';
+import { assertBlockPayload, defaultSettings, LOG_LIMIT, SETTINGS_KEYS, type HistoryTable, type Repository } from './repository';
 import type {
   BlockLevelRow,
   BlockRow,
@@ -142,7 +142,7 @@ export class MemoryRepository implements Repository {
     return Promise.resolve(sortedCopies(this.blocks, (b) => b.startedAt));
   }
 
-  listBlockLevels(module: ModuleId): Promise<BlockLevelRow[]> {
+  listBlockLevels(module: BlockModuleId): Promise<BlockLevelRow[]> {
     return Promise.resolve(
       sortedCopies(
         this.blocks.filter((b) => b.module === module),
@@ -198,7 +198,7 @@ export class MemoryRepository implements Repository {
   }
 
   getSettings(): Promise<Settings> {
-    const s: Settings = { ...DEFAULT_SETTINGS };
+    const s = defaultSettings();
     for (const [k, v] of this.settings) Object.assign(s, { [k]: copy(v) });
     return Promise.resolve(s);
   }

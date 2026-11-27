@@ -69,7 +69,11 @@ export function trialRows(
   });
 }
 
-/** All items of a block share `at` (submit time); ties keep insertion order, so Elo rebuilds in the same order. */
+/**
+ * All items of a block share `at` (submit time); ties keep insertion order, so Elo rebuilds in the same order.
+ * A series block of this kind stores its rows as 0.3.0 did: the answer is the number, the rating moves by the D_eff of
+ * the stored limit (deriveRatings), so the four 0.4.0 fields stay null.
+ */
 export function logicItemRows(blockId: string, outcomes: readonly SeriesOutcome[], at: string): LogicItemRow[] {
   return outcomes.map(({ item, answer, correct }) => ({
     id: uuidv4(),
@@ -83,6 +87,10 @@ export function logicItemRows(blockId: string, outcomes: readonly SeriesOutcome[
     timeMs: answer.timeMs,
     timeLimitMs: item.timeLimitMs,
     at,
+    answerText: null,
+    givenText: null,
+    dEff: null,
+    reviewStage: null,
   }));
 }
 

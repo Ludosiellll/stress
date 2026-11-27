@@ -34,6 +34,12 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../migrations/0002_logic_item_time_limit.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 3,
+            description: "logic exercises",
+            sql: include_str!("../migrations/0003_logic.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
@@ -156,7 +162,7 @@ mod tests {
     /// migration file instead of editing an old one.
     #[test]
     fn shipped_migration_checksums_are_pinned() {
-        let pinned: [(i64, &str); 2] = [
+        let pinned: [(i64, &str); 3] = [
             (
                 1,
                 "accc2b179dca5ad7a8c2a5305afc88a738f6bdbcbe540fa0d3a991f45e3b790a9f717ee301c6afa43dc0cb4b3be2293b",
@@ -164,6 +170,10 @@ mod tests {
             (
                 2,
                 "ff571ea8b8116558b3ad4eaaf83ad1cf3ec21a521a506d089d1a1e1f770d9567d910aea8f33df1d2b9f34fb5ffa5ab89",
+            ),
+            (
+                3,
+                "89367e5c57ad1736c3e89829a204a8ea38de21c5d802fb1a8b614184ad1727b6c75278a45199dff4f1c1ee1b630b2202",
             ),
         ];
         let actual: Vec<(i64, String)> = sqlx_migrations()
@@ -204,7 +214,7 @@ mod tests {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-            assert_eq!(applied, vec![(1,), (2,)]);
+            assert_eq!(applied, vec![(1,), (2,), (3,)]);
             let kept: (String,) = sqlx::query_as("SELECT value FROM settings WHERE key = 'layout'")
                 .fetch_one(&pool)
                 .await
@@ -247,7 +257,7 @@ mod tests {
                     .fetch_all(&pool)
                     .await
                     .unwrap();
-            assert_eq!(applied, vec![(1,), (2,)]);
+            assert_eq!(applied, vec![(1,), (2,), (3,)]);
             let old: (String, f64, f64, Option<f64>) = sqlx::query_as(
                 "SELECT family, difficulty, time_ms, time_limit_ms FROM logic_items WHERE id = 'i1'",
             )
@@ -262,6 +272,186 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(counts, (1, 1));
+        });
+    }
+
+    /// answer_text, given_text, d_eff, review_stage of an item (migration 3).
+    type NewItemColumns = (Option<String>, Option<String>, Option<f64>, Option<i64>);
+
+    /// Every table of a 0.3.0 database (migrations 1–2).
+    const TABLES_0_3_0: [&str; 10] = [
+        "sessions",
+        "blocks",
+        "trials",
+        "logic_items",
+        "diagnostics",
+        "wellbeing",
+        "module_state",
+        "ratings",
+        "settings",
+        "app_log",
+    ];
+
+    /// The rows of `table` in rowid order, each as its listed columns quoted by SQLite and joined
+    /// with `|`: equal text means equal values and types (`quote` keeps 1 and 1.0 apart).
+    async fn rows_as_text(pool: &sqlx::SqlitePool, table: &str, columns: &[String]) -> Vec<String> {
+        let row = columns
+            .iter()
+            .map(|c| format!("quote({c})"))
+            .collect::<Vec<_>>()
+            .join(" || '|' || ");
+        let rows: Vec<(String,)> =
+            sqlx::query_as(&format!("SELECT {row} FROM {table} ORDER BY rowid"))
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        rows.into_iter().map(|r| r.0).collect()
+    }
+
+    async fn columns_of(pool: &sqlx::SqlitePool, table: &str) -> Vec<String> {
+        let columns: Vec<(String,)> =
+            sqlx::query_as("SELECT name FROM pragma_table_info(?) ORDER BY cid")
+                .bind(table)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        columns.into_iter().map(|c| c.0).collect()
+    }
+
+    /// 0.3.0 → 0.4.0 for a user with a long history: migration 3 runs on the existing database,
+    /// every old row keeps every old value, old items read NULL in the four new columns, and the
+    /// exercise-state cache starts empty (rebuildCaches fills it on the first start).
+    #[test]
+    fn upgrades_a_0_3_0_database() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let options = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(dir.path().join("trainer.db"))
+                .create_if_missing(true);
+            let pool = sqlx::SqlitePool::connect_with(options.clone())
+                .await
+                .unwrap();
+            migrator_up_to(2).run(&pool).await.unwrap();
+            sqlx::raw_sql(
+                r#"INSERT INTO sessions (id, started_at, ended_at, kind, phase, app_version) VALUES
+                   ('s1', '2026-10-01T08:00:00.000Z', '2026-10-01T08:40:00.000Z', 'training', 'base', '0.1.0'),
+                   ('s2', '2026-11-01T08:00:00.000Z', '2026-11-01T08:50:00.000Z', 'diagnostic', 'base', '0.3.0'),
+                   ('s3', '2026-11-02T08:00:00.000Z', NULL, 'free', 'peak', '0.3.0');
+                 INSERT INTO blocks (id, session_id, module, l_before, l_after, params_json, score, flags_json, started_at, summary_json) VALUES
+                   ('b1', 's1', 'pzmr', 3, 3.5, '{"windowMs":512}', 0.85, '["calibration"]', '2026-10-01T08:01:00.000Z', '{"medianRt":301.5}'),
+                   ('b2', 's1', 'numseries', 0, 0, '{"items":10}', 0.7, '[]', '2026-10-01T08:10:00.000Z', '{"correct":7,"total":10}'),
+                   ('b3', 's2', 'gorbov', 5, 5, '{}', 1, '["timing_unreliable"]', '2026-11-01T08:05:00.000Z', '{}'),
+                   ('b4', 's3', 'pzmr', 4, 4, '{"band":1,"windowMs":480}', 0.9, '["warmup"]', '2026-11-02T08:01:00.000Z', '{}'),
+                   ('b5', 's3', 'memory', 12, 12.5, '{"band":2}', 0.75, '["test_format","discarded"]', '2026-11-02T08:10:00.000Z', '{}'),
+                   ('b6', 's3', 'numseries', 0, 0, '{"items":10}', 0.4, '["overload","fatigued"]', '2026-11-02T08:20:00.000Z', '{"correct":4,"total":10}');
+                 INSERT INTO trials (id, block_id, idx, stimulus_json, response_json, onset_ts, response_ts, rt_ms, outcome, frame_dropped) VALUES
+                   ('t1', 'b1', 0, '{"color":"red"}', '{"key":"Space"}', 1000.25, 1301.75, 301.5, 'hit', 0),
+                   ('t2', 'b4', 0, '{}', '{}', NULL, NULL, NULL, 'miss', 1);
+                 INSERT INTO logic_items (id, block_id, family, seed, difficulty, answer, given, correct, time_ms, time_limit_ms, at) VALUES
+                   ('i1', 'b2', 'arith', 4000000000, 850, -12, -12, 1, 12345.5, NULL, '2026-10-01T08:11:00.000Z'),
+                   ('i2', 'b6', 'letters', 7, 1100, 5, NULL, 0, 20000, 20000, '2026-11-02T08:21:00.000Z'),
+                   ('i3', 'b6', 'digitsum', 9, 1000.5, 14, 13, 0, 9000, 11900, '2026-11-02T08:22:00.000Z');
+                 INSERT INTO diagnostics (id, session_id, number, at, results_json)
+                   VALUES ('d1', 's2', 1, '2026-11-01T08:50:00.000Z', '{"pzmr":{"medianRt":250}}');
+                 INSERT INTO wellbeing (id, date, sleep_h, caffeine, mood) VALUES ('w1', '2026-11-01', 7.5, 1, 4);
+                 INSERT INTO module_state (module, l_saved, session_end_levels_json, saved_history_json, plateau, last_trained_at, lifetime_blocks)
+                   VALUES ('pzmr', 3.5, '[3.5]', '[3.5]', 0, '2026-10-01T08:01:00.000Z', 2);
+                 INSERT INTO ratings (family, rating, n, updated_at) VALUES ('arith', 1012.5, 1, '2026-10-01T08:40:00.000Z');
+                 INSERT INTO settings (key, value) VALUES ('layout', '"pult"'), ('testDate', '"2026-12-15"'), ('layoutRotation', 'false');
+                 INSERT INTO app_log (id, at, level, message, detail) VALUES ('l1', '2026-11-02T08:30:00.000Z', 'info', 'saved', '');"#,
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let mut before = Vec::new();
+            for table in TABLES_0_3_0 {
+                let columns = columns_of(&pool, table).await;
+                let rows = rows_as_text(&pool, table, &columns).await;
+                assert!(!rows.is_empty(), "{table} has no rows to compare");
+                before.push((table, columns, rows));
+            }
+            pool.close().await;
+
+            // First start of 0.4.0 on the same file.
+            let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+            migrator().run(&pool).await.unwrap();
+            let applied: Vec<(i64,)> =
+                sqlx::query_as("SELECT version FROM _sqlx_migrations ORDER BY version")
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(applied, vec![(1,), (2,), (3,)]);
+            for (table, columns, rows) in &before {
+                assert_eq!(
+                    &rows_as_text(&pool, table, columns).await,
+                    rows,
+                    "rows of {table} changed"
+                );
+            }
+            let added: Vec<NewItemColumns> =
+                sqlx::query_as(
+                    "SELECT answer_text, given_text, d_eff, review_stage FROM logic_items ORDER BY rowid",
+                )
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            assert_eq!(added, vec![(None, None, None, None); 3]);
+            let states: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM exercise_state")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(states, (0,));
+            let index: Vec<(String, String)> = sqlx::query_as(
+                "SELECT tbl_name, sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_logic_items_family_at'",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                index,
+                vec![(
+                    "logic_items".to_string(),
+                    "CREATE INDEX idx_logic_items_family_at ON logic_items (family, at)"
+                        .to_string()
+                )]
+            );
+
+            // 0.4.0 writes a «Счёт и логика» session, a set block and an item with all four new columns.
+            sqlx::raw_sql(
+                "INSERT INTO sessions (id, started_at, ended_at, kind, phase, app_version)
+                   VALUES ('s4', '2026-12-01T08:00:00.000Z', NULL, 'logic', 'base', '0.4.0');
+                 INSERT INTO blocks (id, session_id, module, l_before, l_after, params_json, score, flags_json, started_at, summary_json)
+                   VALUES ('b7', 's4', 'percent', 0, 0, '{}', 0.5, '[]', '2026-12-01T08:01:00.000Z', '{}');
+                 INSERT INTO logic_items (id, block_id, family, seed, difficulty, answer, given, correct, time_ms, time_limit_ms, at,
+                                          answer_text, given_text, d_eff, review_stage)
+                   VALUES ('i4', 'b7', 'p_fracadd', 11, 1150, 0, NULL, 1, 30000, 90000, '2026-12-01T08:02:00.000Z',
+                           '1 3/4', '7/4', 1210.25, 2);",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let fresh: NewItemColumns = sqlx::query_as(
+                "SELECT answer_text, given_text, d_eff, review_stage FROM logic_items WHERE id = 'i4'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                fresh,
+                (
+                    Some("1 3/4".to_string()),
+                    Some("7/4".to_string()),
+                    Some(1210.25),
+                    Some(2)
+                )
+            );
+            sqlx::query(
+                "INSERT INTO exercise_state (exercise, rating, n, pace, pace_window_json, last_trained_at, sets, updated_at)
+                   VALUES ('percent', 1005.5, 1, 0, '[true]', '2026-12-01T08:01:00.000Z', 1, '2026-12-01T08:30:00.000Z')",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
         });
     }
 
@@ -288,6 +478,7 @@ mod tests {
                     "app_log",
                     "blocks",
                     "diagnostics",
+                    "exercise_state",
                     "logic_items",
                     "module_state",
                     "ratings",

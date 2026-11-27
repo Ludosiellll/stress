@@ -20,10 +20,10 @@ export const MODULE_IDS = [
 ] as const;
 export type ModuleId = (typeof MODULE_IDS)[number];
 
-const REACTION_SET: ReadonlySet<ModuleId> = new Set<ModuleId>(REACTION_MODULE_IDS);
+const REACTION_SET: ReadonlySet<string> = new Set<string>(REACTION_MODULE_IDS);
 
 /** Modules played by ReactionModule + ReactionBlockRunner ('memory' is not one: it has its own presentation and answers). */
-export function isReactionModule(m: ModuleId): m is ReactionModuleId {
+export function isReactionModule(m: BlockModuleId): m is ReactionModuleId {
   return REACTION_SET.has(m);
 }
 
@@ -31,10 +31,10 @@ export function isReactionModule(m: ModuleId): m is ReactionModuleId {
 export const BAND_MODULES = ['pzmr', 'szmr', 'gonogo', 'pomeh', 'stroop', 'taskswitch'] as const satisfies readonly ReactionModuleId[];
 export type BandModuleId = (typeof BAND_MODULES)[number];
 
-const BAND_SET: ReadonlySet<ModuleId> = new Set<ModuleId>(BAND_MODULES);
+const BAND_SET: ReadonlySet<string> = new Set<string>(BAND_MODULES);
 
 /** One of BAND_MODULES. */
-export function isBandModule(m: ModuleId): m is BandModuleId {
+export function isBandModule(m: BlockModuleId): m is BandModuleId {
   return BAND_SET.has(m);
 }
 
@@ -47,7 +47,8 @@ export type InputKey = string;
  * personal bests leave it out (T-R10).
  */
 export type BlockFlag = 'fatigued' | 'timing_unreliable' | 'calibration' | 'overload' | 'warmup' | 'test_format' | 'discarded';
-export type SessionKind = 'training' | 'diagnostic' | 'free';
+/** logic: the «Счёт и логика» day card; mock: «Как на тесте» (0.4.0). */
+export type SessionKind = 'training' | 'diagnostic' | 'free' | 'logic' | 'mock';
 /** Number-series families: the 8 of 0.1.0 and the 6 of F12 (letters, addsub and primes train; the last 3 are held out). */
 export type FamilyId =
   | 'arith'
@@ -71,6 +72,20 @@ export type LogicExerciseId = (typeof LOGIC_EXERCISE_IDS)[number];
 export type ExerciseId = ModuleId | LogicExerciseId;
 export type BlockModuleId = ExerciseId | 'mock';
 
+/** Every value of blocks.module (spec §10.1): the 11 modules, then the new exercises ('numseries' is both), then 'mock'. */
+export const BLOCK_MODULE_IDS = [
+  ...MODULE_IDS,
+  'mental',
+  'written',
+  'percent',
+  'problems',
+  'words',
+  'proverbs',
+  'inference',
+  'details',
+  'mock',
+] as const satisfies readonly BlockModuleId[];
+
 const MODULE_SET: ReadonlySet<string> = new Set<string>(MODULE_IDS);
 const LOGIC_EXERCISE_SET: ReadonlySet<string> = new Set<string>(LOGIC_EXERCISE_IDS);
 
@@ -80,6 +95,14 @@ export function isModuleId(m: string): m is ModuleId {
 
 export function isLogicExerciseId(m: string): m is LogicExerciseId {
   return LOGIC_EXERCISE_SET.has(m);
+}
+
+/**
+ * A row (a block, a light block row) of one of the 11 modules: narrows the whole row as isModuleId narrows its module.
+ * Code that reads blocks.module as a ModuleId skips the other rows by it (spec §10.1).
+ */
+export function isModuleRow<T extends { module: string }>(row: T): row is T & { module: ModuleId } {
+  return isModuleId(row.module);
 }
 
 export const NUMERIC_EXERCISES = ['written', 'percent', 'problems', 'numseries'] as const; // 'mental' comes every day

@@ -4,7 +4,7 @@ import type { Repository } from './repository';
 /**
  * Recomputes the caches (module_state, ratings) from history and saves them. Reads the light block rows of
  * each module (listBlockLevels), never the full block history (M6).
- * Only counted sessions (isCountedSession: training, free) feed the caches: deriveModuleStates
+ * Only counted sessions (isCountedSession: training, free, logic) feed the caches: deriveModuleStates
  * skips other blocks, and logic items are passed on only when their block belongs to a counted session (R19).
  */
 export async function rebuildCaches(repo: Repository): Promise<void> {

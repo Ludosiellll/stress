@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { deriveModuleStates, MODULE_IDS, storedBand } from '../engine/derive';
 import type { ModuleState } from '../engine/planner';
 import { LOG_LIMIT, type Repository } from './repository';
-import type { BlockRow, DiagnosticRow, LogicItemRow, LogRow, SessionRow, TrialRow, WellbeingRow } from './rows';
+import type { FlaggedItem } from '../engine/types';
+import type { BlockRow, DiagnosticRow, LogicItemRow, LogRow, SessionRow, Settings, TrialRow, WellbeingRow } from './rows';
 
 export function session(id: string, startedAt: string, over: Partial<SessionRow> = {}): SessionRow {
   return { id, startedAt, endedAt: null, kind: 'training', phase: 'base', appVersion: '0.1.0', ...over };
@@ -53,6 +54,10 @@ export function item(id: string, blockId: string, at: string, over: Partial<Logi
     timeMs: 12_345.5,
     timeLimitMs: null,
     at,
+    answerText: null,
+    givenText: null,
+    dEff: null,
+    reviewStage: null,
     ...over,
   };
 }
@@ -64,6 +69,25 @@ function logRow(n: number): LogRow {
 const T1 = '2026-10-01T08:00:00.000Z';
 const T2 = '2026-10-02T08:00:00.000Z';
 const T3 = '2026-10-03T08:00:00.000Z';
+
+/** The settings of a new database (spec §10.6): written out so the test pins every value. */
+const DEFAULTS: Settings = {
+  layout: 'keyboard',
+  testDate: null,
+  lastSelfCheckJson: null,
+  stressVolume: 60,
+  layoutRotation: true,
+  theme: 'light',
+  lessonsSeen: [],
+  flaggedItems: [],
+  mockPostponedOn: null,
+  checkPostponedOn: null,
+};
+
+/** The block modules that are no ModuleId (0.4.0): the new exercises and «Как на тесте». */
+const NEW_BLOCK_MODULES = ['mental', 'written', 'percent', 'problems', 'words', 'proverbs', 'inference', 'details', 'mock'] as const;
+
+const FLAGGED: FlaggedItem = { pattern: 'p_of', seed: 42, targetD: 1150, given: '12,5', at: T2, appVersion: '0.4.0' };
 
 export function repositoryContract(make: () => Promise<Repository>): void {
   describe('sessions', () => {
@@ -89,6 +113,14 @@ export function repositoryContract(make: () => Promise<Repository>): void {
       await repo.createSession(session('s1', T1));
       await expect(repo.createSession(session('s1', T2))).rejects.toThrow();
       expect(await repo.listSessions()).toEqual([session('s1', T1)]);
+    });
+
+    it('round-trips the 0.4.0 kinds: «Счёт и логика» and «Как на тесте» (spec §10.1)', async () => {
+      const repo = await make();
+      const logic = session('s1', T1, { kind: 'logic', phase: 'base', appVersion: '0.4.0' });
+      const mock = session('s2', T2, { kind: 'mock', phase: 'none', appVersion: '0.4.0', endedAt: T3 });
+      await repo.addSessions([mock, logic]);
+      expect(await repo.listSessions()).toEqual([logic, mock]);
     });
   });
 
@@ -309,6 +341,62 @@ export function repositoryContract(make: () => Promise<Repository>): void {
       expect(deriveModuleStates(sessions, light)).toEqual(deriveModuleStates(sessions, full));
     });
 
+    it('stores blocks of the new exercises and of «Как на тесте» and lists each module alone (spec §10.1)', async () => {
+      const repo = await make();
+      await repo.addSessions([session('s1', T1, { kind: 'logic' }), session('s2', T2, { kind: 'mock' })]);
+      const at = (i: number): string => new Date(Date.parse(T1) + i * 60_000).toISOString();
+      const blocks = NEW_BLOCK_MODULES.map((module, i) =>
+        block(`b-${module}`, module === 'mock' ? 's2' : 's1', at(i), { module, lBefore: 0, lAfter: 0, score: 0.75, paramsJson: '{"exercise":"x","items":4}' }),
+      );
+      for (const b of [...blocks].reverse()) await repo.addBlock(b, [], []);
+      await repo.addBlock(block('b-pzmr', 's1', at(20)), [], []);
+      expect(await repo.listBlocks()).toEqual([...blocks, block('b-pzmr', 's1', at(20))]);
+      for (const [i, module] of NEW_BLOCK_MODULES.entries()) {
+        expect(await repo.listBlockLevels(module), module).toEqual([
+          { id: `b-${module}`, sessionId: module === 'mock' ? 's2' : 's1', module, lAfter: 0, flags: [], startedAt: at(i), paramsJson: '{"band":null,"windowMs":null}' },
+        ]);
+      }
+      expect((await repo.listBlockLevels('pzmr')).map((r) => r.id)).toEqual(['b-pzmr']);
+    });
+
+    it('round-trips the four 0.4.0 fields of an item: answer text, given text, D_eff and review stage (spec §10.3)', async () => {
+      const repo = await make();
+      await repo.createSession(session('s1', T1, { kind: 'logic' }));
+      const items = [
+        item('i1', 'b1', T1, { family: 'p_fracadd', answer: 0, given: null, answerText: '1 3/4', givenText: '1 3/4', dEff: 1234.5, reviewStage: 1 }),
+        item('i2', 'b1', T1, { family: 'v_odd', answer: 0, given: null, correct: false, answerText: '#2+#5', givenText: null, dEff: -12, reviewStage: 2 }),
+        item('i3', 'b1', T2, { family: 's_replace', answerText: '-3', givenText: '-3', dEff: 0, reviewStage: 3 }),
+        // The longest texts allowed: 64 and 32 characters.
+        item('i4', 'b1', T2, { family: 'm_chain', answerText: `${'7'.repeat(63)}−`, givenText: `${'Д'.repeat(31)},`, dEff: 980 }),
+        // A row as 0.3.0 wrote it: none of the four.
+        item('i5', 'b1', T3),
+      ];
+      await repo.addBlock(block('b1', 's1', T1, { module: 'mental' }), [], items);
+      expect(await repo.listLogicItems()).toEqual(items);
+    });
+
+    it('rejects a non-finite D_eff, a review stage outside 1–3 and over-long texts, and stores nothing (spec §10.3)', async () => {
+      const repo = await make();
+      await repo.createSession(session('s1', T1, { kind: 'logic' }));
+      const bad: [RegExp, Partial<LogicItemRow>][] = [
+        [/dEff is not a finite number/, { dEff: Number.NaN }],
+        [/dEff is not a finite number/, { dEff: Number.POSITIVE_INFINITY }],
+        [/reviewStage is not 1, 2, 3 or null/, { reviewStage: 0 as 1 }],
+        [/reviewStage is not 1, 2, 3 or null/, { reviewStage: 4 as 3 }],
+        [/reviewStage is not 1, 2, 3 or null/, { reviewStage: 1.5 as 1 }],
+        [/reviewStage is not 1, 2, 3 or null/, { reviewStage: Number.NaN as 1 }],
+        [/answerText is longer than 64 characters/, { answerText: '1'.repeat(65) }],
+        [/givenText is longer than 32 characters/, { givenText: 'Д'.repeat(33) }],
+        // UTF-16 code units: an emoji is two.
+        [/givenText is longer than 32 characters/, { givenText: `${'1'.repeat(31)}😀` }],
+      ];
+      for (const [message, over] of bad) {
+        await expect(repo.addBlock(block('b1', 's1', T1, { module: 'mental' }), [], [item('i0', 'b1', T1), item('i1', 'b1', T1, over)]), JSON.stringify(over)).rejects.toThrow(message);
+      }
+      expect(await repo.listBlocks()).toEqual([]);
+      expect(await repo.listLogicItems()).toEqual([]);
+    });
+
     it('rejects trials or items that name another block', async () => {
       const repo = await make();
       await repo.createSession(session('s1', T1));
@@ -482,9 +570,9 @@ export function repositoryContract(make: () => Promise<Repository>): void {
   });
 
   describe('settings', () => {
-    it('defaults to keyboard, null, null, a stress volume of 60 and the layouts rotating', async () => {
+    it('defaults to keyboard, null, null, a stress volume of 60, the layouts rotating, the light theme and nothing seen, marked or postponed', async () => {
       const repo = await make();
-      expect(await repo.getSettings()).toEqual({ layout: 'keyboard', testDate: null, lastSelfCheckJson: null, stressVolume: 60, layoutRotation: true });
+      expect(await repo.getSettings()).toEqual(DEFAULTS);
     });
 
     it('saves and reads the stress volume', async () => {
@@ -492,7 +580,27 @@ export function repositoryContract(make: () => Promise<Repository>): void {
       await repo.saveSettings({ stressVolume: 0 });
       expect((await repo.getSettings()).stressVolume).toBe(0);
       await repo.saveSettings({ stressVolume: 85, layout: 'mouse' });
-      expect(await repo.getSettings()).toEqual({ layout: 'mouse', testDate: null, lastSelfCheckJson: null, stressVolume: 85, layoutRotation: true });
+      expect(await repo.getSettings()).toEqual({ ...DEFAULTS, layout: 'mouse', stressVolume: 85 });
+    });
+
+    it('saves each 0.4.0 key alone and reads it back; the others keep their defaults (spec §10.6)', async () => {
+      const values: Partial<Settings>[] = [
+        { theme: 'dark' },
+        { lessonsSeen: ['reverse_percent', 'chain'] },
+        { flaggedItems: [FLAGGED, { ...FLAGGED, pattern: 'v_odd', seed: 7, given: null }] },
+        { mockPostponedOn: '2026-12-02' },
+        { checkPostponedOn: '2026-12-03' },
+      ];
+      for (const v of values) {
+        const repo = await make();
+        await repo.saveSettings(v);
+        expect(await repo.getSettings(), JSON.stringify(v)).toEqual({ ...DEFAULTS, ...v });
+        expect(await repo.storedSettingKeys()).toEqual(new Set(Object.keys(v)));
+      }
+      const repo = await make();
+      for (const v of values) await repo.saveSettings(v);
+      await repo.saveSettings({ theme: 'light', mockPostponedOn: null });
+      expect(await repo.getSettings()).toEqual({ ...DEFAULTS, ...values.reduce((a, v) => ({ ...a, ...v }), {}), theme: 'light', mockPostponedOn: null });
     });
 
     it('saves and reads the layout rotation (F9)', async () => {
@@ -507,12 +615,12 @@ export function repositoryContract(make: () => Promise<Repository>): void {
     it('merges partial saves over defaults and earlier saves', async () => {
       const repo = await make();
       await repo.saveSettings({ testDate: '2026-12-01' });
-      expect(await repo.getSettings()).toEqual({ layout: 'keyboard', testDate: '2026-12-01', lastSelfCheckJson: null, stressVolume: 60, layoutRotation: true });
+      expect(await repo.getSettings()).toEqual({ ...DEFAULTS, testDate: '2026-12-01' });
       await repo.saveSettings({ layout: 'pult', lastSelfCheckJson: '{"hz":60}' });
       await repo.saveSettings({});
-      expect(await repo.getSettings()).toEqual({ layout: 'pult', testDate: '2026-12-01', lastSelfCheckJson: '{"hz":60}', stressVolume: 60, layoutRotation: true });
+      expect(await repo.getSettings()).toEqual({ ...DEFAULTS, layout: 'pult', testDate: '2026-12-01', lastSelfCheckJson: '{"hz":60}' });
       await repo.saveSettings({ testDate: null });
-      expect(await repo.getSettings()).toEqual({ layout: 'pult', testDate: null, lastSelfCheckJson: '{"hz":60}', stressVolume: 60, layoutRotation: true });
+      expect(await repo.getSettings()).toEqual({ ...DEFAULTS, layout: 'pult', lastSelfCheckJson: '{"hz":60}' });
     });
   });
 
@@ -605,7 +713,21 @@ export function repositoryContract(make: () => Promise<Repository>): void {
 
       const settings = await repo.getSettings();
       settings.layout = 'mouse';
-      expect((await repo.getSettings()).layout).toBe('keyboard');
+      // The default lists are fresh copies too: pushing into one never reaches the next read or another repository.
+      settings.lessonsSeen.push('chain');
+      settings.flaggedItems.push(FLAGGED);
+      expect(await repo.getSettings()).toEqual(DEFAULTS);
+      expect(await (await make()).getSettings()).toEqual(DEFAULTS);
+      const flagged = { ...FLAGGED };
+      const seen: Settings['lessonsSeen'] = ['motion'];
+      await repo.saveSettings({ lessonsSeen: seen, flaggedItems: [flagged] });
+      seen.push('chain');
+      flagged.seed = 1;
+      const stored = await repo.getSettings();
+      stored.lessonsSeen.push('average');
+      const first = stored.flaggedItems[0];
+      if (first) first.given = 'mutated';
+      expect(await repo.getSettings()).toEqual({ ...DEFAULTS, lessonsSeen: ['motion'], flaggedItems: [FLAGGED] });
 
       const log = logRow(1);
       await repo.appendLog(log);

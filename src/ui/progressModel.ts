@@ -8,7 +8,7 @@ import { L_NORM, OLD_L_NORM, TEST_FORMAT_ORDER, type TestFormatId } from '../eng
 import { readinessOfLatest } from '../engine/readiness';
 import { mean, median } from '../engine/stats';
 import { trend, trendWindow, type Trend } from '../engine/trend';
-import { isBandModule, MODULE_IDS, type BlockFlag, type ModuleId, type ReactionModuleId, type SessionKind } from '../engine/types';
+import { isBandModule, isModuleRow, MODULE_IDS, type BlockFlag, type ModuleId, type ReactionModuleId, type SessionKind } from '../engine/types';
 import { RDO_PERIODS } from '../modules/reaction/rdo';
 import { moduleTitles } from '../modules/registry';
 import { assessModules, meanFamilyRating, type ModuleAssessment } from '../session/assessment';
@@ -177,7 +177,13 @@ const DAY_MS = 86_400_000;
 /** Modules with a level (numseries is rated by Elo, not by L). */
 const LEVEL_MODULES: readonly ModuleId[] = MODULE_IDS.filter((m) => m !== 'numseries');
 
-const KIND_TITLES: Record<SessionKind, string> = { training: 'Тренировка', diagnostic: 'Диагностика', free: 'Свободная' };
+const KIND_TITLES: Record<SessionKind, string> = {
+  training: 'Тренировка',
+  diagnostic: 'Диагностика',
+  free: 'Свободная',
+  logic: 'Счёт и логика',
+  mock: 'Как на тесте',
+};
 
 const two = (n: number): string => String(n).padStart(2, '0');
 
@@ -742,7 +748,7 @@ export function readaptCosts(past: PastBlocks, now: Date): ReadaptCost[] {
     const t = Date.parse(first.startedAt);
     const kind = past.kinds.get(first.sessionId);
     if (!(t >= start && t <= end) || kind === undefined || !isCountedSession(kind)) return;
-    if (!readaptMarked(first) || first.flags.some((f) => COST_OUT.includes(f))) return;
+    if (!isModuleRow(first) || !readaptMarked(first) || first.flags.some((f) => COST_OUT.includes(f))) return;
     const others: BlockRow[] = [];
     for (let j = i + 1; j < blocks.length; j++) {
       const next = blocks[j] as BlockRow;

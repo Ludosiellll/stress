@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { block as contractBlock, session } from '../data/repository.contract';
 import type { BlockRow, SessionRow } from '../data/rows';
 import { NORMS } from '../engine/norms';
-import type { BlockFlag, ModuleId, SessionKind } from '../engine/types';
+import type { BlockFlag, BlockModuleId, ModuleId, SessionKind } from '../engine/types';
 import { displayedCost } from './steps';
 import { usualOf } from '../engine/verdict';
 import { recordHistory } from '../testing/history';
@@ -838,6 +838,17 @@ describe('buildResultHistory', () => {
       { at: t(2, 1), sessionId: 'A', value: 305, of: null },
     ]);
     expect(history.get('numseries|set|all')).toEqual([{ at: t(2, 3), sessionId: 'A', value: 8, of: 10 }]);
+  });
+
+  it('a «Счёт и логика» session counts: its number-series set enters, the sets of the other exercises and «Как на тесте» stay out (spec §10.1)', () => {
+    const other = (module: BlockModuleId): BlockRow => ({ ...series(rightItems(4), 3), module });
+    const blocks = onDay([other('mental'), series(rightItems(10), 7), other('details'), other('mock')], 2, 'L');
+    const sessions = [session('L', t(2), { kind: 'logic' })];
+    const history = buildResultHistory(blocks, sessions);
+    expect([...history.keys()]).toEqual(['numseries|set|all']);
+    expect(history.get('numseries|set|all')).toEqual([{ at: t(2, 1), sessionId: 'L', value: 7, of: 10 }]);
+    expect(sessionOutcomes(blocks, sessions, ['L']).map((o) => [o.exercise, o.identity, o.key?.value])).toEqual([['numseries', 'set', 7]]);
+    expect(() => outcome([other('mental')])).toThrow('no result of a block of mental');
   });
 
   it('a result without a number is kept with value null; an unreadable date sorts first', () => {

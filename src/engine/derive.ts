@@ -2,15 +2,29 @@ import { isPlateau, savedLevel } from './adaptive';
 import { R0, updateRating, type Rating } from './elo';
 import { itemEffectiveDifficulty, itemLimitMs } from './itemLimit';
 import { L_NORM, type ModuleState } from './planner';
-import { isBandModule, MODULE_IDS, type BlockFlag, type FamilyId, type ModuleId, type SessionKind } from './types';
+import {
+  isBandModule,
+  isModuleRow,
+  MODULE_IDS,
+  PATTERN_IDS,
+  type BlockFlag,
+  type BlockModuleId,
+  type FamilyId,
+  type ModuleId,
+  type PatternId,
+  type SessionKind,
+} from './types';
 
 export { MODULE_IDS };
 
 /** Caches (§8.1) are pure functions of history; these derive them. */
 
-const COUNTED_KINDS: ReadonlySet<SessionKind> = new Set<SessionKind>(['training', 'free']);
+const COUNTED_KINDS: ReadonlySet<SessionKind> = new Set<SessionKind>(['training', 'free', 'logic']);
 
-/** Sessions whose blocks and logic items feed the caches (levels, ratings): training and free; diagnostics never (R19). */
+/**
+ * Sessions whose blocks and logic items feed the caches (levels, ratings): training, free and «Счёт и логика»;
+ * diagnostics (R19) and «Как на тесте» (spec §5.6) never.
+ */
 export function isCountedSession(kind: SessionKind): boolean {
   return COUNTED_KINDS.has(kind);
 }
@@ -60,7 +74,8 @@ export interface DeriveSession {
 /** Structural: BlockRow and the light BlockLevelRow (listBlockLevels) both fit. */
 export interface DeriveBlock {
   sessionId: string;
-  module: ModuleId;
+  /** Blocks of the new exercises and of «Как на тесте» are no ModuleId: level derivation skips them (spec §10.1). */
+  module: BlockModuleId;
   lAfter: number;
   flags: readonly BlockFlag[];
   startedAt: string;
@@ -92,22 +107,28 @@ export function storedBand(paramsJson: string): number | null {
   return typeof band === 'number' && Number.isInteger(band) && band >= 0 ? band : null;
 }
 
-/** The counted sessions and their blocks, both by startedAt (ties keep input order). */
+/** A block of one of the 11 modules. */
+type ModuleBlock = DeriveBlock & { module: ModuleId };
+
+/** The counted sessions and their blocks of the 11 modules, both by startedAt (ties keep input order). */
 function countedInOrder(
   sessions: readonly DeriveSession[],
   blocks: readonly DeriveBlock[],
-): { sessions: DeriveSession[]; blocks: DeriveBlock[] } {
+): { sessions: DeriveSession[]; blocks: ModuleBlock[] } {
   const counted = new Set(sessions.filter((s) => isCountedSession(s.kind)).map((s) => s.id));
   return {
     sessions: sessions.filter((s) => counted.has(s.id)).sort((a, b) => compareIso(a.startedAt, b.startedAt)),
-    blocks: blocks.filter((b) => counted.has(b.sessionId)).sort((a, b) => compareIso(a.startedAt, b.startedAt)),
+    blocks: blocks
+      .filter(isModuleRow)
+      .filter((b) => counted.has(b.sessionId))
+      .sort((a, b) => compareIso(a.startedAt, b.startedAt)),
   };
 }
 
 /** End points of ordered counted sessions and blocks: the last clean block of each module in each session. */
-function endPointsOf(sessions: readonly DeriveSession[], blocks: readonly DeriveBlock[]): Record<ModuleId, LevelPoint[]> {
+function endPointsOf(sessions: readonly DeriveSession[], blocks: readonly ModuleBlock[]): Record<ModuleId, LevelPoint[]> {
   // Session id → module → end block; later blocks overwrite earlier ones.
-  const ends = new Map<string, Map<ModuleId, DeriveBlock>>();
+  const ends = new Map<string, Map<ModuleId, ModuleBlock>>();
   for (const b of blocks) {
     if (LEVELLESS.has(b.module) || !isCleanBlock(b.flags)) continue;
     let perModule = ends.get(b.sessionId);
@@ -125,9 +146,9 @@ function endPointsOf(sessions: readonly DeriveSession[], blocks: readonly Derive
 }
 
 /**
- * Each module's session end levels as recorded, in session order, from training and free sessions only: lAfter of the
- * session's last clean block of the module (by startedAt, isCleanBlock); sessions without such a block add nothing.
- * Ties keep input order. The level charts of «Прогресс» draw these.
+ * Each module's session end levels as recorded, in session order, from counted sessions only: lAfter of the session's
+ * last clean block of the module (by startedAt, isCleanBlock); sessions without such a block add nothing, and blocks
+ * that are no ModuleId are skipped. Ties keep input order. The level charts of «Прогресс» draw these.
  */
 export function sessionEndPoints(sessions: readonly DeriveSession[], blocks: readonly DeriveBlock[]): Record<ModuleId, LevelPoint[]> {
   const ordered = countedInOrder(sessions, blocks);
@@ -135,7 +156,8 @@ export function sessionEndPoints(sessions: readonly DeriveSession[], blocks: rea
 }
 
 /**
- * Module states from training and free sessions only (diagnostics never count).
+ * Module states from counted sessions only (diagnostics and «Как на тесте» never count); blocks that are no ModuleId
+ * (the sets of the new exercises, «Как на тесте») are skipped.
  * The end levels are those of sessionEndPoints, except that in a band module a level of the old rule (an end block
  * without a band: the level was the window, Р9) counts as min(level, L_NORM): history rows never change, the caches
  * rebuilt from them do (spec §3.1.6). The plateau looks at the saved levels after load-rule sessions only, so capped
@@ -175,7 +197,7 @@ export function deriveModuleStates(
 }
 
 export interface DeriveItem {
-  family: FamilyId;
+  family: PatternId;
   difficulty: number;
   correct: boolean;
   timeMs: number;
@@ -183,13 +205,18 @@ export interface DeriveItem {
   timeLimitMs: number | null;
 }
 
+const SERIES_FAMILIES: ReadonlySet<string> = new Set<string>(PATTERN_IDS.numseries.filter((p) => p !== 's_replace'));
+
+const isFamilyItem = (it: DeriveItem): it is DeriveItem & { family: FamilyId } => SERIES_FAMILIES.has(it.family);
+
 /**
  * Elo per family over items in chronological order (R36): D_eff from the stored limit, success =
  * correct within it. Rows without a limit get 40 s, so D_eff = difficulty and W1 ratings stay as they were.
+ * Items of the other patterns (0.4.0) are skipped: these ratings are the number-series families'.
  */
 export function deriveRatings(items: readonly DeriveItem[]): Map<FamilyId, Rating> {
   const ratings = new Map<FamilyId, Rating>();
-  for (const it of items) {
+  for (const it of items.filter(isFamilyItem)) {
     const current = ratings.get(it.family) ?? { rating: R0, n: 0 };
     ratings.set(it.family, updateRating(current, itemEffectiveDifficulty(it), it.correct && it.timeMs <= itemLimitMs(it)));
   }

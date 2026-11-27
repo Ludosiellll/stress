@@ -15,7 +15,7 @@ import {
 import { R0, updateRating, type Rating } from './elo';
 import { effectiveDifficulty } from './itemLimit';
 import { L_NORM } from './planner';
-import type { BlockFlag, FamilyId, ModuleId, SessionKind } from './types';
+import type { BlockFlag, BlockModuleId, FamilyId, SessionKind } from './types';
 
 interface S {
   id: string;
@@ -24,7 +24,7 @@ interface S {
 }
 interface B {
   sessionId: string;
-  module: ModuleId;
+  module: BlockModuleId;
   lAfter: number;
   flags: BlockFlag[];
   startedAt: string;
@@ -35,7 +35,7 @@ const day = (d: number, hh = 8, mm = 0): string =>
   `2026-10-${String(d).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00.000Z`;
 const ses = (id: string, startedAt: string, kind: SessionKind = 'training'): S => ({ id, startedAt, kind });
 /** A block of the load-band rules by default (a numeric band, Р9): its level counts as recorded. */
-const blk = (sessionId: string, module: ModuleId, lAfter: number, startedAt: string, flags: BlockFlag[] = [], paramsJson = '{"band":0}'): B => ({
+const blk = (sessionId: string, module: BlockModuleId, lAfter: number, startedAt: string, flags: BlockFlag[] = [], paramsJson = '{"band":0}'): B => ({
   sessionId,
   module,
   lAfter,
@@ -47,10 +47,12 @@ const blk = (sessionId: string, module: ModuleId, lAfter: number, startedAt: str
 const OLD = '{"windowMs":300}';
 
 describe('isCountedSession', () => {
-  it('counts training and free sessions, never diagnostics', () => {
+  it('counts training, free and «Счёт и логика» sessions, never diagnostics or «Как на тесте» (spec §10.1)', () => {
     expect(isCountedSession('training')).toBe(true);
     expect(isCountedSession('free')).toBe(true);
+    expect(isCountedSession('logic')).toBe(true);
     expect(isCountedSession('diagnostic')).toBe(false);
+    expect(isCountedSession('mock')).toBe(false);
   });
 });
 
@@ -211,6 +213,25 @@ describe('deriveModuleStates', () => {
     expect(states.rdo.lifetimeBlocks).toBe(2);
     expect(states.rdo.lastTrainedAt).toBe(day(2, 8, 1));
     expect(states.gorbov).toEqual(defaultModuleState('gorbov'));
+  });
+
+  it('skips blocks whose module is no ModuleId: sets of the new exercises and «Как на тесте» (spec §10.1)', () => {
+    const sessions = [ses('l', day(1), 'logic'), ses('t', day(2)), ses('m', day(3), 'mock')];
+    const reaction = [blk('t', 'rdo', 3, day(2, 8, 1)), blk('l', 'numseries', 0, day(1, 8, 5))];
+    const others: B[] = (['mental', 'written', 'percent', 'problems', 'words', 'proverbs', 'inference', 'details', 'mock'] as const).map((m, i) =>
+      blk(i < 4 ? 'l' : 't', m, 7, day(i < 4 ? 1 : 2, 9, i)),
+    );
+    others.push(blk('m', 'mock', 0, day(3, 8, 1)));
+    const all = [...others.slice(0, 5), ...reaction, ...others.slice(5)];
+    const states = deriveModuleStates(sessions, all);
+    expect(Object.keys(states)).toEqual([...MODULE_IDS]);
+    expect(states).toEqual(deriveModuleStates(sessions, reaction));
+    // A number-series set of a «Счёт и логика» session counts for the module like any counted block.
+    expect(states.numseries).toEqual({ ...defaultModuleState('numseries'), lifetimeBlocks: 1, lastTrainedAt: day(1, 8, 5) });
+    expect(states.rdo.sessionEndLevels).toEqual([3]);
+    const points = sessionEndPoints(sessions, all);
+    expect(Object.keys(points)).toEqual([...MODULE_IDS]);
+    expect(points).toEqual(sessionEndPoints(sessions, reaction));
   });
 
   it('keeps modules independent and skips sessions without the module', () => {
@@ -422,6 +443,13 @@ describe('deriveRatings', () => {
     expect(at(11000)).toEqual(updateRating(start, dEff, true));
     expect(at(11900)).toEqual(updateRating(start, dEff, true));
     expect(at(12000)).toEqual(updateRating(start, dEff, false));
+  });
+
+  it('skips the items of every other pattern: the ratings are the series families\' (0.4.0 rows)', () => {
+    const family = { family: 'geom', difficulty: 900, correct: true, timeMs: 5000, timeLimitMs: null } as const;
+    const others = (['m_addsub', 'p_of', 'v_odd', 'k_fact', 's_replace'] as const).map((p) => ({ ...family, family: p, correct: false }));
+    expect(deriveRatings(others)).toEqual(new Map());
+    expect(deriveRatings([...others, family, ...others])).toEqual(deriveRatings([family]));
   });
 
   it('rebuild gives W1 ratings for rows without a limit', () => {

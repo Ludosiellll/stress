@@ -137,6 +137,37 @@ describe('parseExportBundle: valid files', () => {
     expect(parsed(variant((b) => delete b.settings)).settingsSkipped).toEqual([]);
   });
 
+  it('reads sessions of the 0.4.0 kinds: «Счёт и логика» and «Как на тесте» (spec §10.5)', () => {
+    const b = parsed(
+      variant((x) => {
+        Object.assign(rows(x, 'sessions')[0] ?? {}, { kind: 'logic' });
+        Object.assign(rows(x, 'sessions')[1] ?? {}, { kind: 'mock' });
+      }),
+    );
+    expect(b.sessions.map((s) => s.kind)).toEqual(['logic', 'mock']);
+  });
+
+  it('the four 0.4.0 item fields: absent in older files and read as null, present and kept (spec §10.5)', () => {
+    const absent = variant((b) => {
+      for (const i of rows(b, 'logicItems')) {
+        delete i.answerText;
+        delete i.givenText;
+        delete i.dEff;
+        delete i.reviewStage;
+      }
+    });
+    expect(parsed(absent).logicItems).toEqual([item('i1', 'b2', '2026-10-01T08:06:00.000Z', { timeLimitMs: 11_900 })]);
+    // The longest texts addBlock takes: 64 and 32 characters.
+    for (const values of [
+      { answerText: '-3', givenText: '−3', dEff: 1012.5, reviewStage: 1 },
+      { answerText: '#2+#5', givenText: null, dEff: -40, reviewStage: 3 },
+      { answerText: `${'1'.repeat(63)}−`, givenText: 'Д'.repeat(32), dEff: null, reviewStage: null },
+    ] as const) {
+      const b = parsed(variant((x) => Object.assign(rows(x, 'logicItems')[0] ?? {}, values)));
+      expect(b.logicItems).toEqual([item('i1', 'b2', '2026-10-01T08:06:00.000Z', { timeLimitMs: 11_900, ...values })]);
+    }
+  });
+
   it('W2-R32: fractional levels up to 1000 are valid', () => {
     const b = parsed(variant((x) => Object.assign(rows(x, 'blocks')[0] ?? {}, { lBefore: 0, lAfter: 1000 })));
     expect(b.blocks[0]).toMatchObject({ lBefore: 0, lAfter: 1000 });
@@ -320,7 +351,7 @@ describe('parseExportBundle: errors (the first one found)', () => {
       'Запись blocks[0]: поле flags должно быть списком из: fatigued, timing_unreliable, calibration, overload, warmup, test_format, discarded.',
     );
     expect(errorOf(variant((b) => Object.assign(rows(b, 'sessions')[0] ?? {}, { kind: 'cloud' })))).toBe(
-      'Запись sessions[0]: поле kind должно быть одним из: training, diagnostic, free.',
+      'Запись sessions[0]: поле kind должно быть одним из: training, diagnostic, free, logic, mock.',
     );
     expect(errorOf(variant((b) => Object.assign(rows(b, 'logicItems')[0] ?? {}, { family: 'squares' })))).toBe(
       'Запись logicItems[0]: поле family должно быть одним из: arith, geom, second, alt, fib, linrec, powers, opcycle, ' +
@@ -339,6 +370,22 @@ describe('parseExportBundle: errors (the first one found)', () => {
     expect(errorOf(variant((b) => Object.assign(rows(b, 'logicItems')[0] ?? {}, { timeLimitMs: 0 })))).toBe(
       'Запись logicItems[0]: поле timeLimitMs должно быть положительным числом или null.',
     );
+  });
+
+  it('the four 0.4.0 item fields: texts of at most 64 and 32 characters, a finite D_eff, a review stage 1–3, or null (spec §10.5)', () => {
+    const set = (over: Record<string, unknown>): string | null => errorOf(variant((b) => Object.assign(rows(b, 'logicItems')[0] ?? {}, over)));
+    const where = 'Запись logicItems[0]: поле';
+    for (const answerText of [3, '1'.repeat(65), false]) {
+      expect(set({ answerText })).toBe(`${where} answerText должно быть строкой не длиннее 64 знаков или null.`);
+    }
+    // Counted in UTF-16 code units, as addBlock counts: an emoji is two.
+    expect(set({ givenText: `${'1'.repeat(31)}😀` })).toBe(`${where} givenText должно быть строкой не длиннее 32 знаков или null.`);
+    expect(set({ givenText: '\ud83d' })).toBe(`${where} givenText должно быть строкой без повреждённых символов.`);
+    expect(set({ dEff: '1000' })).toBe(`${where} dEff должно быть числом или null.`);
+    expect(errorOf(JSON.stringify(minimal()).replace('"dEff":null', '"dEff":1e999'))).toBe(`${where} dEff должно быть числом или null.`);
+    for (const reviewStage of [0, 4, 1.5, '2', true]) {
+      expect(set({ reviewStage }), String(reviewStage)).toBe(`${where} reviewStage должно быть числом 1, 2, 3 или null.`);
+    }
   });
 
   it('W2-R32: levels are numbers from 0 to 1000 (a huge lAfter would become L_saved for good)', () => {

@@ -67,6 +67,14 @@ describe('assessBlock', () => {
     expect(a.step).toBe('Ступень 3 из 5+ — формат теста (уровень 13; формат теста — 12)');
   });
 
+  it('only a block of the 11 modules is assessed: a set or «Как на тесте» throws (the controller logs it)', () => {
+    for (const module of ['mental', 'details', 'mock'] as const) {
+      expect(() => assessBlock(row({ module, lBefore: 0, lAfter: 0, summaryJson: '{"correct":3,"total":4}' }), ctx), module).toThrow(
+        `no assessment for a block of ${module}`,
+      );
+    }
+  });
+
   it('the first block of a variant, and a history that could not be read', () => {
     expect(assessBlock(gorbovRow('red_down', 0, 2, 70_000), ctx).history).toBe('Первый такой блок — будет с чем сравнивать');
     expect(assessBlock(gorbovRow('black_up', 12, 13.5, 44_000), { ...ctx, history: null }).history).toBeNull();

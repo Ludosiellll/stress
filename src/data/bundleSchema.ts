@@ -1,6 +1,7 @@
 import { localDayNumber } from '../engine/dates';
 import { MODULE_IDS, type BlockFlag, type LayoutId, type SessionKind } from '../engine/types';
 import { ALL_FAMILIES } from '../modules/numseries/families';
+import { ANSWER_TEXT_MAX, GIVEN_TEXT_MAX } from './repository';
 import type { BlockRow, DiagnosticRow, LogicItemRow, SessionRow, TrialRow, WellbeingRow } from './rows';
 
 /**
@@ -34,7 +35,7 @@ const TABLES = ['sessions', 'blocks', 'trials', 'logicItems', 'diagnostics', 'we
 type Table = (typeof TABLES)[number];
 
 // Records rather than lists: the compiler checks that each holds every member of its type and nothing else.
-const SESSION_KINDS: Readonly<Record<SessionKind, true>> = { training: true, diagnostic: true, free: true };
+const SESSION_KINDS: Readonly<Record<SessionKind, true>> = { training: true, diagnostic: true, free: true, logic: true, mock: true };
 const BLOCK_FLAGS: Readonly<Record<BlockFlag, true>> = {
   fatigued: true,
   timing_unreliable: true,
@@ -167,6 +168,24 @@ class Fields {
     if (!this.has(field)) return null;
     return this.read(field, (v): v is number | null => v === null || (isFiniteNumber(v) && v > 0), 'положительным числом или null');
   }
+
+  /** Absent before 0.4.0: null. Otherwise null or a string of at most `max` characters (addBlock refuses a longer one). */
+  textOrNull(field: string, max: number): string | null {
+    if (!this.has(field) || this.row[field] === null) return null;
+    this.read(field, (v): v is string => typeof v === 'string' && v.length <= max, `строкой не длиннее ${String(max)} знаков или null`);
+    return this.string(field);
+  }
+
+  /** Absent before 0.4.0: null. */
+  optionalNumberOrNull(field: string): number | null {
+    return this.has(field) ? this.numberOrNull(field) : null;
+  }
+
+  /** Absent before 0.4.0: null. Otherwise 1, 2, 3 or null. */
+  reviewStage(field: string): LogicItemRow['reviewStage'] {
+    if (!this.has(field)) return null;
+    return this.read(field, (v): v is LogicItemRow['reviewStage'] => v === null || v === 1 || v === 2 || v === 3, 'числом 1, 2, 3 или null');
+  }
 }
 
 const readSession = (f: Fields): SessionRow => ({
@@ -216,6 +235,10 @@ const readLogicItem = (f: Fields): LogicItemRow => ({
   timeMs: f.number('timeMs'),
   timeLimitMs: f.timeLimit('timeLimitMs'),
   at: f.dateTime('at'),
+  answerText: f.textOrNull('answerText', ANSWER_TEXT_MAX),
+  givenText: f.textOrNull('givenText', GIVEN_TEXT_MAX),
+  dEff: f.optionalNumberOrNull('dEff'),
+  reviewStage: f.reviewStage('reviewStage'),
 });
 
 const readDiagnostic = (f: Fields): DiagnosticRow => ({

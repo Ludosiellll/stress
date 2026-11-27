@@ -3,7 +3,7 @@ import { isCountedSession, movesLevel, storedBand } from '../engine/derive';
 import { NORMS } from '../engine/norms';
 import { COND_PAIRS } from '../engine/reaction/conditions';
 import { mean, median } from '../engine/stats';
-import { isBandModule, isReactionModule, type BlockFlag, type ExerciseId, type ModuleId, type PatternId } from '../engine/types';
+import { isBandModule, isModuleId, isReactionModule, type BlockFlag, type ExerciseId, type ModuleId, type PatternId } from '../engine/types';
 import { EPS, higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf, whole, type KeyKind, type VerdictId } from '../engine/verdict';
 import { normSamples, parseObject } from './blockHistory';
 import { displayedCost, ERROR_KINDS } from './steps';
@@ -476,10 +476,12 @@ function measure(exercise: ModuleId, identity: ResultIdentity, kind: KeyKind, bl
   }
 }
 
+/** A segment of one of the 11 modules; any other has no result here (a set of «Счёт и логика», «Как на тесте»). */
 function select(segment: readonly BlockRow[]): Selection {
   const parts = segment.map(readBlock);
   const first = parts[0] as Read;
   const exercise = first.row.module;
+  if (!isModuleId(exercise)) throw new RangeError(`no result of a block of ${exercise}`);
   const cls = classOf(first.row);
   const played = parts.filter((r) => !has(r, 'overload'));
   const identity: ResultIdentity =
@@ -537,9 +539,9 @@ function inTimeOrder(rows: readonly BlockRow[]): BlockRow[] {
 // ---------- the history ----------
 
 /**
- * Числа прошлых результатов: one entry per result of the training and free sessions (diagnostics never), keyed by
- * exercise, identity and variant, `at` its first block's start, in time order. A result without a number is kept with
- * value null; a block of an unknown session is left out.
+ * Числа прошлых результатов: one entry per result of the counted sessions (diagnostics never), keyed by exercise,
+ * identity and variant, `at` its first block's start, in time order. A result without a number is kept with value null;
+ * a block of an unknown session and a segment that is no ModuleId (spec §10.1) are left out.
  */
 export function buildResultHistory(blocks: readonly BlockRow[], sessions: readonly SessionRow[]): ResultHistory {
   const kinds = new Map(sessions.map((s) => [s.id, s.kind]));
@@ -554,6 +556,7 @@ export function buildResultHistory(blocks: readonly BlockRow[], sessions: readon
   const history = new Map<string, HistoryEntry[]>();
   for (const [sessionId, rows] of bySession) {
     for (const segment of segmentsOf(inTimeOrder(rows))) {
+      if (!isModuleId((segment[0] as BlockRow).module)) continue;
       const s = select(segment);
       const entry: HistoryEntry = { at: s.at, sessionId, value: s.value, of: s.of };
       const key = historyKey(s);
@@ -1037,7 +1040,7 @@ export function sessionOutcomes(
     const reference = now ?? new Date(session.startedAt);
     for (const segment of segmentsOf(inTimeOrder(blocks.filter((b) => b.sessionId === id)))) {
       const first = segment[0] as BlockRow;
-      if (classOf(first) === 'warmup') continue;
+      if (!isModuleId(first.module) || classOf(first) === 'warmup') continue;
       out.push(exerciseOutcome({ blocks: segment, history, now: reference }));
     }
   }

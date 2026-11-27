@@ -410,6 +410,9 @@ describe('the cost of re-adaptation (F9)', () => {
     expect(third(segment('c', '2026-10-31', first, rest))).toBe(0);
     expect(third(segment('d', '2026-10-20', first, rest))).toBe(0);
     expect(third(segment('x', '2026-10-20', first, rest))).toBe(0);
+    // A set of «Счёт и логика» is no ModuleId: never a segment, whatever its summary says (spec §10.1).
+    const set = segment('c', '2026-10-20', first, rest).map((b) => ({ ...b, module: 'mental' as const }));
+    expect(third(set)).toBe(0);
   });
 
   it('the segment stops at the next block marked readapt: another segment of the module in the same session (T-R63)', () => {
@@ -660,6 +663,14 @@ describe('session lines', () => {
     expect(lines[0]).toMatchObject({ id: `s${String(SESSION_LINES + 4)}`, blocks: 7, type: 'Свободная' });
     expect(lines.slice(0, 3).map((l) => l.type)).toEqual(['Свободная', 'Тренировка', 'Диагностика']);
     expect(lines[1]?.blocks).toBe(0);
+  });
+
+  it('names the 0.4.0 kinds by their day cards: «Счёт и логика» and «Как на тесте»', () => {
+    const lines = sessionLines(
+      [session('l', '2026-12-01T08:00:00.000Z', { kind: 'logic' }), session('m', '2026-12-02T08:00:00.000Z', { kind: 'mock' })],
+      new Map(),
+    );
+    expect(lines.map((l) => l.type)).toEqual(['Как на тесте', 'Счёт и логика']);
   });
 });
 

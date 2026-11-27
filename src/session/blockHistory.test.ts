@@ -454,6 +454,24 @@ describe('buildBlockHistory', () => {
     expect([...h.keys()].sort()).toEqual(['gorbov:alternate', 'gorbov:black_up']);
   });
 
+  it('blocks that are no ModuleId have no variant, no number and no place in the history (spec §10.1)', () => {
+    // A set of «Счёт и логика» or a «Как на тесте» block, with a summary a module reader could misread.
+    const others = (['mental', 'written', 'details', 'mock'] as const).map((module) =>
+      row({ module, paramsJson: '{"size":6,"task":"alternate","mode":"digits"}', summaryJson: '{"correct":3,"total":4,"meanRt":300,"timeMs":1000}' }),
+    );
+    for (const b of others) {
+      expect(variantOf(b), b.module).toBeNull();
+      expect(keyMetric(b), b.module).toBeNull();
+      expect(historyEntry(b), b.module).toBeNull();
+    }
+    const kept = table('alternate', 120_000);
+    const h = buildBlockHistory([...others, kept], SESSIONS);
+    expect(h).toEqual(buildBlockHistory([kept], SESSIONS));
+    const appended: BlockHistory = new Map();
+    for (const b of others) appendBlock(appended, b, 'training');
+    expect(appended.size).toBe(0);
+  });
+
   it('damaged and old rows are skipped, never thrown on', () => {
     const blocks = [
       row({ module: 'pzmr', summaryJson: 'not json' }),

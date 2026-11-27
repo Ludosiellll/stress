@@ -4,7 +4,7 @@ import { R0, type Rating } from '../engine/elo';
 import { levelStep, R_FORMAT, ratingStep, stepName, type LevelStep, type RatingStep } from '../engine/levelSteps';
 import { cutText, gradeByBands, NORM_HINTS, NORMS, type NormTable } from '../engine/norms';
 import { L_NORM, type ModuleState } from '../engine/planner';
-import { MODULE_IDS, isBandModule, type FamilyId, type ModuleId, type SessionKind } from '../engine/types';
+import { MODULE_IDS, isBandModule, isModuleRow, type FamilyId, type ModuleId, type SessionKind } from '../engine/types';
 import { changeText, describeChanges, type DescribeContext, type ParamChange } from '../modules/describe';
 import { isMemoryMode } from '../modules/memory/params';
 import { TRAINING_FAMILIES } from '../modules/numseries/families';
@@ -121,8 +121,11 @@ export function formatMetric(module: ModuleId, value: number): string {
   }
 }
 
+/** A block of one of the 11 modules: the only blocks assessed. */
+type ModuleRow = BlockRow & { module: ModuleId };
+
 /** Norm lines of the block; without any, the hint of its variant or, for a band module, of its module (if there is one). */
-function normTexts(row: BlockRow, variant: VariantKey | null, kind: SessionKind): string[] {
+function normTexts(row: ModuleRow, variant: VariantKey | null, kind: SessionKind): string[] {
   const samples = normSamples(row, kind);
   if (samples.length > 0) return samples.map(normLine);
   const hint = HINTS.get(isBandModule(row.module) ? row.module : (variant ?? ''));
@@ -146,7 +149,7 @@ const lowerFirst = (s: string): string => s.charAt(0).toLocaleLowerCase('ru') + 
  * (A-R14; the card of 0.2.0 is not played any more). A band module's window rests on the floors of its bands (F3; a band
  * without history takes the chain from the band below).
  */
-function paramChanges(row: BlockRow, next: number, floors: WindowFloors | null): ParamChange[] {
+function paramChanges(row: ModuleRow, next: number, floors: WindowFloors | null): ParamChange[] {
   const { module } = row;
   if (module === 'gorbov') {
     const task = gorbovTaskOf(row);
@@ -164,7 +167,7 @@ function paramChanges(row: BlockRow, next: number, floors: WindowFloors | null):
  * «; перегрузка», for a band module's overload block «; перегрузка: нагрузка полосы 3» (Р29): the band whose load it
  * played, from paramsJson.loadBand (an older row has none and keeps the plain note).
  */
-function overloadNote(row: BlockRow): string {
+function overloadNote(row: ModuleRow): string {
   const loadBand = parseObject(row.paramsJson)?.['loadBand'];
   return isBandModule(row.module) && typeof loadBand === 'number' && Number.isInteger(loadBand)
     ? `; перегрузка: нагрузка полосы ${String(loadBand)}`
@@ -189,7 +192,7 @@ function shownRatingStep(meanRating: number): { R: string; s: RatingStep; toNext
  * Step and goal by level: lAfter, or lBefore (the played level) for an overload block, which has no goal (О4, Р29).
  * Both come from the shown level (A-R7); the parameters come from the level the next block plays.
  */
-function levelLines(row: BlockRow, floors: WindowFloors | null): Pick<BlockAssessment, 'step' | 'goal'> {
+function levelLines(row: ModuleRow, floors: WindowFloors | null): Pick<BlockAssessment, 'step' | 'goal'> {
   const overload = row.flags.includes('overload');
   const played = !movesLevel(row.flags);
   const { L, Lnorm, s, toNext } = shownLevelStep(row.module, played ? row.lBefore : row.lAfter);
@@ -220,12 +223,12 @@ function entryDetail(module: ModuleId, entry: HistoryEntry): string {
 }
 
 /** The key metric of a block that itself enters the history; null: it does not (no number, overload, …). */
-function keptValue(row: BlockRow, kind: SessionKind): number | null {
+function keptValue(row: ModuleRow, kind: SessionKind): number | null {
   return entersHistory(row.flags, kind) ? keyMetric(row) : null;
 }
 
 /** Only a block that itself enters the history is marked; values compare as shown (О2). */
-function mark(row: BlockRow, kind: SessionKind, stats: HistoryStats): string {
+function mark(row: ModuleRow, kind: SessionKind, stats: HistoryStats): string {
   const value = keptValue(row, kind);
   if (value === null) return '';
   const better = (a: number, b: number): boolean => (KEY_METRICS[row.module].better === 'lower' ? a < b : a > b);
@@ -233,7 +236,7 @@ function mark(row: BlockRow, kind: SessionKind, stats: HistoryStats): string {
   return better(value, stats.last.value) ? BETTER_THAN_LAST : '';
 }
 
-function historyLine(row: BlockRow, variant: VariantKey | null, ctx: AssessContext): string | null {
+function historyLine(row: ModuleRow, variant: VariantKey | null, ctx: AssessContext): string | null {
   if (ctx.history === null || variant === null) return null;
   const stats = historyStats(ctx.history.get(variant) ?? [], ctx.now, KEY_METRICS[row.module].better);
   if (stats === null) return keptValue(row, ctx.kind) === null ? FIRST_BLOCK : FIRST_BLOCK_KEPT;
@@ -245,9 +248,11 @@ function historyLine(row: BlockRow, variant: VariantKey | null, ctx: AssessConte
 
 /**
  * A warm-up and a test-format run play a level they do not move and name no step and no goal (T-R8); a run's summary
- * compares it with its own best, so its assessment has the norms only (no second «лучший»).
+ * compares it with its own best, so its assessment has the norms only (no second «лучший»). Only a block of the 11
+ * modules has an assessment: any other throws (the controller logs it and saves the block without one).
  */
 export function assessBlock(row: BlockRow, ctx: AssessContext): BlockAssessment {
+  if (!isModuleRow(row)) throw new Error(`no assessment for a block of ${row.module}`);
   const variant = variantOf(row);
   const norms = normTexts(row, variant, ctx.kind);
   if (!isCountedSession(ctx.kind) || row.flags.includes('test_format')) return { step: null, goal: null, norms, history: null };

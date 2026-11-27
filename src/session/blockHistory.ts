@@ -3,7 +3,7 @@ import type { NormId } from '../engine/norms';
 import { COND_PAIRS } from '../engine/reaction/conditions';
 import { penalizedScore } from '../engine/reaction/summary';
 import type { Outcome } from '../engine/reaction/types';
-import { isBandModule, type BlockFlag, type ModuleId, type SessionKind } from '../engine/types';
+import { isBandModule, isModuleRow, type BlockFlag, type ModuleId, type SessionKind } from '../engine/types';
 import type { BlockRow } from '../data/rows';
 import { MEMORY_TRIALS, STORED_MEMORY_MODES, type StoredMemoryMode } from '../modules/memory/params';
 import { RDO_PERIODS } from '../modules/reaction/rdo';
@@ -380,13 +380,14 @@ function normsFrom(row: NormRow, summary: Json | null, kind: SessionKind): NormS
   }
 }
 
+/** null: no variant, or a block that is no ModuleId (a set, «Как на тесте»: no history of the 11 modules, spec §10.1). */
 export function variantOf(row: Pick<BlockRow, 'module' | 'flags' | 'paramsJson' | 'summaryJson'>): VariantKey | null {
-  return variantFrom(row.module, row.flags, parseObject(row.summaryJson), row.paramsJson);
+  return isModuleRow(row) ? variantFrom(row.module, row.flags, parseObject(row.summaryJson), row.paramsJson) : null;
 }
 
-/** Rounded as shown (Справочник «История»); null: no number. */
+/** Rounded as shown (Справочник «История»); null: no number, or a block that is no ModuleId. */
 export function keyMetric(row: Pick<BlockRow, 'module' | 'summaryJson'>): number | null {
-  return metricFrom(row.module, parseObject(row.summaryJson));
+  return isModuleRow(row) ? metricFrom(row.module, parseObject(row.summaryJson)) : null;
 }
 
 /** The norms that apply to the block of a `kind` session, key metric first (Справочник «Нормы», «Когда применять»). */
@@ -402,8 +403,9 @@ export function entersHistory(flags: readonly BlockFlag[], kind: SessionKind): b
   return isCountedSession(kind) && !flags.some((f) => OUT_OF_HISTORY.includes(f));
 }
 
-/** The entry and its variant from one parse of the summary; null: no variant or no number. */
+/** The entry and its variant from one parse of the summary; null: no variant or no number, or a block that is no ModuleId. */
 function keyedEntry(row: HistoryRow): { variant: VariantKey; entry: HistoryEntry } | null {
+  if (!isModuleRow(row)) return null;
   const summary = parseObject(row.summaryJson);
   const variant = variantFrom(row.module, row.flags, summary, row.paramsJson);
   const value = metricFrom(row.module, summary);

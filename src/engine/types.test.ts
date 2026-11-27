@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALL_PATTERN_IDS,
+  BAND_MODULES,
+  BLOCK_MODULE_IDS,
+  isBandModule,
   isLogicExerciseId,
   isModuleId,
+  isModuleRow,
+  isReactionModule,
   isPatternId,
   LESSON_IDS,
   LOGIC_EXERCISE_IDS,
@@ -10,6 +15,7 @@ import {
   NUMERIC_EXERCISES,
   PATTERN_IDS,
   patternOwner,
+  REACTION_MODULE_IDS,
   SET_SIZE,
   VERBAL_EXERCISES,
   type FamilyId,
@@ -50,6 +56,21 @@ describe('logic exercise ids', () => {
     expect(isLogicExerciseId('pzmr')).toBe(false);
     expect(isLogicExerciseId('mock')).toBe(false);
     for (const m of MODULE_IDS) expect(isModuleId(m)).toBe(true);
+  });
+
+  it('lists every module of a block once: the 11 modules, the 8 new exercises and «Как на тесте» (spec §10.1)', () => {
+    expect(BLOCK_MODULE_IDS).toEqual([...MODULE_IDS, 'mental', 'written', 'percent', 'problems', 'words', 'proverbs', 'inference', 'details', 'mock']);
+    expect(new Set(BLOCK_MODULE_IDS).size).toBe(BLOCK_MODULE_IDS.length);
+    expect(new Set(BLOCK_MODULE_IDS)).toEqual(new Set([...MODULE_IDS, ...LOGIC_EXERCISE_IDS, 'mock']));
+  });
+
+  it('tells rows of the 11 modules from the others; the new block modules are neither reaction nor band modules', () => {
+    const rows = BLOCK_MODULE_IDS.map((module, i) => ({ module, i }));
+    expect(rows.filter(isModuleRow).map((r) => r.module)).toEqual([...MODULE_IDS]);
+    for (const m of BLOCK_MODULE_IDS) {
+      expect(isReactionModule(m), m).toBe((REACTION_MODULE_IDS as readonly string[]).includes(m));
+      expect(isBandModule(m), m).toBe((BAND_MODULES as readonly string[]).includes(m));
+    }
   });
 
   it('keeps the set sizes of the exercise table', () => {
