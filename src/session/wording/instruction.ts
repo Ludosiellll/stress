@@ -1,5 +1,6 @@
+import { keyLabel } from '../../engine/layouts';
 import { plural } from '../../engine/text';
-import type { LayoutId } from '../../engine/types';
+import type { InputKey, LayoutId } from '../../engine/types';
 
 /** The lines of the instruction screen (spec §8.4, §6.4): parts, badges, the alias, the replacements when shown. */
 
@@ -34,6 +35,14 @@ export function partLabel(k: number, n: number): string {
 /** «На отборе это называют: …» (§8.3; the full stop as in the mockup, frame 11). */
 export function aliasLine(alias: string): string {
   return `На отборе это называют: ${alias}.`;
+}
+
+/** The mouse buttons in words on a keycap (U-R8); the engine's keyLabel and the module texts keep «ЛКМ», «ПКМ». */
+const MOUSE_KEYCAPS: Readonly<Record<string, string>> = { MouseLeft: 'левая кнопка', MouseRight: 'правая кнопка' };
+
+/** A keycap's label: keyLabel, the mouse buttons in words. */
+export function keycapLabel(key: InputKey): string {
+  return MOUSE_KEYCAPS[key] ?? keyLabel(key);
 }
 
 /** Badge 1: a long series of n signals. */

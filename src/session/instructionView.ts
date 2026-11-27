@@ -1,4 +1,3 @@
-import { keyLabel } from '../engine/layouts';
 import type { SwitchRule } from '../engine/reaction/types';
 import type { ExerciseId, LayoutId } from '../engine/types';
 import { COLORS, COLOR_NAMES, stressorsOf } from '../modules/reaction/common';
@@ -16,6 +15,7 @@ import {
   colourMeaning,
   dayKeysBadge,
   featureMeaning,
+  keycapLabel,
   longSeriesBadge,
   partLabel,
   partsLine,
@@ -80,7 +80,8 @@ const namesOnKey = (colours: readonly (keyof typeof COLOR_NAMES)[], keyOf: (c: n
 /**
  * What each key of a reaction block means, one per `plan.keys`, from the block's own parameters by the module's rules
  * (`mapping ?? canonical`); null: the rule's text says it (Простая реакция, Нажать или удержаться, Поймай момент, Реакция
- * при помехах without the choice).
+ * при помехах without the choice). Реакция с выбором with inversion shows the unframed mapping: the rule's text says
+ * that a white frame turns it over (U-R7).
  */
 export function keyMeanings(plan: ReactionPlan): (string | null)[] {
   const keys = plan.keys.map((_, k) => k);
@@ -154,11 +155,13 @@ export function instructionView(plan: BlockPlan, layout: LayoutId, o: Instructio
   return {
     exercise,
     title: info.title,
-    world: info.world,
+    // Every block plan plays on the device, number series too (Проверка, old-style sessions; §9.1); the catalogue's
+    // paper is for the logic sets.
+    world: 'device',
     partLabel: o.part === null ? null : partLabel(o.part.k, o.part.n),
     partsLine: partsLine(o.parts, o.minutes),
     rule,
-    keys: reaction ? plan.keys.map((key, k) => ({ key: keyLabel(key), meaning: meanings[k] ?? null })) : [],
+    keys: reaction ? plan.keys.map((key, k) => ({ key: keycapLabel(key), meaning: meanings[k] ?? null })) : [],
     keysNote: reaction ? null : keysHint,
     badges: badgesOf(plan, rule, o),
     alias: aliasLine(info.alias),

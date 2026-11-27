@@ -6,8 +6,9 @@ import { createRng } from '../engine/rng';
 import type { LayoutId, ReactionModuleId } from '../engine/types';
 import { memoryKeysHint, memoryParams, type MemoryMode } from '../modules/memory/params';
 import { COLOR_NAMES } from '../modules/reaction/common';
+import type { SzmrParams } from '../modules/reaction/szmr';
 import { EXERCISES, reactionModules } from '../modules/registry';
-import { blockInstruction, plainInstruction, planBlock, type BlockPlan, type PlanContext } from './blocks';
+import { blockInstruction, buildBlock, plainInstruction, planBlock, type BlockPlan, type PlanContext } from './blocks';
 import { instructionView, keyMeanings } from './instructionView';
 import { SERIES_KEYS_HINT, TABLE_KEYS_HINT } from './steps';
 
@@ -63,6 +64,14 @@ describe('keyMeanings (controller ruling on keys)', () => {
     expect(keyMeanings(reactionPlan('szmr', mapped('szmr', 0, [1, 0])))).toEqual(['зелёный круг', 'красный круг']);
   });
 
+  it('Реакция с выбором with inversion: the keycaps carry the unframed mapping, the rule says what the white frame does (U-R7)', () => {
+    const params = mapped('szmr', 28, [3, 0, 5, 1, 4, 2]);
+    expect(params).toMatchObject({ inversion: true });
+    const plan = reactionPlan('szmr', params);
+    expect(keyMeanings(plan)).toEqual(['зелёный', 'синий', 'фиолетовый', 'красный', 'белый', 'жёлтый']);
+    expect(instructionView(plan, 'keyboard', NO_PARTS).rule).toContain('Белая рамка — правило перевёрнуто.');
+  });
+
   it('Реакция с выбором with a distracting shape: the colours only', () => {
     expect(keyMeanings(reactionPlan('szmr', at('szmr', 16)))).toEqual(['красный', 'зелёный', 'жёлтый', 'синий']);
   });
@@ -86,6 +95,49 @@ describe('keyMeanings (controller ruling on keys)', () => {
 
   it.each(['pzmr', 'gonogo', 'rdo'] as const)('%s: the key has no meaning of its own (the rule says it)', (module) => {
     for (const L of [0, 20, 40]) expect(keyMeanings(reactionPlan(module, at(module, L)))).toEqual([null]);
+  });
+
+  it('names what every unframed trial of a built block shows on the key it expects', () => {
+    /** The words a trial's stimulus is named by on its key: its colour (and circle), or the feature of its rule. */
+    const SWITCH_WORDS = { color: { red: 'красная', blue: 'синяя' }, shape: { circle: 'круг', square: 'квадрат' }, size: { large: 'большая', small: 'маленькая' } } as const;
+    let checked = 0;
+    for (const module of ['szmr', 'stroop', 'taskswitch', 'pomeh'] as const) {
+      for (const L of [0, 8, 16, 28, 36]) {
+        for (const layout of LAYOUTS) {
+          for (let planSeed = 1; planSeed <= 4; planSeed++) {
+            const plan = planBlock(free(module), L, 0, { ...CTX, layout, planSeed });
+            if (plan.kind !== 'reaction') throw new Error('expected a reaction plan');
+            const meanings = keyMeanings(plan);
+            if (meanings.every((m) => m === null)) {
+              // Only Реакция при помехах without the choice leaves its key to the rule.
+              expect(plan).toMatchObject({ module: 'pomeh', params: { mode: 'simple' } });
+              continue;
+            }
+            const { step } = buildBlock(plan, planSeed * 7919, layout, new Map());
+            if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
+            for (const { stimulus, expected } of step.specs) {
+              if (expected.kind !== 'press' || 'frame' in stimulus) continue;
+              const meaning = meanings[plan.keys.indexOf(expected.key)];
+              if (meaning === null || meaning === undefined) throw new Error(`${module}: no meaning on ${expected.key}`);
+              const words = meaning.split(/[\s·]+/u);
+              if (stimulus.kind === 'shape') {
+                expect(words).toContain(COLOR_NAMES[stimulus.color]);
+                if (module === 'pomeh' || (stimulus.shape === 'circle' && !(plan.params as SzmrParams).shapeDistractor)) expect(meaning).toMatch(/круги?$/u);
+              } else if (stimulus.kind === 'word') {
+                expect(words).toContain(COLOR_NAMES[stimulus.ink]);
+              } else if (stimulus.kind === 'switch') {
+                const value = { color: stimulus.color, shape: stimulus.shape, size: stimulus.size }[stimulus.rule];
+                expect(words).toContain((SWITCH_WORDS[stimulus.rule] as Record<string, string>)[value]);
+              } else {
+                throw new Error(`${module}: unexpected stimulus ${stimulus.kind}`);
+              }
+              checked++;
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(5000);
   });
 
   describe('agrees with the module text (the module is the reference)', () => {
@@ -158,7 +210,7 @@ describe('instructionView (spec §8.4)', () => {
   });
 
   it('keys without a meaning keep their labels: Простая реакция on the mouse, pult arrows', () => {
-    expect(instructionView(reactionPlan('pzmr', at('pzmr', 0), 'mouse'), 'mouse', NO_PARTS).keys).toEqual([{ key: 'ЛКМ', meaning: null }]);
+    expect(instructionView(reactionPlan('pzmr', at('pzmr', 0), 'mouse'), 'mouse', NO_PARTS).keys).toEqual([{ key: 'левая кнопка', meaning: null }]);
     expect(instructionView(reactionPlan('rdo', at('rdo', 0), 'pult'), 'pult', NO_PARTS).keys).toEqual([{ key: '↓', meaning: null }]);
   });
 
@@ -206,9 +258,22 @@ describe('instructionView (spec §8.4)', () => {
     expect(memory.alias).toBe(`На отборе это называют: ${EXERCISES.memory.alias}.`);
   });
 
-  it('number series: the paper world, the keysHint below', () => {
-    const view = instructionView({ kind: 'numseries', diagnostic: false, count: 10, totalLimitMs: null }, 'keyboard', NO_PARTS);
-    expect(view).toMatchObject({ exercise: 'numseries', title: 'Числовые ряды', world: 'paper', keys: [], keysNote: SERIES_KEYS_HINT });
+  it('number series blocks (Проверка, old-style sessions) are played on the device; the keysHint below', () => {
+    const training = instructionView({ kind: 'numseries', diagnostic: false, count: 10, totalLimitMs: null }, 'keyboard', NO_PARTS);
+    expect(training).toMatchObject({ exercise: 'numseries', title: 'Числовые ряды', world: 'device', keys: [], keysNote: SERIES_KEYS_HINT });
+    const diagnostic = instructionView({ kind: 'numseries', diagnostic: true, count: 10, totalLimitMs: 300_000 }, 'keyboard', NO_PARTS);
+    expect(diagnostic).toMatchObject({ exercise: 'numseries', world: 'device', keysNote: SERIES_KEYS_HINT });
+  });
+
+  it('mouse keycaps read «левая кнопка» and «правая кнопка»; the rule text keeps the module words', () => {
+    const plan = reactionPlan('pomeh', at('pomeh', 12), 'mouse');
+    const view = instructionView(plan, 'mouse', NO_PARTS);
+    expect(view.keys).toEqual([
+      { key: 'левая кнопка', meaning: 'красный круг' },
+      { key: 'правая кнопка', meaning: 'зелёный круг' },
+    ]);
+    expect(view.rule).toContain('Красный круг в центре — ЛКМ, зелёный круг — ПКМ.');
+    expect(keyLabel('MouseLeft')).toBe('ЛКМ');
   });
 
   it('partLabel and partsLine come from o', () => {

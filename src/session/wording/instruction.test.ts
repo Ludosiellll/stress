@@ -7,6 +7,7 @@ import {
   colourMeaning,
   dayKeysBadge,
   featureMeaning,
+  keycapLabel,
   longSeriesBadge,
   partLabel,
   partsLine,
@@ -75,6 +76,10 @@ describe('the other lines of the instruction screen', () => {
     expect(dayKeysBadge('mouse')).toBe('Сегодня кнопки: мышь');
     expect(dayKeysBadge('pult')).toBe('Сегодня кнопки: стрелки и цифры');
     expect(WARMUP_BADGE).toBe('Разминка');
+  });
+
+  it('keycap labels: the mouse buttons in words, other keys as keyLabel', () => {
+    expect(['MouseLeft', 'MouseRight', 'KeyF', 'Space', 'ArrowDown', 'Digit3'].map(keycapLabel)).toEqual(['левая кнопка', 'правая кнопка', 'F', 'Пробел', '↓', '3']);
   });
 
   it('key meanings: colours on circles, colours alone, features of the rules', () => {
