@@ -1,31 +1,49 @@
 /**
  * The test kit of task generators (spec §12.2, «Протокол генератора»): describePattern registers the checks G1–G10 of
  * one pattern, checkItem checks one task (G2–G8). Every failure starts with the check it breaks and the task or the
- * pattern it concerns — «G2 [m_addsub:42 · targetD 900]: …» — or with the plan decision behind it (Р3, Р4, Р5, Р10).
- * Test-only: not part of the build or the coverage.
+ * pattern it concerns — «G2 [m_addsub:42 · targetD 900]: …» — or with the plan decision behind it (Р3, Р4, Р5, Р10, Р21,
+ * §2.6). Test-only: not part of the build or the coverage.
  */
 import { isDeepStrictEqual } from 'node:util';
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
-import { createRng, deriveSeed } from '../../src/engine/rng';
+import { describe, expect, it, vi } from 'vitest';
+import { createRng, deriveSeed, hashString } from '../../src/engine/rng';
 import { NBSP, plural } from '../../src/engine/text';
 import { LESSON_IDS } from '../../src/engine/types';
+import type { ColumnLayout } from '../../src/modules/arith/column';
 import { checkAnswer, encodeAnswer, encodeChoice, parseNumber, showAnswer, type Check } from '../../src/modules/tasks/answer';
 import { UNIT_LABELS, answerLine } from '../../src/modules/tasks/draft';
 import { PATTERNS, type TaskPatternId } from '../../src/modules/tasks/registry';
 import { TASK_WINDOW, generateTask } from '../../src/modules/tasks/select';
 import type { AnswerSpec, PatternDef, Prompt, TaskDraft, TaskItem } from '../../src/modules/tasks/types';
-import { UNITS } from '../../src/modules/tasks/words';
+import { UNITS, type Noun } from '../../src/modules/tasks/words';
 import type { Frac } from './bigFrac';
 
 export type Params = TaskItem['params'];
 export type Expected = Frac | { key: number } | { pair: readonly [number, number] } | { letter: number };
 
-/** What a generator test writes for its pattern, anew from the spec's table (not from the generator). */
+/** §2.6 rule 3 for a numeric answer. */
+export interface AnswerRule {
+  /** 'positive' (the default): above 0; 'zero': 0 or above; null: any sign. */
+  min?: 'positive' | 'zero' | null;
+  /** The most decimal places of the value: 3 by default; null — any value, a fraction like 33 1/3 included. */
+  maxPlaces?: number | null;
+}
+
+/**
+ * What a generator test writes for its pattern, anew from the spec's table (not from the generator). The first five
+ * fields are required; every optional field has a strict default, and loosening one needs a comment in the test.
+ */
 export interface PatternChecks {
-  /** Every stage (variants a–e are stages 0–4) with a targetD that selects it (Р3). */
+  /**
+   * Every stage (variants a–e are stages 0–4) with a targetD that selects it (Р3). The stage numbers listed must be
+   * exactly 0…max; a stage may be listed twice. At a target only the stages listed with that target may come up.
+   */
   stages: ReadonlyArray<{ stage: number; target: number }>;
-  /** The answer from params, one function per params.kind, on tests/kit/bigFrac only (G2). */
+  /**
+   * The answer from params, one function per params.kind, on tests/kit/bigFrac only (G2). The keys of drawnAnswer are
+   * removed from the params it gets.
+   */
   reference: Readonly<Record<string, (p: Params) => Expected>>;
   /**
    * The ranges and conditions of the table, uniqueness (G3, G5): throws when the task breaks one. It runs on every task
@@ -36,10 +54,57 @@ export interface PatternChecks {
   difficulty: (p: Params) => number;
   /** baseLimitMs of the stage (G4). */
   limitMs: (p: Params) => number;
-  /** The least share of different tasks for different seeds (G1): 0.95 by default; a finite table sets 0.80 or more (Р10). */
+  /**
+   * The least share of different tasks for two seeds at the same target (G1), over the whole range: 0.95 by default;
+   * a finite table (Р10) sets 0.80 or more. It is also the default for each stage sample (see stageMinDistinct).
+   */
   minDistinct?: number;
-  /** The fewest and the most solution lines (G6): [2, 4] by default. */
+  /**
+   * The least share of different tasks inside the sample of a stage, by stage number: minDistinct by default. A stage
+   * with a short table sets its own (in (0; 1]), with a comment: 16 equally likely tasks give 0.94, 5 give 0.80.
+   */
+  stageMinDistinct?: Readonly<Record<number, number>>;
+  /** The fewest and the most solution lines (G6): [2, 4] by default; d_* set [2, 3]. */
   solutionLines?: readonly [number, number];
+  /**
+   * The nouns of the pattern's wrappers («коробка», «коробки», «коробок») for the agreement check (G7), added to the
+   * nouns of UNITS. A counted noun the kit does not know is not checked.
+   */
+  nouns?: readonly Noun[];
+  /**
+   * Agreement of a number and the noun after it (G7). 'strict' (the default): exactly the plural(n) form, the «few»
+   * form after a fractional number; after a preposition or a comparison word that changes the case («из», «от», «до»,
+   * «больше», «в течение» …, see CASE_WORDS) the forms correct in some case pass («из 3 частей»). 'lenient': only forms
+   * wrong in every case fail; for a pattern whose texts put counted nouns in an oblique case without such a word
+   * («масса 2 литров»), with a comment.
+   */
+  agreement?: 'strict' | 'lenient';
+  /**
+   * Numbers a template shows that are not params (G2, §2.6 rule 8), as shown: ['100', '12'] for «100 %» or a dozen.
+   * Every other number of the text, stem, context, options, lines and terms must be a numeric param or occur in a
+   * string param. The default is none.
+   */
+  unlisted?: readonly string[];
+  /** §2.6 rule 3, by default { min: 'positive', maxPlaces: 3 }: kinds with zero, negative or fraction answers opt out. */
+  answerRule?: AnswerRule;
+  /**
+   * Params that the generator draws as the answer (the table draws q first): a numeric param equal to the answer on
+   * every sampled task of a kind is an error unless it is named here, and the reference never sees these keys. Default:
+   * none.
+   */
+  drawnAnswer?: readonly string[];
+  /**
+   * The exact number of wrappers (params.wrap 0…wraps − 1). Without it every wrap 0…max seen must come up, and the
+   * text kinds of Р21 (all t_*, p_rest, p_direct, p_inverse, p_rate, p_discount) need params.wrap and at least three.
+   */
+  wraps?: number;
+  /** Named boundary cases that must occur in the samples: { 'one hour': (item) => item.params['t'] === 1 }. Default: none. */
+  mustSee?: Readonly<Record<string, (item: TaskItem) => boolean>>;
+  /**
+   * The ends of [dMin; dMax] the samples need not reach (§2.6 rule 5: both are reached by default). For a dMax that
+   * sums surcharges no task combines, with a comment.
+   */
+  unreached?: readonly ('dMin' | 'dMax')[];
 }
 
 /** One test describePattern registers: the kit's own tests run them one by one on broken toys. */
@@ -53,28 +118,40 @@ const TIMEOUT_MS = 60_000;
 const MIN_DISTINCT = 0.95;
 const LOWEST_MIN_DISTINCT = 0.8;
 const SOLUTION_LINES: readonly [number, number] = [2, 4];
+/** The spec's «текст задания» is measured per shown string; a choice prompt also counts its stem with its context. */
 const MAX_TEXT = 240;
 const MAX_SOLUTION_LINE = 90;
 /** §2.6 rule 3: an answer is not above 1 000 000. */
 const MAX_ANSWER = 1_000_000;
+const DEFAULT_RULE: Required<AnswerRule> = { min: 'positive', maxPlaces: 3 };
 /** The attempts in which a candidate must be found (G4, G9). */
 const FIRST_ATTEMPTS = 200;
 const G9_FROM = 600;
 const G9_TO = 1800;
 const G9_STEP = 50;
 const G9_SEEDS = 40;
-/** G1 measures a share: a fixed sample keeps it from flickering around the threshold. */
+/** The samples are fixed per pattern: the same 1000 seeds on every machine, so a share never flickers. */
 const G1_SEED = 20_261_127;
+/** How many G1 tasks are made again after the samples (state carried across calls). */
+const AGAIN = 20;
+/** The second G1 call runs 10 years, 101 days, 7 h 13 min 17,123 s later: another weekday, hour, month and year. */
+const CLOCK_SHIFT_MS = ((3753 * 24 + 7) * 60 + 13) * 60_000 + 17_123;
+/** A numeric param that repeats the answer is suspect only over this many tasks of a kind. */
+const ECHO_SAMPLES = 20;
 const LISTED_PER_STAGE = 10;
 const ALPHABET_SIZE = 32;
+/** Р21: these text kinds have at least three wrappers. */
+const WRAPPED = new Set<string>(['p_rest', 'p_direct', 'p_inverse', 'p_rate', 'p_discount']);
+const needsWraps = (id: string): boolean => id.startsWith('t_') || WRAPPED.has(id);
 
 const SEED = fc.noShrink(fc.integer({ min: 0, max: 0xffffffff }));
 const targets = (def: PatternDef): fc.Arbitrary<number> => fc.noShrink(fc.integer({ min: def.dMin, max: def.dMax }));
+const sampleSeed = (id: string, key: string): number => hashString(`${id}:${key}`) | 0;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Failures
 
-type Where = TaskItem | TaskPatternId;
+type Where = TaskItem | string;
 
 const at = (where: Where): string => (typeof where === 'string' ? where : `${where.id} · targetD ${String(where.targetD)}`);
 
@@ -99,6 +176,46 @@ const ratio = (n: number | bigint, d: number | bigint): string => (BigInt(d) ===
 const verdict = (c: Check): string => (c.result === 'hint' ? `hint ${c.hint}` : c.result);
 
 // ---------------------------------------------------------------------------------------------------------------
+// Generation: Math.random throws, and the clock can be moved
+
+const RANDOM_CALLED = new Error('Math.random was called');
+
+/** Runs a generator with Math.random throwing (§11.1: randomness only from the seeded Rng). */
+function guarded<T>(where: string, run: () => T): T {
+  const real = Math.random;
+  // An object, not a let: the flag is set inside the replacement, out of the compiler's sight.
+  const random = { called: false };
+  Math.random = () => {
+    random.called = true;
+    throw RANDOM_CALLED;
+  };
+  try {
+    const result = run();
+    // A generator that swallowed the error still called it.
+    if (random.called) fail('G1', where, 'the generator called Math.random');
+    return result;
+  } catch (e) {
+    if (e === RANDOM_CALLED) fail('G1', where, 'the generator called Math.random');
+    throw e;
+  } finally {
+    Math.random = real;
+  }
+}
+
+const generate = (id: TaskPatternId, seed: number, targetD: number): TaskItem =>
+  guarded(`${id}:${String(seed)} · targetD ${String(targetD)}`, () => generateTask(id, seed, targetD));
+
+/** Runs `run` with the clock moved years away (Date, timers): a task must not depend on when it is made. */
+function atAnotherTime<T>(run: () => T): T {
+  vi.useFakeTimers({ now: Date.now() + CLOCK_SHIFT_MS });
+  try {
+    return run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // The task and its params
 
 const optionsOf = (prompt: Prompt): { options: readonly string[]; order: readonly number[] } | undefined =>
@@ -112,11 +229,13 @@ function checkTask(def: PatternDef, item: TaskItem): void {
   need(item.column === null || def.exercise === 'written', 'task', item, () => 'a column outside «Счёт на бумаге»');
 }
 
-/** Р4: params.kind names the formula, params.stage the row of the table; every number is finite. */
+/** Р4: params.kind names the formula, params.stage the row of the table, params.wrap the wrapper; numbers are finite. */
 function checkParams(item: TaskItem): void {
-  const { kind, stage } = item.params;
+  const { kind, stage, wrap } = item.params;
   need(typeof kind === 'string' && kind !== '', 'Р4', item, () => 'params.kind is not a name');
   need(typeof stage === 'number' && Number.isInteger(stage) && stage >= 0, 'Р4', item, () => `params.stage ${String(stage)} is not a row number`);
+  need(wrap === undefined || (typeof wrap === 'number' && Number.isInteger(wrap) && wrap >= 0), 'Р4', item, () => `params.wrap ${String(wrap)} is not a wrapper number`);
+  if (needsWraps(item.pattern)) need(wrap !== undefined, 'Р21', item, () => 'a text kind of Р21 without params.wrap');
   for (const [key, value] of Object.entries(item.params)) {
     need(typeof value === 'string' || Number.isFinite(value), 'Р4', item, () => `params.${key} is ${String(value)}`);
   }
@@ -124,8 +243,18 @@ function checkParams(item: TaskItem): void {
 
 const gcd = (a: bigint, b: bigint): bigint => (b === 0n ? (a < 0n ? -a : a) : gcd(b, a % b));
 
-/** The answer fits its prompt and is well formed: a reduced value within §2.6 rule 3, a unit of UNIT_LABELS (Р5). */
-function checkAnswerShape(item: TaskItem): void {
+/** The places of the finite decimal of n/d (reduced, d > 0); null when it repeats. */
+function placesOf(d: number): number | null {
+  let rest = d;
+  let twos = 0;
+  let fives = 0;
+  while (rest % 2 === 0) [rest, twos] = [rest / 2, twos + 1];
+  while (rest % 5 === 0) [rest, fives] = [rest / 5, fives + 1];
+  return rest === 1 ? Math.max(twos, fives) : null;
+}
+
+/** The answer fits its prompt and is well formed: a reduced value by §2.6 rule 3, a unit of UNIT_LABELS (Р5). */
+function checkAnswerShape(item: TaskItem, checks: PatternChecks): void {
   const { answer, prompt } = item;
   const fits =
     answer.kind === 'number'
@@ -139,7 +268,17 @@ function checkAnswerShape(item: TaskItem): void {
       const { n, d } = answer.value;
       const exact = Number.isSafeInteger(n) && Number.isSafeInteger(d) && d >= 1 && gcd(BigInt(n), BigInt(d)) === 1n;
       need(exact, 'G2', item, () => `the answer ${ratio(n, d)} is not a reduced fraction`);
+      const rule = { ...DEFAULT_RULE, ...checks.answerRule };
       need(Math.abs(n) <= MAX_ANSWER * d, '§2.6', item, () => `the answer ${ratio(n, d)} is beyond 1 000 000`);
+      need(rule.min !== 'positive' || n > 0, '§2.6', item, () => `the answer ${ratio(n, d)} is not positive (answerRule.min)`);
+      need(rule.min !== 'zero' || n >= 0, '§2.6', item, () => `the answer ${ratio(n, d)} is negative (answerRule.min)`);
+      const places = placesOf(d);
+      need(
+        rule.maxPlaces === null || (places !== null && places <= rule.maxPlaces),
+        '§2.6',
+        item,
+        () => `the answer ${ratio(n, d)} has ${places === null ? 'no finite decimal' : `${String(places)} places`}, more than ${String(rule.maxPlaces)} (answerRule.maxPlaces)`,
+      );
       const unit = answer.unitLabel;
       need(unit === null || UNIT_LABELS.includes(unit), 'Р5', item, () => `the unit «${String(unit)}» is not one of UNIT_LABELS`);
       return;
@@ -157,13 +296,24 @@ function checkAnswerShape(item: TaskItem): void {
   }
 }
 
-/** G5 where it follows from the prompt: options are pairwise different and shown in a permutation of their order. */
+/** n/d of a shown number, or null when it is not one («7/2» and «3 1/2» are numbers; «45 %», «12 км» are not). */
+function valueOf(text: string): { n: bigint; d: bigint } | null {
+  const parsed = parseNumber(text, { percent: false });
+  return parsed.ok ? { n: BigInt(parsed.value.n), d: BigInt(parsed.value.d) } : null;
+}
+
+/** G5 where it follows from the prompt: different options (as values too, when they are numbers), shown in a permutation. */
 function checkPromptShape(item: TaskItem): void {
   const { prompt, answer } = item;
   if (prompt.kind === 'choice' || prompt.kind === 'pick2') {
     const n = prompt.options.length;
     need(n >= 2, 'G5', item, () => `${String(n)} options`);
     need(prompt.options.every((o, i) => prompt.options.indexOf(o) === i), 'G5', item, () => `an option is there twice: ${prompt.options.join(' | ')}`);
+    const values = prompt.options.map(valueOf);
+    if (values.every((v) => v !== null)) {
+      const twice = values.some((v, i) => values.slice(0, i).some((w) => v.n * w.d === w.n * v.d));
+      need(!twice, 'G5', item, () => `two options have the same value: ${prompt.options.join(' | ')}`);
+    }
     const sorted = [...prompt.order].sort((a, b) => a - b);
     need(isDeepStrictEqual(sorted, Array.from({ length: n }, (_, i) => i)), 'G5', item, () => `order ${prompt.order.join(', ')} is not a permutation`);
     if (answer.kind === 'choice') need(answer.options === n, 'G5', item, () => `the answer counts ${String(answer.options)} options, the prompt ${String(n)}`);
@@ -176,11 +326,17 @@ function checkPromptShape(item: TaskItem): void {
 // ---------------------------------------------------------------------------------------------------------------
 // G2, G3, G4
 
+/** The params the reference sees: without the drawn answer. */
+function referenceParams(item: TaskItem, checks: PatternChecks): Params {
+  const drawn = checks.drawnAnswer ?? [];
+  return drawn.length === 0 ? item.params : Object.fromEntries(Object.entries(item.params).filter(([k]) => !drawn.includes(k)));
+}
+
 function checkReference(item: TaskItem, checks: PatternChecks): void {
   const kind = String(item.params['kind']);
   const reference = Object.hasOwn(checks.reference, kind) ? checks.reference[kind] : undefined;
   if (reference === undefined) fail('G2', item, `no reference for kind «${kind}»`);
-  const want = reference(item.params);
+  const want = reference(referenceParams(item, checks));
   const got = item.answer;
   if ('key' in want) {
     need(got.kind === 'choice' && got.key === want.key, 'G2', item, () => `the answer is not option ${String(want.key)}`);
@@ -251,16 +407,42 @@ function readsBack(item: TaskItem, answer: Extract<AnswerSpec, { kind: 'number' 
 
 /** A word that only a bug writes into a task. */
 const LEAK = /undefined|NaN|null|Infinity|\[object/;
-const SENTENCE_BREAK = /(?<=[.!?…])\s+/u;
+/**
+ * A sentence ends at «.», «!», «?» or «…» and a space — but not after «руб.», «коп.», «дн.», «тыс.», «т. е.», «т. д.»,
+ * where a number may follow inside the sentence («Цена 45 руб. 50 коп.»).
+ */
+const SENTENCE_BREAK = /(?<=[.!?…])(?<!(?:^|[^а-яё])(?:руб|коп|дн|тыс)\.)(?<!(?:^|[^а-яё])т\. [ед]\.)\s+/iu;
 const NUMBER_FIRST = /^[−-]?\d/;
 /** Р8: the premises and the conclusion of a syllogism are numbered «1. », «2. », «3. ». */
 const LINE_NUMBER = /^\d+\.\s/;
 
+/** Number notation (§2.6 rule 1): a comma, «−», groups of three by NBSP from 10 000 on and only there. */
+const DECIMAL_POINT = /\d\.\d/;
+const HYPHEN_MINUS = /(?:^|[\s(])-(?=\d)/;
+const PLAIN_GROUP = /\d \d{3}(?![\d/])/;
+/** A run of five or more digits that is a whole number (not a decimal part, not a part of a fraction or a mixed number). */
+const LONG_RUN = /(?<![\d,./\u00A0])\d{5,}(?![\d/]|\u00A0\d| \d+\/)/g;
+const NBSP_GROUPED = /(?<![\d\u00A0])\d{1,3}(?:\u00A0\d{3})+(?![\d])/g;
+
+function notationProblems(s: string, groups: boolean): string[] {
+  const problems: string[] = [];
+  if (DECIMAL_POINT.test(s)) problems.push(`a decimal point in «${s}» (write a comma)`);
+  if (HYPHEN_MINUS.test(s)) problems.push(`a hyphen as a minus in «${s}» (write «−»)`);
+  if (!groups) return problems;
+  if (PLAIN_GROUP.test(s)) problems.push(`a plain space inside a number in «${s}» (groups take a no-break space, from 10 000)`);
+  for (const m of s.matchAll(LONG_RUN)) {
+    if (Number(m[0]) >= 10_000) problems.push(`«${m[0]}» without groups of three in «${s}»`);
+  }
+  for (const m of s.matchAll(NBSP_GROUPED)) {
+    if (Number(m[0].replaceAll(NBSP, '')) < 10_000) problems.push(`groups below 10 000 («${m[0].replaceAll(NBSP, '␣')}») in «${s}»`);
+  }
+  return problems;
+}
+
 type Form = 'one' | 'few' | 'many';
-/** The forms of the nouns of UNITS: «часов» → many. */
-const NOUN_FORMS: ReadonlyMap<string, ReadonlySet<Form>> = (() => {
+const formsOf = (nouns: readonly Noun[]): ReadonlyMap<string, ReadonlySet<Form>> => {
   const forms = new Map<string, Set<Form>>();
-  for (const noun of Object.values(UNITS)) {
+  for (const noun of nouns) {
     for (const form of ['one', 'few', 'many'] as const) {
       const set = forms.get(noun[form]) ?? new Set<Form>();
       set.add(form);
@@ -268,16 +450,35 @@ const NOUN_FORMS: ReadonlyMap<string, ReadonlySet<Form>> = (() => {
     }
   }
   return forms;
-})();
+};
+const UNIT_NOUNS: readonly Noun[] = Object.values(UNITS);
+const NOUN_FORMS = new WeakMap<PatternChecks, ReadonlyMap<string, ReadonlySet<Form>>>();
+function nounForms(checks: PatternChecks): ReadonlyMap<string, ReadonlySet<Form>> {
+  let forms = NOUN_FORMS.get(checks);
+  if (forms === undefined) {
+    forms = formsOf([...UNIT_NOUNS, ...(checks.nouns ?? [])]);
+    NOUN_FORMS.set(checks, forms);
+  }
+  return forms;
+}
 /**
  * A number and the word after it: an integer (groups of three by NBSP), then an optional decimal part, a fraction or
  * the fraction of a mixed number («33 1/3»).
  */
-const NUMBER_WORD = /(?<![\d,./:\u00A0])(\d{1,3}(?:\u00A0\d{3})+|\d+)(,\d+| \d+\/\d+|\/\d+)?[ \u00A0]([а-яё]+)/gu;
+const NUMBER_WORD = /(?<![\d,./:\u00A0])(\d{1,3}(?:\u00A0\d{3})+|\d+)(,\d+| \d+\/\d+|\/\d+)?[ \u00A0]([а-яё]+)/giu;
+/** The word right before a number, if any. */
+const WORD_BEFORE = /([а-яё]+)[^а-яё\d]*$/iu;
 /**
- * The noun forms that can follow a number in some case. Whatever the case, 21 never takes «часов», 3 never «час», 5
- * never «час» or «часа», 1,5 only «часа». «от 3 часов», «из 3 частей», «до 1 часа» are correct Russian (genitive), so
- * the kit lets them pass: agreement that depends on the case is for the pattern's own conditions.
+ * Prepositions and comparison words after which the counted noun takes an oblique case: there the strict rule gives
+ * way to the lenient one («из 3 частей», «от 1 часа», «больше 3 часов», «в течение 2 дней»).
+ */
+const CASE_WORDS = new Set([
+  'из', 'от', 'до', 'около', 'после', 'для', 'без', 'у', 'с', 'со', 'к', 'по', 'более', 'менее', 'свыше', 'кроме', 'вместо',
+  'течение', 'протяжении', 'больше', 'меньше', 'дольше', 'старше', 'младше', 'моложе', 'дороже', 'дешевле',
+]);
+/**
+ * The lenient rule: forms that can follow a number in some case. Whatever the case, 21 never takes «часов», 3 never
+ * «час», 5 never «час» or «часа», 1,5 only «часа».
  */
 const CAN_FOLLOW: Readonly<Record<Form | 'fraction', ReadonlySet<Form>>> = {
   one: new Set(['one', 'few']),
@@ -286,37 +487,45 @@ const CAN_FOLLOW: Readonly<Record<Form | 'fraction', ReadonlySet<Form>>> = {
   fraction: new Set(['few']),
 };
 
-function agreementProblems(s: string): string[] {
+function agreementProblems(s: string, checks: PatternChecks): string[] {
+  const forms = nounForms(checks);
   const problems: string[] = [];
   for (const m of s.matchAll(NUMBER_WORD)) {
-    const [whole, digits, fraction, word] = [m[0], m[1] as string, m[2], m[3] as string];
-    const forms = NOUN_FORMS.get(word);
-    if (forms === undefined) continue;
-    const n = Number(digits.replaceAll(NBSP, ''));
-    const kind = fraction === undefined ? (plural(n, 'one', 'few', 'many') as Form) : 'fraction';
-    if (![...forms].some((f) => CAN_FOLLOW[kind].has(f))) problems.push(`«${whole}»: the number and the noun cannot agree`);
+    const [whole, digits, fraction, word] = [m[0], m[1] as string, m[2], (m[3] as string).toLowerCase()];
+    const known = forms.get(word);
+    if (known === undefined) continue;
+    const kind = fraction === undefined ? (plural(Number(digits.replaceAll(NBSP, '')), 'one', 'few', 'many') as Form) : 'fraction';
+    const before = WORD_BEFORE.exec(s.slice(0, m.index))?.[1]?.toLowerCase();
+    const lenient = checks.agreement === 'lenient' || (before !== undefined && CASE_WORDS.has(before));
+    const allowed = lenient ? CAN_FOLLOW[kind] : new Set<Form>([kind === 'fraction' ? 'few' : kind]);
+    if (![...known].some((f) => allowed.has(f))) problems.push(`«${whole.replaceAll(NBSP, ' ')}»: the number and the noun do not agree`);
   }
   return problems;
 }
 
-/** The shown strings of a prompt and those of them that are sentences (Р20: text, stem, context after its number). */
-function shownStrings(prompt: Prompt): { strings: readonly string[]; sentences: readonly string[] } {
+/** The shown strings of a prompt, those of them that are sentences (Р20) and those whose numbers must be params. */
+function shownStrings(prompt: Prompt): { strings: readonly string[]; cells: readonly string[]; sentences: readonly string[]; counted: readonly string[] } {
+  const none: readonly string[] = [];
   switch (prompt.kind) {
-    case 'text':
-      return prompt.text === '' ? { strings: prompt.lines, sentences: [] } : { strings: [prompt.text, ...prompt.lines], sentences: [prompt.text] };
+    case 'text': {
+      const text = prompt.text === '' ? none : [prompt.text];
+      return { strings: [...text, ...prompt.lines], cells: none, sentences: text, counted: [...text, ...prompt.lines] };
+    }
     case 'series':
-      return { strings: prompt.terms, sentences: [] };
-    case 'choice':
-      return { strings: [prompt.stem, ...prompt.context, ...prompt.options], sentences: [prompt.stem, ...prompt.context.map((c) => c.replace(LINE_NUMBER, ''))] };
+      return { strings: prompt.terms, cells: none, sentences: none, counted: prompt.terms };
+    case 'choice': {
+      const context = prompt.context.map((c) => c.replace(LINE_NUMBER, ''));
+      return { strings: [prompt.stem, ...prompt.context, ...prompt.options], cells: none, sentences: [prompt.stem, ...context], counted: [prompt.stem, ...context, ...prompt.options] };
+    }
     case 'pick2':
-      return { strings: [prompt.stem, ...prompt.options], sentences: [prompt.stem] };
+      return { strings: [prompt.stem, ...prompt.options], cells: none, sentences: [prompt.stem], counted: [prompt.stem, ...prompt.options] };
     case 'pairs':
-      return { strings: [prompt.stem, ...prompt.rows.flat()], sentences: [prompt.stem] };
+      return { strings: [prompt.stem], cells: prompt.rows.flat(), sentences: [prompt.stem], counted: [prompt.stem] };
   }
 }
 
-/** What is wrong with the look of a shown string: a leaked word, spacing, punctuation, agreement. */
-function hygiene(s: string): string[] {
+/** What is wrong with the look of a shown string: a leaked word, spacing, punctuation, notation, agreement. */
+function hygiene(s: string, checks: PatternChecks, groups = true): string[] {
   const problems: string[] = [];
   const leak = LEAK.exec(s);
   if (s === '') problems.push('an empty string');
@@ -325,25 +534,92 @@ function hygiene(s: string): string[] {
   if (/[\n\r\t\v\f]/.test(s)) problems.push(`a line break or a tab in «${s}»`);
   if (s !== s.trim()) problems.push(`a space at the edge of «${s}»`);
   if (/\s[.,;]/.test(s)) problems.push(`a space before a dot, a comma or a semicolon in «${s}»`);
+  // «12 + ? = 20» keeps its placeholder: only a space after a letter, a digit or «»» before «?», «!» or «)» is wrong.
+  if (/[\p{L}\d»]\s[?!)]/u.test(s) || /\(\s/.test(s)) problems.push(`a space before «?», «!» or «)», or after «(», in «${s}»`);
   if (s.includes('..')) problems.push(`two dots in «${s}»`);
-  return [...problems, ...agreementProblems(s)];
+  return [...problems, ...notationProblems(s, groups), ...agreementProblems(s, checks)];
 }
 
-function checkText(item: TaskItem): void {
-  const { strings, sentences } = shownStrings(item.prompt);
-  need(strings.length > 0, 'G7', item, () => 'the prompt shows nothing');
+function checkText(item: TaskItem, checks: PatternChecks): void {
+  const { strings, cells, sentences } = shownStrings(item.prompt);
+  need(strings.length + cells.length > 0, 'G7', item, () => 'the prompt shows nothing');
   const problems: string[] = [];
-  for (const s of strings) {
+  for (const s of [...strings, ...cells]) {
     if (s.length > MAX_TEXT) problems.push(`longer than 240 (${String(s.length)}): «${s}»`);
-    problems.push(...hygiene(s));
   }
+  if (item.prompt.kind === 'choice') {
+    const words = [item.prompt.stem, ...item.prompt.context].join(' ');
+    if (words.length > MAX_TEXT) problems.push(`the stem with its context is longer than 240 (${String(words.length)})`);
+  }
+  for (const s of strings) problems.push(...hygiene(s, checks));
+  // The digit strings of d_numbers are not numbers in text: the group rules skip the cells of pairs.
+  for (const s of cells) problems.push(...hygiene(s, checks, false));
   for (const text of sentences) {
     for (const sentence of text.split(SENTENCE_BREAK)) {
       if (NUMBER_FIRST.test(sentence)) problems.push(`a sentence starts with a number: «${sentence}»`);
     }
   }
-  for (const line of item.solution) problems.push(...hygiene(line));
+  for (const line of [...item.solution, ...(item.column?.notes ?? [])]) problems.push(...hygiene(line, checks));
   need(problems.length === 0, 'G7', item, () => problems.join('; '));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// G2: every shown number is a param (§2.6 rule 8)
+
+/** A number as shown: an integer (NBSP groups) with an optional decimal part; the parts of a fraction come one by one. */
+const NUMERAL = /(?<![\d,])(\d{1,3}(?:\u00A0\d{3})+|\d+)(?:,(\d+))?/g;
+
+/** The canonical form of |number|: «12500», «2.5», «0.125» — no leading or trailing zeros, a dot. */
+function canonical(whole: string, part = ''): string {
+  const w = whole.replace(/^0+(?=\d)/, '');
+  const p = part.replace(/0+$/, '');
+  return p === '' ? w : `${w}.${p}`;
+}
+
+function numeralsOf(s: string): { shown: string; value: string }[] {
+  return [...s.matchAll(NUMERAL)].map((m) => {
+    const whole = (m[1] as string).replaceAll(NBSP, '');
+    return { shown: m[0].replaceAll(NBSP, ' '), value: canonical(whole, m[2]) };
+  });
+}
+
+/** The canonical |value| of a numeric param by its shortest decimal; null for a notation with an exponent. */
+function paramValue(x: number): string | null {
+  const m = /^-?(\d+)(?:\.(\d+))?$/.exec(String(x));
+  return m === null ? null : canonical(m[1] as string, m[2]);
+}
+
+const UNLISTED = new WeakMap<PatternChecks, ReadonlySet<string>>();
+function unlistedOf(checks: PatternChecks): ReadonlySet<string> {
+  let set = UNLISTED.get(checks);
+  if (set === undefined) {
+    set = new Set((checks.unlisted ?? []).flatMap((u) => numeralsOf(u.replace(/[ \u00A0]/g, '')).map((n) => n.value)));
+    UNLISTED.set(checks, set);
+  }
+  return set;
+}
+
+function checkShownNumbers(item: TaskItem, checks: PatternChecks): void {
+  const values = new Set<string>();
+  const texts: string[] = [];
+  for (const v of Object.values(item.params)) {
+    if (typeof v === 'number') {
+      const value = paramValue(Math.abs(v));
+      if (value !== null) values.add(value);
+    } else {
+      texts.push(v);
+    }
+  }
+  const unlisted = unlistedOf(checks);
+  const missing: string[] = [];
+  for (const s of shownStrings(item.prompt).counted) {
+    for (const { shown, value } of numeralsOf(s)) {
+      const compact = shown.replaceAll(' ', '');
+      const inText = texts.some((t) => t.includes(compact) || t.includes(compact.replace(',', '.')));
+      if (!values.has(value) && !unlisted.has(value) && !inText) missing.push(`«${shown}»`);
+    }
+  }
+  need(missing.length === 0, 'G2', item, () => `shown numbers that are not params: ${missing.join(', ')} (§2.6 rule 8; a template constant goes to checks.unlisted)`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -379,26 +655,117 @@ function checkAccepted(item: TaskItem): void {
 
 // ---------------------------------------------------------------------------------------------------------------
 
-/** G2–G8 for one task of `def`, in the order: task, params, answer, prompt, G2, G3/G5, G4, G6, G7, G8. */
+/**
+ * G2–G8 for one task of `def`, in the order: task, params (Р4, Р21), answer (§2.6 rule 3, Р5), prompt (G5), G2,
+ * G3/G5, G4, G6, G7, G8, and last the shown numbers (G2, §2.6 rule 8).
+ */
 export function checkItem(def: PatternDef, item: TaskItem, checks: PatternChecks): void {
   checkTask(def, item);
   checkParams(item);
-  checkAnswerShape(item);
+  checkAnswerShape(item, checks);
   checkPromptShape(item);
   checkReference(item, checks);
   checkConditions(item, checks);
   checkDifficulty(def, item, checks);
   checkSolution(item, checks);
-  checkText(item);
+  checkText(item, checks);
   checkAccepted(item);
+  checkShownNumbers(item, checks);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The cases of a pattern
+// Samples
 
+/** What a sample of tasks showed: their stages, kinds, wrappers, D, boundary cases, prompts, and params like the answer. */
 interface Seen {
   stages: Set<number>;
   kinds: Set<string>;
+  /** kind → the wrap values seen. */
+  wraps: Map<string, Set<number>>;
+  /** kind → how many tasks, and the numeric params equal to the answer on every one of them. */
+  echoes: Map<string, { count: number; keys: Set<string> }>;
+  minD: number;
+  maxD: number;
+  cases: Set<string>;
+  /** JSON of the prompt → how many times. */
+  prompts: Map<string, number>;
+}
+
+const emptySeen = (): Seen => ({
+  stages: new Set(),
+  kinds: new Set(),
+  wraps: new Map(),
+  echoes: new Map(),
+  minD: Infinity,
+  maxD: -Infinity,
+  cases: new Set(),
+  prompts: new Map(),
+});
+
+/** The numeric params equal to a numeric answer, except the row and the wrapper and the declared drawn answer. */
+function echoKeys(item: TaskItem, checks: PatternChecks): Set<string> {
+  const keys = new Set<string>();
+  if (item.answer.kind !== 'number') return keys;
+  const { n, d } = item.answer.value;
+  for (const [key, v] of Object.entries(item.params)) {
+    if (typeof v !== 'number' || key === 'stage' || key === 'wrap' || (checks.drawnAnswer ?? []).includes(key)) continue;
+    const m = /^(-?\d+)(?:\.(\d+))?$/.exec(String(v));
+    if (m === null) continue;
+    const digits = BigInt((m[1] as string) + (m[2] ?? ''));
+    if (digits * BigInt(d) === BigInt(n) * 10n ** BigInt((m[2] ?? '').length)) keys.add(key);
+  }
+  return keys;
+}
+
+function record(seen: Seen, item: TaskItem, checks: PatternChecks): void {
+  const kind = String(item.params['kind']);
+  seen.stages.add(Number(item.params['stage']));
+  seen.kinds.add(kind);
+  const wrap = item.params['wrap'];
+  if (typeof wrap === 'number') {
+    const set = seen.wraps.get(kind) ?? new Set<number>();
+    set.add(wrap);
+    seen.wraps.set(kind, set);
+  }
+  if (item.answer.kind === 'number') {
+    const keys = echoKeys(item, checks);
+    const echo = seen.echoes.get(kind);
+    if (echo === undefined) seen.echoes.set(kind, { count: 1, keys });
+    else seen.echoes.set(kind, { count: echo.count + 1, keys: new Set([...echo.keys].filter((k) => keys.has(k))) });
+  }
+  seen.minD = Math.min(seen.minD, item.difficulty);
+  seen.maxD = Math.max(seen.maxD, item.difficulty);
+  for (const [name, happens] of Object.entries(checks.mustSee ?? {})) if (!seen.cases.has(name) && happens(item)) seen.cases.add(name);
+  const key = JSON.stringify(item.prompt);
+  seen.prompts.set(key, (seen.prompts.get(key) ?? 0) + 1);
+}
+
+function merge(all: readonly Seen[]): Seen {
+  const out = emptySeen();
+  for (const s of all) {
+    for (const x of s.stages) out.stages.add(x);
+    for (const x of s.kinds) out.kinds.add(x);
+    for (const [k, w] of s.wraps) out.wraps.set(k, new Set([...(out.wraps.get(k) ?? []), ...w]));
+    for (const [k, e] of s.echoes) {
+      const o = out.echoes.get(k);
+      out.echoes.set(k, o === undefined ? { count: e.count, keys: new Set(e.keys) } : { count: o.count + e.count, keys: new Set([...o.keys].filter((x) => e.keys.has(x))) });
+    }
+    out.minD = Math.min(out.minD, s.minD);
+    out.maxD = Math.max(out.maxD, s.maxD);
+    for (const x of s.cases) out.cases.add(x);
+  }
+  return out;
+}
+
+/** The share of different tasks for two tasks of the sample (unbiased: pairs of different tasks over all pairs). */
+function distinctShare(prompts: ReadonlyMap<string, number>): number {
+  let total = 0;
+  let same = 0;
+  for (const c of prompts.values()) {
+    total += c;
+    same += c * (c - 1);
+  }
+  return total < 2 ? 1 : 1 - same / (total * (total - 1));
 }
 
 const draftOf = (t: TaskDraft): TaskDraft => ({
@@ -424,7 +791,7 @@ function checkChoice(def: PatternDef, item: TaskItem): void {
   let closest: TaskDraft | null = null;
   let gap = Infinity;
   for (let i = 0; i < FIRST_ATTEMPTS && named === null; i++) {
-    const draft = build(attemptRng(item.seed, i), item.targetD);
+    const draft = guarded(at(item), () => build(attemptRng(item.seed, i), item.targetD));
     if (draft === null) continue;
     const offset = draft.difficulty - item.targetD;
     if (offset >= -TASK_WINDOW.below && offset <= TASK_WINDOW.above) named = draft;
@@ -435,47 +802,64 @@ function checkChoice(def: PatternDef, item: TaskItem): void {
   same(draftOf(want), draftOf(item), 'G4', item, 'not the attempt the rule names');
 }
 
-/** G9: build accepts a candidate among the first 200 attempts. */
-function acceptsEarly(build: NonNullable<PatternDef['build']>, seed: number, targetD: number): boolean {
-  for (let i = 0; i < FIRST_ATTEMPTS; i++) if (build(attemptRng(seed, i), targetD) !== null) return true;
-  return false;
-}
-
-function runG1(id: TaskPatternId, minDistinct: number): void {
+/** RUNS tasks of `id` at the targets drawn by `target` (a fixed sample): checkItem, the stage among `allowed`, `also`. */
+function sample(
+  id: TaskPatternId,
+  checks: PatternChecks,
+  key: string,
+  target: fc.Arbitrary<number>,
+  allowed: ReadonlySet<number>,
+  also: (def: PatternDef, item: TaskItem) => void,
+): Seen {
   const def = PATTERNS[id];
-  let pairs = 0;
-  let distinct = 0;
-  fc.assert(
-    fc.property(SEED, SEED, targets(def), (a, b, targetD) => {
-      fc.pre(a !== b);
-      const first = generateTask(id, a, targetD);
-      same(first, generateTask(id, a, targetD), 'G1', first, 'the same seed and target gave another task');
-      pairs += 1;
-      if (!isDeepStrictEqual(generateTask(id, b, targetD).prompt, first.prompt)) distinct += 1;
-    }),
-    { numRuns: RUNS, seed: G1_SEED, includeErrorInReport: true },
-  );
-  need(distinct / pairs >= minDistinct, 'G1', id, () => `different seeds gave different tasks in ${String(distinct)} of ${String(pairs)} pairs, below ${String(minDistinct)}`);
-}
-
-/** RUNS tasks of `id` at the targets drawn by `target`: checkItem on each, its stage listed, `also` on each. */
-function sample(id: TaskPatternId, checks: PatternChecks, target: fc.Arbitrary<number>, also: (def: PatternDef, item: TaskItem) => void): Seen {
-  const def = PATTERNS[id];
-  const listed = new Set(checks.stages.map((s) => s.stage));
-  const seen: Seen = { stages: new Set(), kinds: new Set() };
+  const seen = emptySeen();
   fc.assert(
     fc.property(SEED, target, (seed, targetD) => {
-      const item = generateTask(id, seed, targetD);
+      const item = generate(id, seed, targetD);
       checkItem(def, item, checks);
       const stage = Number(item.params['stage']);
-      need(listed.has(stage), 'Р3', item, () => `stage ${String(stage)} is not in checks.stages`);
+      need(allowed.has(stage), 'Р3', item, () => `stage ${String(stage)} is not among the stages checks.stages lists for this target (${[...allowed].join(', ')})`);
       also(def, item);
-      seen.stages.add(stage);
-      seen.kinds.add(String(item.params['kind']));
+      record(seen, item, checks);
     }),
-    { numRuns: RUNS, includeErrorInReport: true },
+    { numRuns: RUNS, seed: sampleSeed(id, key), includeErrorInReport: true },
   );
   return seen;
+}
+
+/** The checks on all samples together: kinds, wrappers, D range, boundary cases, params repeating the answer. */
+function checkSamples(id: TaskPatternId, checks: PatternChecks, all: Seen): void {
+  const def = PATTERNS[id];
+  const problems: [string, string][] = [];
+  const never = Object.keys(checks.reference).filter((k) => !all.kinds.has(k));
+  if (never.length > 0) problems.push(['G2', `reference kinds that never came up: ${never.join(', ')}`]);
+  let wrapCount = 0;
+  for (const [kind, wraps] of all.wraps) {
+    const max = Math.max(...wraps);
+    wrapCount = Math.max(wrapCount, max + 1);
+    const missing = Array.from({ length: max + 1 }, (_, i) => i).filter((w) => !wraps.has(w));
+    if (missing.length > 0) problems.push(['Р21', `kind ${kind}: wrap ${missing.join(', ')} never came up (seen ${[...wraps].sort((a, b) => a - b).join(', ')})`]);
+  }
+  if (checks.wraps !== undefined && wrapCount !== checks.wraps) problems.push(['Р21', `${String(wrapCount)} wrappers came up, checks.wraps is ${String(checks.wraps)}`]);
+  if (needsWraps(id) && wrapCount < 3) problems.push(['Р21', `${String(wrapCount)} wrappers came up; a text kind of Р21 has at least three`]);
+  const unreached = checks.unreached ?? [];
+  if (!unreached.includes('dMin') && all.minD !== def.dMin) problems.push(['§2.6', `dMin ${String(def.dMin)} is never reached (lowest D ${String(all.minD)}; rule 5)`]);
+  if (!unreached.includes('dMax') && all.maxD !== def.dMax) problems.push(['§2.6', `dMax ${String(def.dMax)} is never reached (highest D ${String(all.maxD)}; rule 5)`]);
+  const unseen = Object.keys(checks.mustSee ?? {}).filter((name) => !all.cases.has(name));
+  if (unseen.length > 0) problems.push(['mustSee', `never came up: ${unseen.join(', ')}`]);
+  for (const [kind, { count, keys }] of all.echoes) {
+    if (count >= ECHO_SAMPLES && keys.size > 0) {
+      problems.push(['G2', `kind ${kind}: params.${[...keys].join(', params.')} equal the answer on all ${String(count)} tasks; a reference could read the answer back (declare it in checks.drawnAnswer)`]);
+    }
+  }
+  const first = problems[0];
+  if (first !== undefined) fail(first[0], id, problems.map(([tag, what]) => `${tag} ${what}`).join('; '));
+}
+
+/** G9: build accepts a candidate among the first 200 attempts. */
+function acceptsEarly(build: NonNullable<PatternDef['build']>, where: string, seed: number, targetD: number): boolean {
+  for (let i = 0; i < FIRST_ATTEMPTS; i++) if (guarded(where, () => build(attemptRng(seed, i), targetD)) !== null) return true;
+  return false;
 }
 
 function runG9(id: TaskPatternId): void {
@@ -487,7 +871,7 @@ function runG9(id: TaskPatternId): void {
   for (let targetD = G9_FROM; targetD <= G9_TO; targetD += G9_STEP) {
     for (let seed = 1; seed <= G9_SEEDS; seed++) {
       total += 1;
-      if (!acceptsEarly(build, seed, targetD)) misses.push(`targetD ${String(targetD)}, seed ${String(seed)}`);
+      if (!acceptsEarly(build, `${id}:${String(seed)} · targetD ${String(targetD)}`, seed, targetD)) misses.push(`targetD ${String(targetD)}, seed ${String(seed)}`);
     }
   }
   need(misses.length === 0, 'G9', id, () => `no candidate in the first 200 attempts for ${String(misses.length)} of ${String(total)}: ${misses.slice(0, 5).join('; ')}`);
@@ -537,11 +921,31 @@ function condition(prompt: Prompt): string {
   }
 }
 
-/** «[вид · ступень · D · время] условие → ответ ｜ разбор» */
-function listingLine(item: TaskItem): string {
+/** The written work as text: three characters a cell (corner, character, comma), the rules as «───». */
+function grid(layout: ColumnLayout): string[] {
+  const lines: string[] = [];
+  for (let row = 0; row < layout.rows; row++) {
+    let line = '';
+    let rule = '';
+    for (let col = 0; col < layout.cols; col++) {
+      const cell = layout.cells.find((c) => c.row === row && c.col === col);
+      const corner = layout.corner !== null && layout.corner.col === col && row >= layout.corner.rowFrom && row <= layout.corner.rowTo;
+      line += `${corner ? '│' : ' '}${cell?.ch ?? ' '}${cell?.comma === true ? ',' : ' '}`;
+      rule += layout.rules.some((r) => r.row === row && col >= r.colFrom && col <= r.colTo) ? '───' : '   ';
+    }
+    lines.push(`      ${line.trimEnd()}`);
+    if (rule.trim() !== '') lines.push(`      ${rule.trimEnd()}`);
+  }
+  return lines;
+}
+
+/** «[вид · ступень · D · время · seed] условие → ответ ｜ разбор», NBSP as «␣»; then the column notes and the grid. */
+function listingLines(item: TaskItem): string[] {
   const seconds = String(item.baseLimitMs / 1000).replace('.', ',');
-  const head = `[${item.pattern} · ${String(item.params['stage'])} · ${String(item.difficulty)} · ${seconds} с]`;
-  return `${head} ${condition(item.prompt)} → ${showAnswer(item.answer, optionsOf(item.prompt))} ｜ ${item.solution.join(' / ')}`;
+  const head = `[${item.pattern} · ${String(item.params['stage'])} · ${String(item.difficulty)} · ${seconds} с · seed ${String(item.seed)}]`;
+  const line = `${head} ${condition(item.prompt)} → ${showAnswer(item.answer, optionsOf(item.prompt))} ｜ ${item.solution.join(' / ')}`;
+  const column = item.column === null ? [] : [...item.column.notes.map((n) => `      (${n})`), ...grid(item.column)];
+  return [line, ...column].map((l) => l.replaceAll(NBSP, '␣'));
 }
 
 /** 10 tasks of each stage at its target, seeds 1…10: the same listing on every machine. */
@@ -549,7 +953,7 @@ function listing(id: TaskPatternId, checks: PatternChecks): string {
   const lines = [`${id} — ${PATTERNS[id].title}`];
   for (const { stage, target } of checks.stages) {
     lines.push(`ступень ${String(stage)}, targetD ${String(target)}:`);
-    for (let seed = 1; seed <= LISTED_PER_STAGE; seed++) lines.push(listingLine(generateTask(id, seed, target)));
+    for (let seed = 1; seed <= LISTED_PER_STAGE; seed++) lines.push(...listingLines(generate(id, seed, target)));
   }
   return lines.join('\n');
 }
@@ -563,13 +967,23 @@ function validate(id: TaskPatternId, checks: PatternChecks): number {
   const [fewest, most] = checks.solutionLines ?? SOLUTION_LINES;
   need(Number.isInteger(fewest) && Number.isInteger(most) && fewest >= 1 && fewest <= most, 'G6', id, () => `solutionLines [${String(fewest)}, ${String(most)}] is not a range`);
   need(checks.stages.length > 0, 'checks', id, () => 'checks.stages is empty');
+  const listed = [...new Set(checks.stages.map((s) => s.stage))].sort((a, b) => a - b);
+  need(isDeepStrictEqual(listed, Array.from({ length: listed.length }, (_, i) => i)), 'Р3', id, () => `checks.stages lists stages ${listed.join(', ')}, not 0…max`);
+  for (const [stage, share] of Object.entries(checks.stageMinDistinct ?? {})) {
+    need(listed.includes(Number(stage)) && share > 0 && share <= 1, 'checks', id, () => `stageMinDistinct ${stage}: ${String(share)}`);
+  }
+  const places = checks.answerRule?.maxPlaces;
+  need(places === undefined || places === null || (Number.isInteger(places) && places >= 0), 'checks', id, () => `answerRule.maxPlaces ${String(places)}`);
+  need(checks.wraps === undefined || (Number.isInteger(checks.wraps) && checks.wraps >= 1), 'checks', id, () => `wraps ${String(checks.wraps)}`);
+  for (const u of checks.unlisted ?? []) need(/^[−-]?[\d \u00A0]+(?:,\d+)?$/.test(u), 'checks', id, () => `unlisted «${u}» is not a number`);
+  for (const k of checks.drawnAnswer ?? []) need(k !== 'kind' && k !== 'stage' && k !== '', 'checks', id, () => `drawnAnswer «${k}»`);
   return minDistinct;
 }
 
 /**
- * The tests describePattern registers, in its order. Exported for the kit's own tests, which run them on broken toys;
- * a generator test calls describePattern. The samples of the stage and range cases are kept for the case of the kinds,
- * which runs one itself only when its own case did not (a filtered run).
+ * The tests describePattern registers, in its order. Exported for the kit's own tests, which run them on broken toys
+ * (L-R18); a generator test calls describePattern. Samples are made once and shared: a case that needs one its own
+ * case did not make (a filtered run) makes it.
  */
 export function patternCases(id: TaskPatternId, checks: PatternChecks): readonly PatternCase[] {
   const minDistinct = validate(id, checks);
@@ -581,24 +995,52 @@ export function patternCases(id: TaskPatternId, checks: PatternChecks): readonly
     samples.set(key, seen);
     return seen;
   };
-  const stageSample = (stage: number, target: number): Seen =>
-    once(`stage ${String(stage)} at ${String(target)}`, () => sample(id, checks, fc.constant(target), () => undefined));
-  const rangeSample = (): Seen => once('range', () => sample(id, checks, targets(PATTERNS[id]), checkChoice));
+  const listedAt = (target: number): ReadonlySet<number> => new Set(checks.stages.filter((s) => s.target === target).map((s) => s.stage));
+  const stageSample = (stage: number, target: number): Seen => {
+    const key = `stage ${String(stage)} at ${String(target)}`;
+    return once(key, () => sample(id, checks, key, fc.constant(target), listedAt(target), () => undefined));
+  };
+  const allListed = new Set(checks.stages.map((s) => s.stage));
+  const rangeSample = (): Seen => once('range', () => sample(id, checks, 'range', targets(PATTERNS[id]), allListed, checkChoice));
+  const allSamples = (): Seen[] => [...checks.stages.map(({ stage, target }) => stageSample(stage, target)), rangeSample()];
+
+  // G1: 1000 triples (seed a, seed b, target), the same on every machine; the first tasks are kept for the case «again».
+  const triples = (): [number, number, number][] =>
+    fc.sample(fc.tuple(SEED, SEED, targets(PATTERNS[id])), { seed: G1_SEED, numRuns: RUNS }).filter(([a, b]) => a !== b);
+  let firstTasks: TaskItem[] | null = null;
+  const firstOf = (all: readonly [number, number, number][]): TaskItem[] => {
+    firstTasks ??= all.slice(0, AGAIN).map(([a, , t]) => generate(id, a, t));
+    return firstTasks;
+  };
 
   const cases: PatternCase[] = [
     {
-      name: `G1: equal tasks for equal seeds; different seeds, different tasks in ≥ ${String(minDistinct)} of 1000 pairs`,
+      name: `G1: equal tasks for equal seeds, at another time too; different seeds, different tasks in ≥ ${String(minDistinct)} of 1000 pairs`,
       run: () => {
-        runG1(id, minDistinct);
+        const all = triples();
+        const first = all.map(([a, , t]) => generate(id, a, t));
+        firstTasks ??= first.slice(0, AGAIN);
+        // The second pass runs backwards, so that state carried from call to call cannot line up with the first.
+        const again = atAnotherTime(() => [...all].reverse().map(([a, , t]) => generate(id, a, t))).reverse();
+        first.forEach((task, i) => {
+          same(task, again[i], 'G1', task, 'the same seed and target gave another task (the second time at another date, in another order)');
+        });
+        const distinct = all.filter(([, b, t], i) => !isDeepStrictEqual(generate(id, b, t).prompt, first[i]?.prompt)).length;
+        need(distinct / all.length >= minDistinct, 'G1', id, () => `different seeds gave different tasks in ${String(distinct)} of ${String(all.length)} pairs, below ${String(minDistinct)}`);
       },
     },
-    ...checks.stages.map(({ stage, target }) => ({
-      name: `G2–G8, stage ${String(stage)} at targetD ${String(target)}: 1000 tasks, the stage comes up`,
-      run: () => {
-        const seen = stageSample(stage, target);
-        need(seen.stages.has(stage), 'Р3', id, () => `stage ${String(stage)} never came up at targetD ${String(target)} (came up: ${[...seen.stages].join(', ')})`);
-      },
-    })),
+    ...checks.stages.map(({ stage, target }) => {
+      const share = checks.stageMinDistinct?.[stage] ?? minDistinct;
+      return {
+        name: `G2–G8, stage ${String(stage)} at targetD ${String(target)}: 1000 tasks, the stage comes up, different tasks ≥ ${String(share)}`,
+        run: () => {
+          const seen = stageSample(stage, target);
+          need(seen.stages.has(stage), 'Р3', id, () => `stage ${String(stage)} never came up at targetD ${String(target)} (came up: ${[...seen.stages].join(', ')})`);
+          const got = distinctShare(seen.prompts);
+          need(got >= share, 'G1', id, () => `stage ${String(stage)} at targetD ${String(target)}: different tasks in a share of ${got.toFixed(3)}, below ${String(share)} (${String(seen.prompts.size)} tasks in 1000)`);
+        },
+      };
+    }),
     {
       name: 'G2–G8 and the G4 choice: 1000 targets in [dMin; dMax]',
       run: () => {
@@ -606,17 +1048,26 @@ export function patternCases(id: TaskPatternId, checks: PatternChecks): readonly
       },
     },
     {
-      name: 'G2: every reference kind comes up',
+      name: 'samples: every reference kind, every wrap and mustSee case comes up, dMin and dMax are reached, no param repeats the answer',
       run: () => {
-        const kinds = new Set([...checks.stages.flatMap(({ stage, target }) => [...stageSample(stage, target).kinds]), ...rangeSample().kinds]);
-        const never = Object.keys(checks.reference).filter((k) => !kinds.has(k));
-        need(never.length === 0, 'G2', id, () => `reference kinds that never came up: ${never.join(', ')}`);
+        checkSamples(id, checks, merge(allSamples()));
       },
     },
     {
       name: 'G9: a candidate in the first 200 attempts, targetD 600…1800 by 50, seeds 1…40',
       run: () => {
         runG9(id);
+      },
+    },
+    {
+      name: 'G1: the first tasks again after the samples (no state carried across calls)',
+      run: () => {
+        const all = triples();
+        const before = firstOf(all);
+        allSamples();
+        before.forEach((task) => {
+          same(task, generate(id, task.seed, task.targetD), 'G1', task, 'made again after the samples, the task changed (state carried across calls)');
+        });
       },
     },
     {
@@ -639,9 +1090,11 @@ export function patternCases(id: TaskPatternId, checks: PatternChecks): readonly
 }
 
 /**
- * Registers the checks of one pattern (spec §12.2): G1 on 1000 pairs of seeds; for each stage 1000 seeds at its target
- * (checkItem on every task, the stage comes up); every reference kind comes up; 1000 targets in [dMin; dMax] with
- * checkItem and the G4 choice; G9; G10. With LIST set, also a listing of 10 tasks per stage. Each test may run 60 s.
+ * Registers the checks of one pattern (spec §12.2), each test with 60 s: G1 on 1000 fixed pairs of seeds (the second
+ * call at another date, Math.random throwing in every generation); for each stage 1000 fixed seeds at its target
+ * (checkItem on every task, the stage comes up, variety inside the stage); 1000 targets in [dMin; dMax] with checkItem
+ * and the G4 choice; the samples together (kinds, wrappers, dMin and dMax, mustSee, params repeating the answer); G9;
+ * the first G1 tasks again after all that; G10. With LIST set, also a listing of 10 tasks per stage.
  */
 export function describePattern(id: TaskPatternId, checks: PatternChecks): void {
   describe(`${id}: G1–G10`, () => {
