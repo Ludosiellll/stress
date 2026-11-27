@@ -1,9 +1,65 @@
 import { describe, expect, it } from 'vitest';
 import { L_NORM } from '../engine/planner';
-import { isReactionModule, MODULE_IDS, REACTION_MODULE_IDS } from '../engine/types';
+import { isReactionModule, LOGIC_EXERCISE_IDS, MODULE_IDS, REACTION_MODULE_IDS } from '../engine/types';
 import { createRng } from '../engine/rng';
-import { lNorm, moduleTitles, reactionModules } from './registry';
+import { EXERCISE_ORDER, EXERCISES, lNorm, moduleTitles, reactionModules } from './registry';
 import { szmr } from './reaction/szmr';
+
+/** The catalogue table of spec §8.3, row by row: id, title, what it trains, cardLine, what the selection calls it. */
+const CATALOGUE: ReadonlyArray<readonly [string, string, string, string, string]> = [
+  ['mental', 'Устный счёт', 'Быстрый счёт в уме: сложение, умножение, деление, цепочки.', 'быстрый счёт в уме', 'устный счёт, арифметический счёт'],
+  ['written', 'Счёт на бумаге', 'Умножение и деление в столбик, десятичные и смешанные числа.', 'умножение и деление в столбик', 'вычисления на бумаге, деление в столбик'],
+  ['percent', 'Проценты и дроби', 'Проценты, дроби и пропорции — основа половины задач теста.', 'скидки, доли, пропорции', 'задачи на проценты и дроби (КОТ)'],
+  ['problems', 'Задачи', 'Текстовые задачи: цена, скорость, работа, части, возраст, смеси.', 'скорость, работа, цена', 'арифметические задачи (КОТ)'],
+  ['numseries', 'Числовые ряды', 'Найти закономерность и продолжить ряд.', 'найти правило и продолжить ряд', 'числовые ряды, закономерности'],
+  ['words', 'Слова', 'Противоположные и близкие слова, лишнее слово, аналогии.', 'близкие и противоположные по смыслу', 'антонимы, аналогии, исключение лишнего (КОТ)'],
+  ['proverbs', 'Пословицы', 'Сравнить смысл двух фраз, найти две с одним смыслом.', 'общий смысл двух фраз', 'пословицы: сравнение смысла (КОТ)'],
+  ['inference', 'Логические выводы', 'Верен ли вывод из двух утверждений; можно ли собрать предложение.', 'следует ли вывод из условий', 'силлогизмы, логичность умозаключений (КОТ)'],
+  ['details', 'Внимание к деталям', 'Найти одинаковые пары чисел и фамилий.', 'найти одинаковые пары', 'сверка, внимание к деталям (КОТ)'],
+  ['mock', 'Как на тесте', '50 разных заданий за 15 минут.', '50 заданий за 15 минут', 'КОТ — краткий ориентировочный тест'],
+  ['pzmr', 'Простая реакция', 'Нажать как можно быстрее, когда появится сигнал.', 'нажать, как только появится сигнал', 'простая зрительно-моторная реакция (ПЗМР)'],
+  ['szmr', 'Реакция с выбором', 'Разным сигналам — разные клавиши.', 'на каждый сигнал своя клавиша', 'сложная зрительно-моторная реакция, реакция выбора (СЗМР)'],
+  ['gonogo', 'Нажать или удержаться', 'На один сигнал нажимать, на другой — нет.', 'нажимать не на каждый сигнал', 'реакция различения, Go/No-Go'],
+  ['rdo', 'Поймай момент', 'Нажать точно в тот момент, когда точка дойдёт до отметки.', 'нажать точно в срок', 'реакция на движущийся объект (РДО)'],
+  ['pomeh', 'Реакция при помехах', 'Отвечать на свой сигнал, когда вокруг отвлекают.', 'отвечать, когда отвлекают', 'помехоустойчивость'],
+  ['stroop', 'Цвет и слово', 'Отвечать по цвету букв, а не по слову.', 'отвечать по цвету, а не по слову', 'тест Струпа'],
+  ['taskswitch', 'Смена правил', 'Правило ответа меняется — успевай переключаться.', 'успевать за сменой правила', 'переключение внимания'],
+  ['gorbov', 'Красно-чёрная таблица', 'Искать числа двух цветов по порядку и чередуя.', 'числа двух цветов по порядку', 'красно-чёрные таблицы Шульте — Горбова'],
+  ['schulte', 'Поиск чисел', 'Найти все числа таблицы по порядку.', 'найти числа по порядку', 'таблицы Шульте'],
+  ['memory', 'Память', 'Запомнить ряд цифр, букв или клеток и повторить.', 'запомнить ряд и повторить', 'оперативная память, запоминание чисел'],
+];
+
+describe('EXERCISES (spec §8.3)', () => {
+  it('EXERCISE_ORDER is the order of the table; EXERCISES holds every exercise and «Как на тесте», nothing else', () => {
+    expect(EXERCISE_ORDER).toEqual(CATALOGUE.map(([id]) => id));
+    expect(Object.keys(EXERCISES).sort()).toEqual([...EXERCISE_ORDER].sort());
+    expect(new Set(EXERCISE_ORDER).size).toBe(20);
+    const ids: readonly string[] = EXERCISE_ORDER;
+    for (const id of [...MODULE_IDS, ...LOGIC_EXERCISE_IDS, 'mock']) expect(ids).toContain(id);
+  });
+
+  it.each(CATALOGUE)('%s: the title, the line of what it trains, cardLine and the alias of the table', (id, title, about, cardLine, alias) => {
+    expect(EXERCISES[id as keyof typeof EXERCISES]).toMatchObject({ id, title, about, cardLine, alias });
+  });
+
+  it('cardLine is lower-case without a final full stop; the line of what it trains is a sentence', () => {
+    for (const id of EXERCISE_ORDER) {
+      const { cardLine, about } = EXERCISES[id];
+      expect(cardLine.charAt(0)).toBe(cardLine.charAt(0).toLowerCase());
+      expect(cardLine.endsWith('.')).toBe(false);
+      expect(about.endsWith('.')).toBe(true);
+    }
+  });
+
+  it('«Счёт и логика» and «Как на тесте» are paper, the others device; groups logic, reaction and memory', () => {
+    const logic: readonly string[] = [...LOGIC_EXERCISE_IDS, 'mock'];
+    for (const id of EXERCISE_ORDER) {
+      const { world, group } = EXERCISES[id];
+      expect(world).toBe(logic.includes(id) ? 'paper' : 'device');
+      expect(group).toBe(logic.includes(id) ? 'logic' : id === 'memory' ? 'memory' : 'reaction');
+    }
+  });
+});
 
 describe('registry', () => {
   it('module titles', () => {

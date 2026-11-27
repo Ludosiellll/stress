@@ -495,7 +495,8 @@ export function blockInstruction(plan: BlockPlan, layout: LayoutId): { text: str
   return { text: (plan.kind === 'reaction' ? OVERLOAD_SOUND_PREFIX : OVERLOAD_PREFIX) + text, keysHint };
 }
 
-function plainInstruction(plan: BlockPlan, layout: LayoutId): { text: string; keysHint: string } {
+/** The module's own instruction for a block and its key hint, with none of the session's lines (the instruction screen, §8.4). */
+export function plainInstruction(plan: BlockPlan, layout: LayoutId): { text: string; keysHint: string } {
   switch (plan.kind) {
     case 'reaction': {
       const text = reactionModules[plan.module].instruction(layout, plan.params, plan.overload);
