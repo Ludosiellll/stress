@@ -1,8 +1,10 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { block as contractBlock, session } from '../data/repository.contract';
 import type { BlockRow, SessionRow } from '../data/rows';
 import { NORMS } from '../engine/norms';
 import type { BlockFlag, ModuleId, SessionKind } from '../engine/types';
+import { displayedCost } from './steps';
 import { usualOf } from '../engine/verdict';
 import { recordHistory } from '../testing/history';
 import {
@@ -241,6 +243,18 @@ describe('the variant (spec §7.2)', () => {
     expect(history.get('pzmr|main|band0')?.map((e) => e.value)).toEqual([300]);
   });
 
+  it('«Поиск чисел» (U-R11): the size of the most counted blocks, whatever was played', () => {
+    const o = outcome([
+      table('schulte', 'schulte', 50, 0, {}, 6),
+      discarded('schulte', { paramsJson: '{"task":"schulte","size":6}' }),
+      discarded('schulte', { paramsJson: '{"task":"schulte","size":6}' }),
+      table('schulte', 'schulte', 30, 0, {}, 5),
+      table('schulte', 'schulte', 32, 0, {}, 5),
+    ]);
+    expect(o.variant).toBe('size5');
+    expect(o.key?.value).toBe(31);
+  });
+
   it('«Поиск чисел»: the size with the most blocks, the larger one on a tie', () => {
     expect(outcome([table('schulte', 'schulte', 30, 0, {}, 5), table('schulte', 'schulte', 50, 0, {}, 6)]).variant).toBe('size6');
     const most = outcome([
@@ -423,7 +437,7 @@ describe('the tip (spec §7.4)', () => {
       expect(tip(outcome([reaction('szmr', { medianRt: 260 })], usual300))).toEqual({ id: 'r_faster' });
     });
 
-    it('the cost of the conditions from 120 ms: the median over the blocks of displayedCost', () => {
+    it('the cost of the conditions from 120 ms: displayedCost of the two shown condition rows (U-R9)', () => {
       const stroop = (fast: number, slow: number): BlockRow =>
         reaction('stroop', { summary: { conditions: { congruent: { n: 10, errors: 0, medianRt: fast }, incongruent: { n: 10, errors: 0, medianRt: slow } } } });
       expect(tip(outcome([stroop(500.4, 630)]))).toEqual({ id: 'r_stroop_cost', ms: 130 });
@@ -591,6 +605,18 @@ describe('the flags, in the order of spec §7.7', () => {
   it('all blocks unreliable; several interrupted parts', () => {
     expect(ids(outcome([reaction('szmr', {}, { flags: ['timing_unreliable'] }), reaction('szmr', {}, { flags: ['timing_unreliable'] })]))).toEqual([{ id: 'unreliable_all' }]);
     expect(ids(outcome([reaction('szmr'), discarded('szmr'), discarded('szmr')]))).toEqual([{ id: 'interrupted', n: 2 }]);
+  });
+
+  it('nothing counted: never «one part did not enter the result» — the flag of a result not counted, then the interrupted parts', () => {
+    const o = outcome([reaction('szmr', {}, { flags: ['timing_unreliable'] }), discarded('szmr')]);
+    expect(o.key).toBeNull();
+    expect(ids(o)).toEqual([{ id: 'unreliable_all' }, { id: 'interrupted', n: 1 }]);
+    expect(ids(outcome([discarded('szmr'), discarded('szmr')]))).toEqual([{ id: 'interrupted', n: 2 }]);
+    // Something counted: one part with dropped frames did not enter it.
+    expect(ids(outcome([reaction('szmr', {}, { flags: ['timing_unreliable'] }), discarded('szmr'), reaction('szmr')]))).toEqual([
+      { id: 'unreliable_some', n: 1 },
+      { id: 'interrupted', n: 1 },
+    ]);
   });
 
   it('a boosted exercise and a long run say what they are; a long run names its signals', () => {
@@ -933,5 +959,164 @@ describe('restPart', () => {
     expect(restPart(series(rightItems(3), 2)).clean).toBe(false);
     expect(restPart(discarded('szmr'))).toEqual({ penaltyErrors: 0, missed: 0, tableUnfinished: false, extraClicks: null, memoryPercent: null, clean: false });
     expect(restPart(discarded('schulte'))).toMatchObject({ tableUnfinished: false, extraClicks: null, clean: false });
+  });
+});
+
+describe('the condition rows and the tip agree (ruling U-R9)', () => {
+  const cond = (module: 'stroop' | 'taskswitch' | 'pomeh'): readonly [string, string] =>
+    module === 'stroop' ? ['congruent', 'incongruent'] : module === 'taskswitch' ? ['repeat', 'switch'] : ['quiet', 'noisy'];
+  const ROWS = {
+    stroop: ['stroop_same', 'stroop_diff', 'stroop_cost', 'r_stroop_cost'],
+    taskswitch: ['switch_same', 'switch_changed', 'switch_cost', 'r_switch_cost'],
+    pomeh: ['noise_off', 'noise_on', 'noise_cost', 'r_noise_cost'],
+  } as const;
+  const block = (module: 'stroop' | 'taskswitch' | 'pomeh', fast: number | null, slow: number | null): BlockRow => {
+    const [f, sl] = cond(module);
+    return reaction(module, { summary: { conditions: { [f]: { n: 10, errors: 0, medianRt: fast }, [sl]: { n: 10, errors: 0, medianRt: slow } } } });
+  };
+
+  it('three blocks (500, 700), (510, 560), (600, 640): rows 510 and 640, cost 130, and the tip says 130', () => {
+    const o = outcome([block('stroop', 500, 700), block('stroop', 510, 560), block('stroop', 600, 640)]);
+    expect([detail(o, 'stroop_same')?.nums, detail(o, 'stroop_diff')?.nums, detail(o, 'stroop_cost')?.nums]).toEqual([[510], [640], [130]]);
+    expect(o.tip).toEqual({ id: 'r_stroop_cost', ms: 130 });
+  });
+
+  it('each row is rounded once, after the median', () => {
+    const o = outcome([block('pomeh', 450.4, 570.4), block('pomeh', 450.6, 570.6)]);
+    expect([detail(o, 'noise_off')?.nums, detail(o, 'noise_on')?.nums, detail(o, 'noise_cost')?.nums]).toEqual([[451], [571], [120]]);
+    expect(o.tip).toEqual({ id: 'r_noise_cost', ms: 120 });
+  });
+
+  it('property: the cost row is displayedCost of the two rows, and the tip names that cost from 120 ms', () => {
+    const median = fc.option(fc.double({ min: 200, max: 1200, noNaN: true }), { nil: null, freq: 5 });
+    fc.assert(
+      fc.property(fc.constantFrom('stroop' as const, 'taskswitch' as const, 'pomeh' as const), fc.array(fc.tuple(median, median), { minLength: 1, maxLength: 7 }), (module, pairs) => {
+        const o = outcome(pairs.map(([a, b]) => block(module, a, b)));
+        const [fastId, slowId, costId, tipId] = ROWS[module];
+        const fast = detail(o, fastId)?.nums[0];
+        const slow = detail(o, slowId)?.nums[0];
+        const cost = detail(o, costId)?.nums[0];
+        expect(cost !== undefined).toBe(fast !== undefined && slow !== undefined);
+        if (fast !== undefined && slow !== undefined) expect(cost).toBe(displayedCost(fast, slow));
+        if (o.tip?.ms !== undefined) expect(o.tip.ms).toBe(cost);
+        // No errors, no history, an even hand: the tip is the cost one exactly when the cost reaches 120 ms.
+        expect(o.tip).toEqual(cost !== undefined && cost >= 120 ? { id: tipId, ms: cost } : { id: 'r_clean' });
+      }),
+      { numRuns: 1000 },
+    );
+  });
+});
+
+describe('«Поймай момент»: «Рано» counts every press before the mark (ruling U-R10)', () => {
+  it('hit 14, early 1, late 2, early presses 3: the row says 4, the tip 3', () => {
+    const o = outcome([rdo(40, -5, { hit: 14, early: 1, timing_late: 2, false_start: 3 })]);
+    expect(detail(o, 'rdo_hits')?.nums).toEqual([14, 20]);
+    expect(detail(o, 'rdo_early')?.nums).toEqual([4]);
+    expect(detail(o, 'rdo_late')?.nums).toEqual([2]);
+    expect(o.tip).toEqual({ id: 'd_early', n: 3 });
+  });
+
+  it('property: «Попал точно» + «Рано» + «Поздно» are the signals without the misses; the tip never names more than the row', () => {
+    const count = fc.integer({ min: 0, max: 20 });
+    fc.assert(
+      fc.property(fc.array(fc.record({ hit: count, early: count, timing_late: count, false_start: count, miss: count }), { minLength: 1, maxLength: 5 }), (parts) => {
+        const blocks = parts.map((c) =>
+          row('rdo', { periodMs: 2000, toleranceMs: 55 }, { n: c.hit + c.early + c.timing_late + c.false_start + c.miss, counts: { ...COUNTS, ...c }, meanAbsErrorMs: 30, meanSignedErrorMs: 0 }),
+        );
+        const o = outcome(blocks);
+        const n = parts.reduce((a, c) => a + c.hit + c.early + c.timing_late + c.false_start + c.miss, 0);
+        const misses = parts.reduce((a, c) => a + c.miss, 0);
+        const shown = (id: DetailId): number => detail(o, id)?.nums[0] ?? NaN;
+        expect(shown('rdo_hits') + shown('rdo_early') + shown('rdo_late')).toBe(n - misses);
+        if (o.tip?.id === 'd_early') expect(o.tip.n).toBeLessThanOrEqual(shown('rdo_early'));
+      }),
+      { numRuns: 1000 },
+    );
+  });
+});
+
+describe('nothing counted: no rows of zeros', () => {
+  it('tables, «Поймай момент» and a reaction exercise all of whose parts are out of the result have no rows of their own', () => {
+    expect(detailIds(outcome([discarded('schulte', { paramsJson: '{"task":"schulte","size":5,"timeLimitMs":48000}' })]))).toEqual([]);
+    expect(detailIds(outcome([discarded('gorbov', { paramsJson: '{"task":"alternate","timeLimitMs":192000}' })]))).toEqual([]);
+    expect(detailIds(outcome([rdo(30, 0, {}, { flags: ['timing_unreliable'] })]))).toEqual([]);
+    expect(detailIds(outcome([reaction('szmr', {}, { flags: ['timing_unreliable'] }), discarded('szmr')]))).toEqual([]);
+    // The rows that do not come from the counted blocks stay.
+    expect(detailIds(outcome([discarded('szmr')], null, { planned: 5 }))).toEqual(['parts_played']);
+  });
+});
+
+describe('the order of the rows is the caller\'s no longer', () => {
+  /** A fixed permutation that is never the identity for two rows or more. */
+  const shuffle = <T,>(xs: readonly T[]): T[] => {
+    const out = [...xs];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = (i * 5 + 3) % i;
+      [out[i], out[j]] = [out[j] as T, out[i] as T];
+    }
+    return out;
+  };
+
+  it('buildResultHistory sorts each session\'s blocks by startedAt', () => {
+    const blocks = [
+      ...onDay([reaction('szmr', { medianRt: 300 }), reaction('szmr', { medianRt: 310 }), reaction('gonogo', { medianRt: 400 }), table('schulte', 'schulte', 30)], 2, 'A'),
+      ...onDay([reaction('szmr', { medianRt: 320 }), series(rightItems(10), 8)], 3, 'B'),
+    ];
+    const sessions = [session('A', t(2)), session('B', t(3))];
+    const ordered = buildResultHistory(blocks, sessions);
+    expect(ordered.get('szmr|main|band1')?.map((e) => e.value)).toEqual([305, 320]);
+    expect(buildResultHistory(shuffle(blocks), sessions)).toEqual(ordered);
+    expect(buildResultHistory([...blocks].reverse(), sessions)).toEqual(ordered);
+  });
+
+  it('a block with an unreadable date keeps its place among the others', () => {
+    const rows = [
+      reaction('szmr', { medianRt: 310 }, { sessionId: 'A', startedAt: t(2, 2) }),
+      reaction('gonogo', { medianRt: 400 }, { sessionId: 'A', startedAt: 'damaged' }),
+      reaction('szmr', { medianRt: 300 }, { sessionId: 'A', startedAt: t(2, 1) }),
+      reaction('gonogo', { medianRt: 410 }, { sessionId: 'A', startedAt: t(2, 3) }),
+    ];
+    const history = buildResultHistory(rows, [session('A', t(2))]);
+    // In time order the readable blocks fill the places around it: szmr, (gonogo), szmr, gonogo — two szmr results.
+    expect(history.get('szmr|main|band1')).toEqual([
+      { at: t(2, 1), sessionId: 'A', value: 300, of: null },
+      { at: t(2, 2), sessionId: 'A', value: 310, of: null },
+    ]);
+    expect(history.get('gonogo|main|band1')?.map((e) => e.value)).toEqual([400, 410]);
+  });
+
+  it('sessionOutcomes and exerciseOutcome sort too', () => {
+    const blocks = [
+      ...onDay([reaction('szmr', { medianRt: 300 }), reaction('szmr', { medianRt: 304 }), table('schulte', 'schulte', 30), longRun('gonogo', 350)], 1, 'S0'),
+      ...onDay([reaction('szmr', { medianRt: 260 }), reaction('szmr', { medianRt: 262 }), table('schulte', 'schulte', 26), longRun('gonogo', 300)], 2, 'S1'),
+    ];
+    const sessions = [session('S0', t(1)), session('S1', t(2))];
+    const ordered = sessionOutcomes(blocks, sessions, ['S1']);
+    expect(ordered.map((o) => o.verdict)).toEqual(['better', 'better', 'better']);
+    expect(sessionOutcomes(shuffle(blocks), sessions, ['S1'])).toEqual(ordered);
+    const segment = blocks.filter((b) => b.sessionId === 'S1' && b.module === 'szmr');
+    const history = buildResultHistory(blocks, sessions);
+    expect(outcome([...segment].reverse(), history)).toEqual(outcome(segment, history));
+  });
+});
+
+describe('sessionOutcomes with an unreadable block date', () => {
+  const earlier = reaction('szmr', { medianRt: 300 }, { sessionId: 'S0', startedAt: t(1) });
+  const damaged = reaction('szmr', { medianRt: 302 }, { sessionId: 'S1', startedAt: 'damaged' });
+
+  it('falls back on the session\'s start, or on the `now` given', () => {
+    const [byStart] = sessionOutcomes([earlier, damaged], [session('S0', t(1)), session('S1', t(2))], ['S1']);
+    expect(byStart?.usual).toBe(300);
+    expect(byStart?.verdict).toBe('usual');
+    const [byNow] = sessionOutcomes([earlier, damaged], [session('S0', t(1)), session('S1', 'also damaged')], ['S1'], new Date(t(3)));
+    expect(byNow?.usual).toBe(300);
+  });
+
+  it('never throws: without any readable date there is no «обычно»', () => {
+    const [o] = sessionOutcomes([earlier, damaged], [session('S0', t(1)), session('S1', 'also damaged')], ['S1']);
+    expect(o?.key?.value).toBe(302);
+    expect(o?.usual).toBeNull();
+    expect(o?.verdict).toBe('first');
+    expect(detailIds(o as ExerciseOutcome)).not.toContain('best');
   });
 });

@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { shownValue, toleranceOf, USUAL_DAYS, USUAL_UNITS, usualOf, verdictOf, type KeyKind } from './verdict';
+import { EPS, higherIsBetter, shownValue, toleranceOf, USUAL_DAYS, USUAL_UNITS, usualOf, verdictOf, whole, type KeyKind } from './verdict';
 
 const AT = '2026-11-27T10:00:00.000Z';
 const DAY_MS = 86_400_000;
@@ -12,6 +12,23 @@ describe('the constants of «обычно» (spec §7.2)', () => {
   it('eight results, sixty days', () => {
     expect(USUAL_UNITS).toBe(8);
     expect(USUAL_DAYS).toBe(60);
+  });
+});
+
+describe('the shared helpers', () => {
+  it('higherIsBetter: memory and sets; less is better in the others', () => {
+    expect(higherIsBetter('memory_percent')).toBe(true);
+    expect(higherIsBetter('set_correct')).toBe(true);
+    expect(higherIsBetter('speed_ms')).toBe(false);
+    expect(higherIsBetter('miss_ms')).toBe(false);
+    expect(higherIsBetter('table_s')).toBe(false);
+  });
+
+  it('whole rounds half up and never gives -0; EPS is far below a tenth', () => {
+    expect(whole(286.5)).toBe(287);
+    expect(Object.is(whole(-0.4), 0)).toBe(true);
+    expect(EPS).toBeGreaterThan(0);
+    expect(EPS).toBeLessThan(1e-6);
   });
 });
 

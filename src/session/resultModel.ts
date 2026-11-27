@@ -4,7 +4,7 @@ import { NORMS } from '../engine/norms';
 import { COND_PAIRS } from '../engine/reaction/conditions';
 import { mean, median } from '../engine/stats';
 import { isBandModule, isReactionModule, type BlockFlag, type ExerciseId, type ModuleId, type PatternId } from '../engine/types';
-import { shownValue, USUAL_DAYS, usualOf, verdictOf, type KeyKind, type VerdictId } from '../engine/verdict';
+import { EPS, higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf, whole, type KeyKind, type VerdictId } from '../engine/verdict';
 import { normSamples, parseObject } from './blockHistory';
 import { displayedCost, ERROR_KINDS } from './steps';
 import { readTestFormat } from './testFormat';
@@ -244,7 +244,6 @@ function list(o: Json | null, key: string): readonly unknown[] | null {
 const has = (r: Read, flag: BlockFlag): boolean => r.row.flags.includes(flag);
 const values = (xs: readonly (number | null)[]): number[] => xs.filter((x): x is number => x !== null);
 const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
-const whole = (x: number): number => Math.round(x) + 0;
 const seconds = (ms: number): number => shownValue('table_s', ms / 1000);
 
 const OUTCOMES = ['hit', 'wrong', 'miss', 'late', 'false_start', 'commission', 'correct_reject', 'early', 'timing_late'] as const;
@@ -290,22 +289,23 @@ function memoryShare(r: Read): number | null {
 
 const memoryMode = (r: Read): string | null => text(r.summary, 'mode') ?? text(r.params, 'mode');
 
-/** displayedCost of the module's two condition medians in one block; null: either is missing. */
-function blockCost(module: keyof typeof COND_PAIRS, r: Read): number | null {
-  const pair = COND_PAIRS[module];
-  const conditions = field(r.summary, 'conditions');
-  const fast = num(field(conditions, pair.fast), 'medianRt');
-  const slow = num(field(conditions, pair.slow), 'medianRt');
-  return fast === null || slow === null ? null : displayedCost(fast, slow);
-}
-
 type CondModule = keyof typeof COND_PAIRS;
 const isCondModule = (m: ModuleId): m is CondModule => m in COND_PAIRS;
 
-/** {X} of tip rule 7 (§7.4): the median over the blocks of displayedCost, whole ms; null: no block has both medians. */
-function costOf(module: CondModule, blocks: readonly Read[]): number | null {
-  const costs = values(blocks.map((r) => blockCost(module, r)));
-  return costs.length === 0 ? null : whole(median(costs));
+/**
+ * The two condition rows of «Подробнее» and their cost (ruling U-R9): each row is the median over the counted blocks of
+ * that condition's median, rounded once; the cost is displayedCost of the two shown rows. The cost is also {X} of tip rule
+ * 7 (§7.4) and the number its 120 ms threshold compares, so the tip, the cost row and the two rows always agree.
+ */
+function conditionNumbers(module: CondModule, blocks: readonly Read[]): { fast: number | null; slow: number | null; cost: number | null } {
+  const pair = COND_PAIRS[module];
+  const medianOf = (cond: string): number | null => {
+    const xs = values(blocks.map((r) => num(field(field(r.summary, 'conditions'), cond), 'medianRt')));
+    return xs.length === 0 ? null : whole(median(xs));
+  };
+  const fast = medianOf(pair.fast);
+  const slow = medianOf(pair.slow);
+  return { fast, slow, cost: fast === null || slow === null ? null : displayedCost(fast, slow) };
 }
 
 /** The mean signed miss of «Поймай момент» over the blocks, whole ms; null: no timed answer. */
@@ -434,6 +434,7 @@ function variantOf(exercise: ModuleId, identity: ResultIdentity, result: Read[],
   const pool = counted.length > 0 ? counted : result;
   let chosen: { variant: string; blocks: Read[] } | null = null;
   if (identity === 'main' && isBandModule(exercise)) chosen = largestGroup(pool, (r) => storedBand(r.row.paramsJson), 'band');
+  // Ruling U-R11: the size is chosen among the counted blocks too, as the band is.
   else if (identity === 'main' && exercise === 'schulte') chosen = largestGroup(pool, schulteSize, 'size');
   if (chosen === null) return { variant: SINGLE, blocks: counted };
   return { variant: chosen.variant, blocks: counted.length > 0 ? chosen.blocks : [] };
@@ -510,6 +511,29 @@ function instant(iso: string): number {
   return Number.isNaN(t) ? -Infinity : t;
 }
 
+/** A readable date before `ref`: a result whose date cannot be read cannot be placed in time and is no earlier one. */
+function readableBefore(iso: string, ref: number): boolean {
+  const t = Date.parse(iso);
+  return !Number.isNaN(t) && t < ref;
+}
+
+/**
+ * A session's blocks in time order (by startedAt, ties in their given order), whatever order the caller has them in. A
+ * block whose date cannot be read keeps its place; the readable ones fill the other places in time order.
+ */
+function inTimeOrder(rows: readonly BlockRow[]): BlockRow[] {
+  const readable = rows.flatMap((row, i) => {
+    const t = Date.parse(row.startedAt);
+    return Number.isNaN(t) ? [] : [{ row, i, t }];
+  });
+  const sorted = [...readable].sort((a, b) => a.t - b.t || a.i - b.i);
+  const out = [...rows];
+  readable.forEach((slot, k) => {
+    out[slot.i] = (sorted[k] as typeof slot).row;
+  });
+  return out;
+}
+
 // ---------- the history ----------
 
 /**
@@ -529,7 +553,7 @@ export function buildResultHistory(blocks: readonly BlockRow[], sessions: readon
   }
   const history = new Map<string, HistoryEntry[]>();
   for (const [sessionId, rows] of bySession) {
-    for (const segment of segmentsOf(rows)) {
+    for (const segment of segmentsOf(inTimeOrder(rows))) {
       const s = select(segment);
       const entry: HistoryEntry = { at: s.at, sessionId, value: s.value, of: s.of };
       const key = historyKey(s);
@@ -572,7 +596,7 @@ const COST_TIP_MS = 120;
 
 function costTip(module: ModuleId, blocks: readonly Read[]): TipRef | null {
   if (!isCondModule(module)) return null;
-  const cost = costOf(module, blocks);
+  const { cost } = conditionNumbers(module, blocks);
   return cost !== null && cost >= COST_TIP_MS ? { id: COST_TIPS[module], ms: cost } : null;
 }
 
@@ -656,7 +680,6 @@ function tipOf(s: Selection, verdict: Verdict | null): TipRef | null {
 }
 
 const LEVEL_STEP = 0.5;
-const EPS = 1e-9;
 
 /**
  * §7.5: a main result's level change, lAfter of its last level-moving block minus lBefore of its first; the reason only
@@ -700,8 +723,10 @@ function otherVariantBefore(s: Selection, history: ResultHistory, ref: number): 
 /** The flags of §7.7, in its order. */
 function flagsOf(s: Selection, verdict: Verdict | null, history: ResultHistory | null, ref: number, warmup: WarmupToday | null): ResultFlag[] {
   const flags: ResultFlag[] = [];
+  // Flag 1 «… и не засчитан» whenever nothing was counted and a part dropped frames (the other parts were interrupted):
+  // flag 2 would say the slow part alone «в результат не вошла» on a card that has no number.
   const unreliable = s.result.filter((r) => has(r, 'timing_unreliable')).length;
-  if (unreliable > 0 && unreliable === s.result.length) flags.push({ id: 'unreliable_all' });
+  if (unreliable > 0 && s.counted.length === 0) flags.push({ id: 'unreliable_all' });
   else if (unreliable > 0) flags.push({ id: 'unreliable_some', n: unreliable });
   const interrupted = s.parts.filter((r) => has(r, 'discarded')).length;
   if (interrupted > 0) flags.push({ id: 'interrupted', n: interrupted });
@@ -729,19 +754,12 @@ const CONDITION_ROWS: Readonly<Record<keyof typeof COND_PAIRS, readonly [DetailI
   pomeh: ['noise_off', 'noise_on', 'noise_cost'],
 };
 
-/** «Цвет и слово совпадают: 520 мс» …: the medians over the blocks of each condition; the cost is {X} of the tip. */
+/** «Цвет и слово совпадают: 520 мс» · «Не совпадают: 610 мс» · «Несовпадение замедляет на 90 мс» (conditionNumbers, U-R9). */
 function conditionDetails(exercise: ModuleId, blocks: readonly Read[]): DetailRef[] {
   if (!isCondModule(exercise)) return [];
-  const pair = COND_PAIRS[exercise];
   const [fastId, slowId, costId] = CONDITION_ROWS[exercise];
-  const medianOf = (cond: string): number | null => {
-    const xs = values(blocks.map((r) => num(field(field(r.summary, 'conditions'), cond), 'medianRt')));
-    return xs.length === 0 ? null : whole(median(xs.map(whole)));
-  };
   const out: DetailRef[] = [];
-  const fast = medianOf(pair.fast);
-  const slow = medianOf(pair.slow);
-  const cost = costOf(exercise, blocks);
+  const { fast, slow, cost } = conditionNumbers(exercise, blocks);
   if (fast !== null) out.push(row(fastId, [fast]));
   if (slow !== null) out.push(row(slowId, [slow]));
   if (cost !== null) out.push(row(costId, [cost]));
@@ -793,7 +811,9 @@ function reactionDetails(s: Selection): DetailRef[] {
 function rdoDetails(s: Selection): DetailRef[] {
   const out: DetailRef[] = [];
   const c = countsOf(s.counted);
-  if (c !== null) out.push(row('rdo_hits', [c.hit, c.n]), row('rdo_early', [c.early]), row('rdo_late', [c.timing_late]));
+  // «Рано» is every press before the mark, early presses included (ruling U-R10): «Попал точно» + «Рано» + «Поздно» are the
+  // signals without the misses (no press at all); tip d_early names the early presses only, never more than this row.
+  if (c !== null) out.push(row('rdo_hits', [c.hit, c.n]), row('rdo_early', [c.early + c.false_start]), row('rdo_late', [c.timing_late]));
   const bias = biasOf(s.counted);
   if (bias !== null) out.push(row('rdo_bias', [Math.abs(bias) < BIAS_MS ? 0 : bias]));
   const tolerance = num(s.counted.at(-1)?.params ?? null, 'toleranceMs');
@@ -877,7 +897,9 @@ function runDetails(s: Selection): DetailRef[] {
   return out;
 }
 
+/** The rows of the exercise itself: none when nothing was counted (no rows of zeros on a card without a number). */
 function ownDetails(s: Selection): DetailRef[] {
+  if (s.counted.length === 0) return [];
   if (s.identity === 'long_run') return runDetails(s);
   switch (s.kind) {
     case 'set_correct':
@@ -893,19 +915,17 @@ function ownDetails(s: Selection): DetailRef[] {
   }
 }
 
-const HIGHER_IS_BETTER: ReadonlySet<KeyKind> = new Set<KeyKind>(['memory_percent', 'set_correct']);
-
 /**
  * «Лучший результат» of the variant: the earlier results and this one; a set by its share. The earliest of equal ones;
  * none when the history could not be read or nothing has a number.
  */
 function bestDetail(s: Selection, history: ResultHistory | null, ref: number, refIso: string): DetailRef[] {
-  if (history === null) return [];
-  const earlier = (history.get(historyKey(s)) ?? []).filter((e) => instant(e.at) < ref);
+  if (history === null || Number.isNaN(ref)) return [];
+  const earlier = (history.get(historyKey(s)) ?? []).filter((e) => readableBefore(e.at, ref));
   const candidates = [...earlier, ...(s.value === null ? [] : [{ at: refIso, value: s.value, of: s.of }])];
   const score = (e: { value: number | null; of: number | null }): number | null => {
     if (e.value === null) return null;
-    if (s.kind !== 'set_correct') return HIGHER_IS_BETTER.has(s.kind) ? e.value : -e.value;
+    if (s.kind !== 'set_correct') return higherIsBetter(s.kind) ? e.value : -e.value;
     return e.of === null || e.of <= 0 ? null : e.value / e.of;
   };
   let best: { at: string; value: number; of: number | null; score: number } | null = null;
@@ -941,13 +961,15 @@ export function exerciseOutcome(i: {
   planned?: number | null;
   warmup?: WarmupToday | null;
 }): ExerciseOutcome {
-  const segments = segmentsOf(i.blocks);
+  const segments = segmentsOf(inTimeOrder(i.blocks));
   const [segment] = segments;
   if (segment === undefined || segments.length > 1) {
     throw new RangeError(`exerciseOutcome: the blocks of one segment, got ${String(segments.length)} segments`);
   }
   const s = select(segment);
-  const refIso = Number.isNaN(Date.parse(s.at)) ? i.now.toISOString() : s.at;
+  // Without any readable date the reference stays unreadable: no «обычно», no best, never a throw.
+  const fallback = Number.isNaN(i.now.getTime()) ? s.at : i.now.toISOString();
+  const refIso = Number.isNaN(Date.parse(s.at)) ? fallback : s.at;
   const ref = Date.parse(refIso);
   const history = i.history;
 
@@ -995,21 +1017,28 @@ export function exerciseOutcome(i: {
 
 /**
  * The results of the given sessions by the same function as the card (for Home and «Результаты»): one per segment, in
- * the order asked and then of the blocks, against the history of every block before it. The warm-up has no card, and a
- * session that is not a training or a free one has no results. Without `planned` and the warm-up the detail rows on
- * them are left out; the numbers and verdicts are those the card showed.
+ * the order asked and then of the blocks (sorted by time here), against the history of every block before it. The
+ * warm-up has no card, and a session that is not a training or a free one has no results. Without `planned` and the
+ * warm-up the detail rows on them are left out; the numbers and verdicts are those the card showed. `now`: the
+ * reference for a block whose date cannot be read (default: the session's own start).
  */
-export function sessionOutcomes(blocks: readonly BlockRow[], sessions: readonly SessionRow[], sessionIds: readonly string[]): ExerciseOutcome[] {
+export function sessionOutcomes(
+  blocks: readonly BlockRow[],
+  sessions: readonly SessionRow[],
+  sessionIds: readonly string[],
+  now?: Date,
+): ExerciseOutcome[] {
   const history = buildResultHistory(blocks, sessions);
-  const kinds = new Map(sessions.map((s) => [s.id, s.kind]));
+  const byId = new Map(sessions.map((s) => [s.id, s]));
   const out: ExerciseOutcome[] = [];
   for (const id of sessionIds) {
-    const kind = kinds.get(id);
-    if (kind === undefined || !isCountedSession(kind)) continue;
-    for (const segment of segmentsOf(blocks.filter((b) => b.sessionId === id))) {
+    const session = byId.get(id);
+    if (session === undefined || !isCountedSession(session.kind)) continue;
+    const reference = now ?? new Date(session.startedAt);
+    for (const segment of segmentsOf(inTimeOrder(blocks.filter((b) => b.sessionId === id)))) {
       const first = segment[0] as BlockRow;
       if (classOf(first) === 'warmup') continue;
-      out.push(exerciseOutcome({ blocks: segment, history, now: new Date(first.startedAt) }));
+      out.push(exerciseOutcome({ blocks: segment, history, now: reference }));
     }
   }
   return out;

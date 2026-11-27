@@ -20,13 +20,21 @@ export type KeyKind = 'speed_ms' | 'miss_ms' | 'table_s' | 'memory_percent' | 's
 const DAY_MS = 86_400_000;
 /** From a minute on a time is shown in whole seconds («1 мин 32 с»); below it to a tenth («38,4 с»). */
 const MINUTE_S = 60;
-/** The kinds where more is better; less is better in the others. */
 const HIGHER_IS_BETTER: ReadonlySet<KeyKind> = new Set<KeyKind>(['memory_percent', 'set_correct']);
-/** Shown numbers are whole or tenths: a gap a hair above the tolerance in floating point is the tolerance. */
-const EPS = 1e-9;
 
-/** Rounded to a whole number; never -0. */
-const whole = (x: number): number => Math.round(x) + 0;
+/** More is better for positions right and tasks right; less is better for times and misses. */
+export function higherIsBetter(kind: KeyKind): boolean {
+  return HIGHER_IS_BETTER.has(kind);
+}
+
+/**
+ * Shown numbers are whole or tenths and levels move in halves: a difference a hair off in floating point is the exact
+ * one when it is compared within EPS.
+ */
+export const EPS = 1e-9;
+
+/** Rounded to a whole number (half up); never -0. */
+export const whole = (x: number): number => Math.round(x) + 0;
 /** Rounded to a tenth as a fixed one-decimal text shows it. */
 const tenth = (x: number): number => Number(x.toFixed(1)) + 0;
 
@@ -78,7 +86,7 @@ export function verdictOf(kind: KeyKind, value: number, usual: number | null, n?
   if (usual === null) return 'first';
   const v = shownValue(kind, value);
   const u = shownValue(kind, usual);
-  const gain = HIGHER_IS_BETTER.has(kind) ? v - u : u - v;
+  const gain = higherIsBetter(kind) ? v - u : u - v;
   if (Math.abs(gain) <= toleranceOf(kind, u, n) + EPS) return 'usual';
   return gain > 0 ? 'better' : 'worse';
 }
