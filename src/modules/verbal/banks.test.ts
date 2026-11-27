@@ -239,7 +239,12 @@ describe('lint 4: alphabet and length', () => {
     expect(lintAdded('antonyms', { ...ANTONYM, why: 'Громкий звук слышно издалека. Тихий — едва.' })).toEqual(['антонимы №100 (линт 4): пояснение — больше одного предложения']);
     expect(lintAdded('knowledge', { ...FACT, why: 'Сутки — день и ночь! Это 24 часа.' })).toEqual(['общие вопросы №100 (линт 4): пояснение — больше одного предложения']);
     expect(lintAdded('wordPairs', { ...PAIR, why: 'Это синонимы? Да, по смыслу.' })).toEqual(['пары слов №100 (линт 4): пояснение — больше одного предложения']);
+    const second = ['Громкий слышно издалека… Тихий — едва.', 'Громкий слышно издалека. «Тихий» — едва.', 'Громкий слышно издалека. — Тихий едва.', 'Громкий слышно издалека.Тихий — едва.'];
+    for (const why of second) expect(lintAdded('antonyms', { ...ANTONYM, why })).toEqual(['антонимы №100 (линт 4): пояснение — больше одного предложения']);
     expect(lintAdded('antonyms', { ...ANTONYM, why: 'Громкий звук слышно издалека, тихий — едва. ' })).toEqual([]);
+    expect(lintAdded('antonyms', { ...ANTONYM, why: 'Слово «тихий» — противоположность громкому.' })).toEqual([]);
+    expect(lintAdded('antonyms', { ...ANTONYM, why: 'Тихий звук едва слышен, т. е. он противоположен громкому.' })).toEqual([]);
+    expect(lintAdded('antonyms', { ...ANTONYM, why: 'Громкий звук слышно издалека, а тихий… едва.' })).toEqual([]);
   });
 
   it('an empty and a too long explanation; Latin letters in it', () => {

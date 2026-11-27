@@ -57,7 +57,8 @@ class Linter {
     this.ids.add(r.id);
     if (r.why.trim() === '') this.say(r.id, 4, 'пустое пояснение');
     if (r.why.length > MAX_WHY) this.say(r.id, 4, `пояснение длиннее ${String(MAX_WHY)} знаков`);
-    if (/[.!?] \p{Lu}/u.test(r.why)) this.say(r.id, 4, 'пояснение — больше одного предложения');
+    // A second sentence: «.», «!», «?» or «…», spaces, maybe an opening quote or a dash, then a capital letter (L-R13).
+    if (/[.!?…]\s*[«„"—–-]?\s*\p{Lu}/u.test(r.why)) this.say(r.id, 4, 'пояснение — больше одного предложения');
     this.text(r.id, r.why, letters);
   }
 
