@@ -97,13 +97,20 @@ class Sheet {
 /**
  * Long multiplication (§2.5): the factors in rows 0–1 right-aligned as integers, «×» in column 0 of row 1, a rule; a
  * partial product for each nonzero digit of the second factor, right to left, shifted by the digit's place; «+» in
- * column 0 of the second partial product (drawn half a cell up, between the first two), a rule, the total. A single
- * partial product is the total itself. Zeros of the second factor — inside or at its end — get no row; the total is
- * written in full, with its leading and trailing zeros («0,30»).
+ * column 0 of the second partial product (drawn half a cell up, between the first two; L-R24), a rule, the total. A
+ * single partial product is the total itself. A zero inside the second factor gets no row; the total is written in
+ * full, with its leading and trailing zeros («0,30»).
+ *
+ * A factor whose digits end in 0 (250, 2,50) is a RangeError (L-R24): at school such a factor is written with its zeros
+ * moved out to the right, multiplied without them and the zeros added to the total — another layout, and the kinds of
+ * §2.8 never produce such a factor.
  */
 export function longMultiplication(a: Dec, b: Dec): ColumnLayout {
   checkDec(a, 'longMultiplication');
   checkDec(b, 'longMultiplication');
+  if (a.digits % 10 === 0 || b.digits % 10 === 0) {
+    throw new RangeError(`longMultiplication: ${String(a.digits)} × ${String(b.digits)} — a factor ends in 0`);
+  }
   const first = BigInt(a.digits);
   const places = a.scale + b.scale;
   const top = written(first, a.scale);
@@ -170,7 +177,8 @@ function limitOf(places: number | null): Limit | null {
  * Long division «уголком» (§2.5). A divisor with k places first moves the comma in both numbers k places right (a note
  * says so; the layout shows the moved numbers). Row 0: column 0 empty (the place of a minus), the dividend from column
  * 1, the corner, the divisor; row 1 to the right: the quotient under the divisor, a rule between them. Under the
- * dividend: each subtrahend under its partial dividend, the minus left of it, a rule as wide as the partial dividend,
+ * dividend: each subtrahend under its partial dividend, the minus one column left of the partial dividend (the first
+ * step: column 0, left of the dividend — never under a digit; L-R24), a rule as wide as the partial dividend,
  * then the remainder with the digits brought down. A partial dividend below the divisor puts 0 into the quotient and
  * takes the next digit into the same row. With the integer part of the dividend below the divisor the quotient starts
  * with «0,», and the first partial dividend takes the dividend's fraction digits or zeros written after its comma in
@@ -247,7 +255,8 @@ export function longDivision(dividend: Dec, divisor: Dec, o: { places: number | 
     const minuend = String(s.minuend);
     const sub = String(s.sub);
     if (i > 0) sheet.number(2 * i, right, minuend, 'work');
-    sheet.put(2 * i + 1, right - sub.length, MINUS, 'sign');
+    // Left of the partial dividend, so drawn half a cell up it never stands under one of its digits (L-R24).
+    sheet.put(2 * i + 1, i === 0 ? 0 : right - minuend.length, MINUS, 'sign');
     sheet.number(2 * i + 1, right, sub, 'work');
     sheet.rule(2 * i + 1, right - minuend.length + 1, right);
   });

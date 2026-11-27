@@ -45,7 +45,7 @@ export default function ColumnWork({ layout }: { layout: ColumnLayout }) {
         height={height}
         style={{ display: 'block', maxWidth: '100%', height: 'auto' }}
       >
-        <g textAnchor="middle" fill="currentColor" style={{ fontFamily: FONT, fontSize: '20px', fontWeight: 500 }}>
+        <g textAnchor="middle" fill="currentColor" style={{ fontFamily: FONT, fontSize: '20px', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
           {layout.cells.map((c) => (
             <text
               key={`${String(c.row)}:${String(c.col)}`}

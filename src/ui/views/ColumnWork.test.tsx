@@ -93,13 +93,14 @@ describe('ColumnWork', () => {
     }
   });
 
-  it('role="img" named by the kind of the layout; the drawing is in the mono font, in the colour of the text', () => {
+  it('role="img" named by the kind of the layout; the drawing is in the mono font with even figures, in the colour of the text', () => {
     draw(DIVISION);
     expect(screen.getByRole('img', { name: 'Запись в столбик: деление' })).toBeTruthy();
     const { svg, figure } = draw(MULTIPLICATION);
     expect(screen.getByRole('img', { name: 'Запись в столбик: умножение' })).toBe(svg);
     const font = svg.querySelector('g[text-anchor="middle"]');
     expect(font?.getAttribute('style')).toContain('var(--font-mono');
+    expect(font?.getAttribute('style')).toContain('font-variant-numeric: tabular-nums');
     expect(font?.getAttribute('fill')).toBe('currentColor');
     expect(figure.getAttribute('style')).toContain('var(--text, #18243C)');
   });

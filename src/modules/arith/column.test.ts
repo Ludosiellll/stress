@@ -84,6 +84,8 @@ function checkGrid(l: ColumnLayout): void {
   expect(Math.max(...l.cells.map((c) => c.row))).toBe(l.rows - 1);
   expect(Math.max(...l.cells.map((c) => c.col))).toBe(l.cols - 1);
   expect(l.notes.length).toBeLessThanOrEqual(2);
+  // A sign is drawn half a cell up: no digit of the row above stands in its column (L-R24).
+  for (const s of l.cells.filter((c) => c.role === 'sign')) expect(l.cells.some((c) => c.row === s.row - 1 && c.col === s.col)).toBe(false);
 }
 
 /** A number as written by hand: no leading zeros but a single 0 before the comma. */
@@ -218,8 +220,6 @@ function checkDivision(dividend: Dec, divisor: Dec, places: number | null): Colu
     const sub = readNumber(subCells);
     expect(subCells.every((c) => c.role === 'work')).toBe(true);
     expect(sub.int).toBe((nonzero[i] ?? -1n) * d);
-    // The minus: in the subtrahend's row, in the column left of its first digit.
-    expect(rowCells(l, row, (c) => c.role === 'sign')).toEqual([{ row, col: sub.left - 1, ch: MINUS, role: 'sign', comma: false }]);
     const rules = l.rules.filter((r) => r.row === row);
     expect(rules).toHaveLength(1);
     const rule = rules[0] ?? { row, colFrom: -1, colTo: -1 };
@@ -234,6 +234,11 @@ function checkDivision(dividend: Dec, divisor: Dec, places: number | null): Colu
     expect([minuend.left, minuend.right]).toEqual([rule.colFrom, rule.colTo]);
     expect(minuend.text[0]).not.toBe('0');
     if (i > 0) expect(minuendCells.every((c) => c.role === 'work')).toBe(true);
+    // The minus: in the subtrahend's row, one column left of the partial dividend — the first step in column 0, left of
+    // the dividend (L-R24); so it is left of both numbers.
+    const minus = i === 0 ? 0 : minuend.left - 1;
+    expect(rowCells(l, row, (c) => c.role === 'sign')).toEqual([{ row, col: minus, ch: MINUS, role: 'sign', comma: false }]);
+    expect(minus < minuend.left && minus < sub.left).toBe(true);
     const rest = minuend.int - sub.int;
     expect(rest >= 0n && rest < d).toBe(true);
     // The next row: the remainder with the digits brought down beside it.
@@ -287,14 +292,14 @@ function normal(digits: number, scale: number): Dec {
 const int = (min: number, max: number) => fc.integer({ min, max });
 const notTen = (min: number, max: number) => int(min, max).filter((x) => x % 10 !== 0);
 
-/** Factors of `w_mul` and `w_muldec` (§2.8); integer factors may end in 0 here — trailing zeros are ordinary digits. */
+/** Factors of `w_mul` and `w_muldec` (§2.8): none ends in a zero digit. */
 const mulFactors: fc.Arbitrary<[Dec, Dec]> = fc.oneof(
-  fc.tuple(int(12, 99), int(3, 9)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
-  fc.tuple(int(101, 999), int(3, 9)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
-  fc.tuple(int(12, 99), int(12, 99)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
-  fc.tuple(int(101, 999), int(12, 99)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
-  fc.tuple(int(1001, 9999), int(12, 99)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
-  fc.tuple(int(101, 999), int(101, 999)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
+  fc.tuple(notTen(12, 99), int(3, 9)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
+  fc.tuple(notTen(101, 999), int(3, 9)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
+  fc.tuple(notTen(12, 99), notTen(12, 99)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
+  fc.tuple(notTen(101, 999), notTen(12, 99)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
+  fc.tuple(notTen(1001, 9999), notTen(12, 99)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
+  fc.tuple(notTen(101, 999), notTen(101, 999)).map(([a, b]): [Dec, Dec] => [dec(a), dec(b)]),
   fc.tuple(notTen(101, 999), int(1, 2), int(2, 9)).map(([x, k, b]): [Dec, Dec] => [dec(x, k), dec(b)]),
   fc.tuple(notTen(101, 999), notTen(11, 49)).map(([x, b]): [Dec, Dec] => [dec(x, 2), dec(b)]),
   fc
@@ -391,19 +396,22 @@ describe('longMultiplication', () => {
     ]);
   });
 
-  it('a factor ending in zeros: the zeros are ordinary digits — no row for them, written in the total', () => {
-    expect(sketch(checkMultiplication(dec(406), dec(370)))).toEqual([
-      '        4 0 6',
-      '×       3 7 0',
-      '  ────────────',
-      '    2 8 4 2',
-      '+ 1 2 1 8',
-      '  ────────────',
-      '  1 5 0 2 2 0',
-    ]);
-    // One partial product, shifted: it is the total, with its 0 written.
-    expect(sketch(checkMultiplication(dec(67), dec(30)))).toEqual(['      6 7', '×     3 0', '  ────────', '  2 0 1 0']);
-    expect(sketch(checkMultiplication(dec(120), dec(3)))).toEqual(['  1 2 0', '×     3', '  ──────', '  3 6 0']);
+  it('a factor ending in a zero digit is refused: at school its zeros go to the right, §2.8 never gives one (L-R24)', () => {
+    for (const [a, b] of [
+      [dec(406), dec(370)],
+      [dec(67), dec(30)],
+      [dec(120), dec(3)],
+      [dec(250), dec(40)],
+      [dec(1200), dec(30)],
+      [dec(250, 2), dec(3)],
+      [dec(736, 2), dec(30, 1)],
+    ] as const) {
+      expect(() => longMultiplication(a, b)).toThrow(RangeError);
+      expect(() => longMultiplication(b, a)).toThrow(RangeError);
+    }
+    // A zero inside a factor, or before its comma, is fine.
+    expect(() => longMultiplication(dec(406), dec(305))).not.toThrow();
+    expect(() => longMultiplication(dec(5, 2), dec(3))).not.toThrow();
   });
 
   it('leading and trailing zeros of the total are written as by hand: 0,15 × 2 = 0,30; 0,12 × 0,13 = 0,0156', () => {
@@ -508,10 +516,52 @@ describe('longDivision', () => {
     expect(sketch(checkDivision(dec(24, 2), dec(8), null))).toEqual([
       '  0,2 4│8',
       '       │──────',
-      '  − 2 4│0,0 3',
+      '−   2 4│0,0 3',
       '    ────',
       '      0',
     ]);
+  });
+
+  it('the minus stands left of the partial dividend, never under its digit: 1000 : 8, 100 : 4, 0,24 : 8, 1 : 7', () => {
+    expect(sketch(checkDivision(dec(1000), dec(8), null))).toEqual([
+      '  1 0 0 0│8',
+      '         │──────',
+      '−   8    │1 2 5',
+      '  ────',
+      '    2 0',
+      '  − 1 6',
+      '    ────',
+      '      4 0',
+      '    − 4 0',
+      '      ────',
+      '        0',
+    ]);
+    expect(sketch(checkDivision(dec(100), dec(4), null))).toEqual([
+      '  1 0 0│4',
+      '       │────',
+      '−   8  │2 5',
+      '  ────',
+      '    2 0',
+      '  − 2 0',
+      '    ────',
+      '      0',
+    ]);
+    expect(sketch(checkDivision(dec(24, 2), dec(8), null))[2]).toBe('−   2 4│0,0 3');
+    const l = checkDivision(dec(1), dec(7), 2);
+    expect(sketch(l)).toEqual([
+      '  1,0│7',
+      '     │────────',
+      '−   7│0,1 4 2',
+      '  ────',
+      '    3 0',
+      '  − 2 8',
+      '    ────',
+      '      2 0',
+      '    − 1 4',
+      '      ────',
+      '        6',
+    ]);
+    expect(l.notes).toEqual(['Следующая цифра — 2: округляем до сотых — 0,14.']);
   });
 
   it('1,26 : 0,035 = 36: the comma moves in both numbers, the layout shows 1260 : 35', () => {
@@ -600,7 +650,7 @@ describe('longDivision', () => {
       '− 8│2,2 5',
       '  ──',
       '  1 0',
-      '  − 8',
+      '−   8',
       '  ────',
       '    2 0',
       '  − 2 0',
