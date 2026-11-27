@@ -1,8 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { createRng } from '../../engine/rng';
 import { ALL_PATTERN_IDS, LESSON_IDS, LOGIC_EXERCISE_IDS, PATTERN_IDS, patternOwner, type PatternId } from '../../engine/types';
+import { DEFS as MENTAL } from '../arith/mental';
+import { DEFS as WRITTEN } from '../arith/written';
+import { DEFS as PAIRS } from '../details/pairs';
+import { DEFS as SYLLOGISMS } from '../logic/syllogism';
 import { ALL_FAMILIES } from '../numseries/families';
-import { PATTERNS, patternsOf } from './registry';
+import { DEFS as REPLACE } from '../numseries/replace';
+import { DEFS as PERCENT } from '../percent/basic';
+import { DEFS as FRACTIONS } from '../percent/fractions';
+import { DEFS as PERCENT_PRICE } from '../percent/price';
+import { DEFS as PROPORTION } from '../percent/proportion';
+import { DEFS as AGE } from '../problems/age';
+import { DEFS as AVERAGE } from '../problems/average';
+import { DEFS as MIXTURE } from '../problems/mixture';
+import { DEFS as MOTION } from '../problems/motion';
+import { DEFS as PARTS } from '../problems/parts';
+import { DEFS as PROFIT } from '../problems/price';
+import { DEFS as TWO_CONDITIONS } from '../problems/twocond';
+import { DEFS as UNITS } from '../problems/units';
+import { DEFS as WORK } from '../problems/work';
+import { DEFS as BANKS } from '../verbal/patterns';
+import { PATTERNS, definitionOf, patternsOf } from './registry';
 import { isStub, stubPattern } from './stub';
 import type { PatternDef } from './types';
 
@@ -43,6 +62,19 @@ describe('PATTERNS', () => {
   it('holds the 58 patterns: all but the 14 number-series families', () => {
     expect(TASK_PATTERNS).toHaveLength(58);
     expect(Object.keys(PATTERNS).sort()).toEqual([...TASK_PATTERNS].sort());
+  });
+
+  it('takes each id from exactly one pattern file: the 19 files define disjoint key sets, 58 keys in all', () => {
+    const files: readonly object[] = [
+      MENTAL, WRITTEN, PERCENT, PERCENT_PRICE, FRACTIONS, PROPORTION, PROFIT, MOTION, WORK, PARTS,
+      AGE, AVERAGE, MIXTURE, UNITS, TWO_CONDITIONS, REPLACE, PAIRS, SYLLOGISMS, BANKS,
+    ];
+    const keys = files.flatMap((defs) => Object.keys(defs));
+    expect(files).toHaveLength(19);
+    // A file that defined another file's id would silently override it in the spread of PATTERNS.
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys).toHaveLength(58);
+    expect([...keys].sort()).toEqual([...TASK_PATTERNS].sort());
   });
 
   it('keys each definition by its id, owned by the exercise of its pattern', () => {
@@ -99,6 +131,13 @@ describe('PATTERNS', () => {
     ]);
     expect(definitionProblems({ ...good, id: 'k_fact' })).toEqual(['k_fact: tipName and advice must be empty']);
     expect(definitionProblems({ ...good, lesson: 'chains' as unknown as PatternDef['lesson'] })).toEqual(['p_reverse: unknown lesson']);
+  });
+});
+
+describe('definitionOf', () => {
+  it('gives the registry definition of a pattern, read when called; none for a number-series family', () => {
+    for (const p of TASK_PATTERNS) expect(definitionOf(p)).toBe(PATTERNS[p as keyof typeof PATTERNS]);
+    for (const f of ALL_FAMILIES) expect(definitionOf(f)).toBeUndefined();
   });
 });
 

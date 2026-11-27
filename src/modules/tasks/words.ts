@@ -48,7 +48,10 @@ export const UNITS: Readonly<Record<UnitKey, Noun>> = {
   piece: { one: 'штука', few: 'штуки', many: 'штук' },
 };
 
-/** The exact value of a number by its shortest decimal notation (1.5 → 3/2); RangeError when it has none within 15 places. */
+/**
+ * The exact value of a number by its shortest decimal notation (1.5 → 3/2). RangeError when that notation has an
+ * exponent (1e-7) or is not digits / 10^k with both safe integers (more than 15 places, or too many digits).
+ */
 function exactOf(n: number): Rational {
   const m = /^(-?\d+)(?:\.(\d+))?$/.exec(String(n));
   if (m === null) throw new RangeError(`count: ${String(n)} has no short decimal notation`);

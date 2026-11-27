@@ -5,7 +5,7 @@ import { selectCandidate as seriesSelectCandidate } from '../numseries/generate'
 import { numberAnswer, textPrompt } from './draft';
 import { rat } from './rational';
 import { PATTERNS } from './registry';
-import { TASK_WINDOW, generateFrom, generateTask, selectCandidate } from './select';
+import { D_TOLERANCE, TASK_WINDOW, generateFrom, generateTask, selectCandidate } from './select';
 import type { PatternDef, TaskDraft, TaskItem } from './types';
 
 const RUNS = { numRuns: 1000 };
@@ -96,6 +96,7 @@ describe('selectCandidate', () => {
   });
 
   it('keeps the 0.3.0 default window of 150 either side', () => {
+    expect(D_TOLERANCE).toBe(150);
     const d = [1300, 1151, 1150];
     expect(selectCandidate((i) => ({ attempt: i, difficulty: d[i] ?? 1000 }), 1000)).toEqual({ attempt: 2, difficulty: 1150 });
   });

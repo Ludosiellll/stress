@@ -5,7 +5,7 @@
  */
 import { createRng, deriveSeed } from '../../engine/rng';
 import type { PatternId } from '../../engine/types';
-import { PATTERNS } from './registry';
+import { definitionOf } from './registry';
 import type { PatternDef, TaskItem } from './types';
 
 /** Which candidates selectCandidate takes at once: D from targetD − below to targetD + above. */
@@ -15,7 +15,7 @@ export interface DWindow {
 }
 
 /** A candidate this close to the target difficulty is taken at once (the default window of number series). */
-const D_TOLERANCE = 150;
+export const D_TOLERANCE = 150;
 const ANY_NEAR: DWindow = { below: D_TOLERANCE, above: D_TOLERANCE };
 const PREFERRED_ATTEMPTS = 200;
 const MAX_ATTEMPTS = 2000;
@@ -85,14 +85,12 @@ export function generateFrom(def: PatternDef, seed: number, targetD: number): Ta
   };
 }
 
-const DEFINITIONS: Readonly<Partial<Record<PatternId, PatternDef>>> = PATTERNS;
-
 /**
  * generateFrom(PATTERNS[pattern], seed, targetD). Only generators have tasks here (Р9): a number-series family
- * (seriesTask) and a bank pattern (bankTask) are a RangeError.
+ * (seriesTask) and a bank pattern (bankTask) are a RangeError. The registry is read on the call, not at load time.
  */
 export function generateTask(pattern: PatternId, seed: number, targetD: number): TaskItem {
-  const def = DEFINITIONS[pattern];
+  const def = definitionOf(pattern);
   if (def === undefined) throw new RangeError(`${pattern}: a number-series family; seriesTask builds its tasks`);
   return generateFrom(def, seed, targetD);
 }

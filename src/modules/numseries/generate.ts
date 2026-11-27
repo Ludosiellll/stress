@@ -2,7 +2,7 @@ import { SERIES_FORMS, diagnosticSeriesSchedule, diagnosticSeriesSeed, seriesFor
 import { R0, familyWeights, pickWeighted, targetDifficulty } from '../../engine/elo';
 import { itemTimeLimit, structTarget } from '../../engine/itemLimit';
 import { createRng, deriveSeed, type Rng } from '../../engine/rng';
-import { selectCandidate, type DWindow } from '../tasks/select';
+import { D_TOLERANCE, selectCandidate, type DWindow } from '../tasks/select';
 import { fitPredictions, isUnique } from './check';
 import { HELD_OUT_FAMILIES, MIN_TERMS, TRAINING_FAMILIES, fitFamily, generateTerms, structDifficulty, type FamilyId } from './families';
 
@@ -54,8 +54,6 @@ const WINDOW_TERMS = 4;
 const MAX_ABS_TERM = 100000;
 /** Constant and 2-cycle series are unique but trivial (R13). */
 const MIN_DISTINCT_VALUES = 3;
-/** A candidate this close to the target difficulty is taken at once. */
-const D_TOLERANCE = 150;
 
 /**
  * A training item is taken at most 25 above its structural target (F12): its limit follows its own D_struct, and each 25

@@ -51,13 +51,20 @@ export const PATTERNS: Readonly<Record<TaskPatternId, PatternDef>> = {
   ...BANKS,
 };
 
-const DEFINITIONS: Readonly<Partial<Record<PatternId, PatternDef>>> = PATTERNS;
+/**
+ * The definition of a pattern; undefined for a number-series family. It reads PATTERNS when called, never at load time,
+ * so a module that imports the registry inside an import cycle does not see it half-built.
+ */
+export function definitionOf(pattern: PatternId): PatternDef | undefined {
+  const definitions: Readonly<Partial<Record<PatternId, PatternDef>>> = PATTERNS;
+  return definitions[pattern];
+}
 
 /** The definitions of an exercise in the order of PATTERN_IDS; of 'numseries' only s_replace (the families have none). */
 export function patternsOf(exercise: LogicExerciseId | 'mock'): readonly PatternDef[] {
   const ids: readonly PatternId[] = PATTERN_IDS[exercise];
   return ids.flatMap((p) => {
-    const def = DEFINITIONS[p];
+    const def = definitionOf(p);
     return def === undefined ? [] : [def];
   });
 }
