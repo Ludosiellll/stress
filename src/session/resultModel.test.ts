@@ -793,6 +793,28 @@ describe('«Подробнее» (spec §7.6): a row only with a value', () => {
     expect(detailIds(outcome([partial]))).toEqual(['run_signals', 'run_errors', 'run_early', 'best']);
   });
 
+  it('a long run of «Поймай момент» shows «Перекос» too, 0 below 15 ms (ruling U-R23)', () => {
+    const run = (signed: number): BlockRow =>
+      rdo(30, signed, {}, { flags: ['test_format'], summaryJson: JSON.stringify({ n: 20, counts: { ...COUNTS, hit: 18, false_start: 2 }, meanAbsErrorMs: 30, meanSignedErrorMs: signed, testFormat: { mean: 30, sd: 20, errors: 0, falseStarts: 2, thirds: [28, 30, 32] } }) });
+    expect(outcome([run(-9)]).details).toEqual([
+      { id: 'run_signals', nums: [20], text: null, at: null },
+      { id: 'run_errors', nums: [0], text: null, at: null },
+      { id: 'run_early', nums: [2], text: null, at: null },
+      { id: 'run_thirds', nums: [28, 30, 32], text: null, at: null },
+      { id: 'rdo_bias', nums: [0], text: null, at: null },
+      { id: 'best', nums: [30], text: null, at: t(20, nextId) },
+    ]);
+    expect(detail(outcome([run(21)]), 'rdo_bias')?.nums).toEqual([21]);
+    expect(detailIds(outcome([longRun('szmr', 352)]))).not.toContain('rdo_bias');
+  });
+
+  it('nothing counted: no «Лучший результат» row, even with a history (ruling U-R23)', () => {
+    const history = historyOf([[1, reaction('szmr', { medianRt: 300 })]]);
+    const o = outcome([reaction('szmr', { medianRt: 280 }, { flags: ['timing_unreliable'] }), discarded('szmr')], history);
+    expect(o.key).toBeNull();
+    expect(detailIds(o)).not.toContain('best');
+  });
+
   it('the best: a set by its share, the earliest of equal ones; this result when it is the best', () => {
     const history = historyOf([
       [1, series([...rightItems(9), { given: 1 }], 9)],

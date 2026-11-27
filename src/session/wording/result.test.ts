@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NBSP } from '../../engine/text';
 import type { DetailId, DetailRef, ExerciseOutcome, FlagId, ResultFlag, TipId, TipRef } from '../resultModel';
-import { resultCard, timeText, verdictWord, warmupLine } from './result';
+import { resultCard, shownBandLabel, timeText, verdictWord, warmupLine } from './result';
 
 /** Expected strings: «~» stands for the no-break space between a number and its unit. */
 const nb = (s: string): string => s.replaceAll('~', NBSP);
@@ -26,6 +26,9 @@ function outcome(over: Partial<ExerciseOutcome> = {}): ExerciseOutcome {
 }
 
 const d = (id: DetailId, nums: readonly number[], text: string | null = null, at: string | null = null): DetailRef => ({ id, nums, text, at });
+/** The day the cards are shown: «Лучший результат» is dated against it. */
+const TODAY = new Date('2026-11-20T12:00:00.000Z');
+const view = (o: ExerciseOutcome): ReturnType<typeof resultCard> => resultCard(o, TODAY);
 const pair = (label: string, value: string): { label: string; value: string } => ({ label, value: nb(value) });
 
 describe('timeText (spec §7.2, «Запись времени»)', () => {
@@ -58,23 +61,23 @@ describe('verdictWord (spec §7.2)', () => {
 
 describe('the title (spec §7.2, the table of identities)', () => {
   it('the plain name; a long run and a boosted exercise name it in lower case', () => {
-    expect(resultCard(outcome()).title).toBe('Реакция с выбором');
-    expect(resultCard(outcome({ exercise: 'pzmr', identity: 'long_run' })).title).toBe('Длинная серия: простая реакция');
-    expect(resultCard(outcome({ exercise: 'gonogo', identity: 'boosted' })).title).toBe('Усиленное: нажать или удержаться');
-    expect(resultCard(outcome({ exercise: 'gorbov', identity: 'boosted' })).title).toBe('Усиленное: красно-чёрная таблица');
-    expect(resultCard(outcome({ exercise: 'numseries', identity: 'set', world: 'paper' })).title).toBe('Числовые ряды');
-    expect(resultCard(outcome({ exercise: 'pzmr', identity: 'warmup' })).title).toBe('Разминка');
+    expect(view(outcome()).title).toBe('Реакция с выбором');
+    expect(view(outcome({ exercise: 'pzmr', identity: 'long_run' })).title).toBe('Длинная серия: простая реакция');
+    expect(view(outcome({ exercise: 'gonogo', identity: 'boosted' })).title).toBe('Усиленное: нажать или удержаться');
+    expect(view(outcome({ exercise: 'gorbov', identity: 'boosted' })).title).toBe('Усиленное: красно-чёрная таблица');
+    expect(view(outcome({ exercise: 'numseries', identity: 'set', world: 'paper' })).title).toBe('Числовые ряды');
+    expect(view(outcome({ exercise: 'pzmr', identity: 'warmup' })).title).toBe('Разминка');
   });
 
   it('the world comes from the outcome; mistakes stay empty until the sets come (I2a1)', () => {
-    expect(resultCard(outcome()).world).toBe('device');
-    expect(resultCard(outcome({ exercise: 'numseries', identity: 'set', world: 'paper' })).world).toBe('paper');
-    expect(resultCard(outcome()).mistakes).toEqual([]);
+    expect(view(outcome()).world).toBe('device');
+    expect(view(outcome({ exercise: 'numseries', identity: 'set', world: 'paper' })).world).toBe('paper');
+    expect(view(outcome()).mistakes).toEqual([]);
   });
 });
 
 describe('the key line (spec §7.2, column «Строка на карточке»)', () => {
-  const line = (over: Partial<ExerciseOutcome>): string | null => resultCard(outcome(over)).keyLine;
+  const line = (over: Partial<ExerciseOutcome>): string | null => view(outcome(over)).keyLine;
 
   it('the six reaction exercises, a long run, a boosted one: «286 мс · обычно 301 мс»', () => {
     expect(line({})).toBe(nb('286~мс · обычно 301~мс'));
@@ -116,7 +119,7 @@ describe('the key line (spec §7.2, column «Строка на карточке�
   });
 
   it('no counted block: no number, no verdict («Без оценки»), no rows; the flag and the difficulty stay', () => {
-    const card = resultCard(
+    const card = view(
       outcome({ key: null, usual: null, verdict: null, tip: null, difficulty: { change: 'easier', reason: null }, flags: [{ id: 'unreliable_all' }], details: [] }),
     );
     expect(card).toEqual({
@@ -134,14 +137,14 @@ describe('the key line (spec §7.2, column «Строка на карточке�
   });
 
   it('a number without a verdict (the history could not be read): the number alone and «Без оценки»', () => {
-    const card = resultCard(outcome({ usual: null, verdict: null }));
+    const card = view(outcome({ usual: null, verdict: null }));
     expect(card.keyLine).toBe(nb('286~мс'));
     expect(card.verdictText).toBe('Без оценки');
   });
 
   it('the verdict text is verdictWord of the verdict', () => {
-    expect(resultCard(outcome({ verdict: 'worse', usual: 260 })).verdictText).toBe('Слабее обычного');
-    expect(resultCard(outcome({ verdict: 'first', usual: null })).verdictText).toBe('Первый результат');
+    expect(view(outcome({ verdict: 'worse', usual: 260 })).verdictText).toBe('Слабее обычного');
+    expect(view(outcome({ verdict: 'first', usual: null })).verdictText).toBe('Первый результат');
   });
 });
 
@@ -195,11 +198,11 @@ const TIPS: Readonly<Record<TipId, readonly [TipRef, string]>> = {
 
 describe('the tip (spec §7.4)', () => {
   it.each(Object.entries(TIPS))('%s', (_id, [ref, text]) => {
-    expect(resultCard(outcome({ tip: ref })).tip).toBe(nb(text));
+    expect(view(outcome({ tip: ref })).tip).toBe(nb(text));
   });
 
   it('{N} {раз} and {N} {заданий} by plural: «1 раз», «2 раза», «5 раз»', () => {
-    const tip = (ref: TipRef): string | null => resultCard(outcome({ tip: ref })).tip;
+    const tip = (ref: TipRef): string | null => view(outcome({ tip: ref })).tip;
     expect(tip({ id: 'r_missed', n: 3 })).toBe('3 раза не успел нажать. Смотри в центр экрана и держи палец на клавише.');
     expect(tip({ id: 'r_missed', n: 11 })).toBe('11 раз не успел нажать. Смотри в центр экрана и держи палец на клавише.');
     expect(tip({ id: 's_timeouts', n: 1 })).toBe('1 задание не успел. Сначала точность — скорость придёт сама.');
@@ -207,12 +210,12 @@ describe('the tip (spec §7.4)', () => {
   });
 
   it('no tip without a counted block', () => {
-    expect(resultCard(outcome({ tip: null })).tip).toBeNull();
+    expect(view(outcome({ tip: null })).tip).toBeNull();
   });
 });
 
 describe('the difficulty (spec §7.5)', () => {
-  const text = (difficulty: ExerciseOutcome['difficulty']): string | null => resultCard(outcome({ difficulty })).difficulty;
+  const text = (difficulty: ExerciseOutcome['difficulty']): string | null => view(outcome({ difficulty })).difficulty;
 
   it('the three texts', () => {
     expect(text({ change: 'harder', reason: null })).toBe('Дальше будет чуть сложнее.');
@@ -250,19 +253,20 @@ const FLAGS: Readonly<Record<FlagId, readonly [ResultFlag, string]>> = {
 
 describe('the flag (spec §7.7)', () => {
   it.each(Object.entries(FLAGS))('%s', (_id, [flag, text]) => {
-    expect(resultCard(outcome({ flags: [flag] })).flag).toBe(text);
+    expect(view(outcome({ flags: [flag] })).flag).toBe(text);
   });
 
   it('several interrupted parts; a long run without a stored count of signals', () => {
-    expect(resultCard(outcome({ flags: [{ id: 'interrupted', n: 2 }] })).flag).toBe('Несколько частей были прерваны и считаются неудачными.');
-    expect(resultCard(outcome({ flags: [{ id: 'long_run', n: 21 }] })).flag).toBe('Это длинная серия: 21 сигнал подряд, как на отборе. На сложность она не влияет.');
-    expect(resultCard(outcome({ flags: [{ id: 'long_run' }] })).flag).toBe('Это длинная серия, как на отборе. На сложность она не влияет.');
+    expect(view(outcome({ flags: [{ id: 'interrupted', n: 2 }] })).flag).toBe('Несколько частей были прерваны и считаются неудачными.');
+    expect(view(outcome({ flags: [{ id: 'long_run', n: 21 }] })).flag).toBe('Это длинная серия: 21 сигнал подряд, как на отборе. На сложность она не влияет.');
+    expect(view(outcome({ flags: [{ id: 'long_run' }] })).flag).toBe('Это длинная серия, как на отборе. На сложность она не влияет.');
   });
 
   it('the card shows the first flag; the others go to «Подробнее» as rows without a label, after the rows', () => {
-    const card = resultCard(outcome({ flags: [{ id: 'interrupted', n: 1 }, { id: 'fatigue' }, { id: 'calibration' }], details: [d('signals', [60])] }));
+    const card = view(outcome({ flags: [{ id: 'interrupted', n: 1 }, { id: 'fatigue' }, { id: 'calibration' }], details: [d('signals', [60])] }));
     expect(card.flag).toBe('Одна часть была прервана и считается неудачной.');
     expect(card.details).toEqual([
+      pair('Скорость', '286~мс'),
       pair('Сигналов', '60'),
       pair('', 'Похоже на усталость — последние части на сложность не влияют.'),
       pair('', 'Первые тренировки: сложность подбирается и меняется быстро.'),
@@ -270,7 +274,7 @@ describe('the flag (spec §7.7)', () => {
   });
 
   it('no flag: null', () => {
-    expect(resultCard(outcome()).flag).toBeNull();
+    expect(view(outcome()).flag).toBeNull();
   });
 });
 
@@ -328,22 +332,23 @@ const DETAILS: Readonly<Record<DetailId, readonly [DetailRef, Partial<ExerciseOu
 
 describe('«Подробнее» (spec §7.6)', () => {
   it.each(Object.entries(DETAILS))('%s', (_id, [ref, over, label, value]) => {
-    expect(resultCard(outcome({ ...over, details: [ref] })).details).toEqual([pair(label, value)]);
+    expect(view(outcome({ key: null, ...over, details: [ref] })).details).toEqual([pair(label, value)]);
   });
 
   it('«Ровность: неровно»; one window when it did not change', () => {
-    expect(resultCard(outcome({ details: [d('evenness', [1]), d('window', [412])] })).details).toEqual([pair('Ровность', 'неровно'), pair('Время на ответ', '412~мс')]);
+    expect(view(outcome({ key: null, details: [d('evenness', [1]), d('window', [412])] })).details).toEqual([pair('Ровность', 'неровно'), pair('Время на ответ', '412~мс')]);
   });
 
   it('«Перекос»: later, and «нет» below 15 ms (the row stored as 0)', () => {
-    const rows = resultCard(outcome({ exercise: 'rdo', details: [d('rdo_bias', [21]), d('rdo_bias', [0])] })).details;
+    const rows = view(outcome({ exercise: 'rdo', key: null, details: [d('rdo_bias', [21]), d('rdo_bias', [0])] })).details;
     expect(rows).toEqual([pair('Перекос', 'на 21~мс позже'), pair('Перекос', 'нет')]);
   });
 
   it('the memory modes by name; an unknown stored mode has no row', () => {
-    const rows = resultCard(
+    const rows = view(
       outcome({
         exercise: 'memory',
+        key: null,
         details: [d('memory_mode', [80], 'positions'), d('memory_mode', [78], 'card3x3'), d('memory_mode', [82], 'letters'), d('memory_mode', [70], 'card'), d('memory_mode', [1], 'other')],
       }),
     ).details;
@@ -351,12 +356,12 @@ describe('«Подробнее» (spec §7.6)', () => {
   });
 
   it('a row without its text has no row (conditions, a memory mode)', () => {
-    expect(resultCard(outcome({ details: [d('conditions', []), d('memory_mode', [80])] })).details).toEqual([]);
+    expect(view(outcome({ key: null, details: [d('conditions', []), d('memory_mode', [80])] })).details).toEqual([]);
   });
 
   it('«Лучший результат» in the unit of the number; a long run and a set have their own label', () => {
     const best = (over: Partial<ExerciseOutcome>, nums: number[]): { label: string; value: string }[] =>
-      [...resultCard(outcome({ ...over, details: [d('best', nums, null, '2026-11-14T12:00:00.000Z')] })).details];
+      view(outcome({ ...over, details: [d('best', nums, null, '2026-11-14T12:00:00.000Z')] })).details.slice(-1);
     expect(best({ exercise: 'rdo', key: { value: 30, unit: 'miss_ms', of: null } }, [24])).toEqual([pair('Лучший результат', 'мимо на 24~мс (14 ноября)')]);
     expect(best({ exercise: 'gorbov', key: { value: 92, unit: 's', of: null } }, [85])).toEqual([pair('Лучший результат', '1~мин 25~с (14 ноября)')]);
     expect(best({ exercise: 'schulte', key: null, unfinished: true }, [36.2])).toEqual([pair('Лучший результат', '36,2~с (14 ноября)')]);
@@ -366,20 +371,20 @@ describe('«Подробнее» (spec §7.6)', () => {
   });
 
   it('the warm-up rows without «обычно»: the number alone', () => {
-    expect(resultCard(outcome({ details: [d('warmup_today', [286]), d('warmup_spread', [31])] })).details).toEqual([
+    expect(view(outcome({ key: null, details: [d('warmup_today', [286]), d('warmup_spread', [31])] })).details).toEqual([
       pair('Разминка сегодня', '286~мс'),
       pair('Ровность в разминке', '31~мс'),
     ]);
   });
 
   it('a time limit with a tenth keeps it', () => {
-    expect(resultCard(outcome({ exercise: 'schulte', details: [d('table_limit', [47.5])] })).details).toEqual([pair('Время на таблицу', '47,5~с')]);
+    expect(view(outcome({ exercise: 'schulte', key: null, details: [d('table_limit', [47.5])] })).details).toEqual([pair('Время на таблицу', '47,5~с')]);
   });
 });
 
 describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
   it('«Реакция с выбором» (spec §7.1)', () => {
-    const card = resultCard(
+    const card = view(
       outcome({
         tip: { id: 'r_wrong_key', n: 2 },
         difficulty: { change: 'harder', reason: null },
@@ -408,6 +413,7 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
       difficulty: 'Дальше будет чуть сложнее.',
       flag: null,
       details: [
+        pair('Скорость', '286~мс'),
         pair('Сигналов', '60'),
         pair('Верных нажатий', '57 из 60'),
         pair('Раньше сигнала', '1'),
@@ -425,7 +431,7 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
   });
 
   it('«Цвет и слово», slower than usual, an interrupted part', () => {
-    const card = resultCard(
+    const card = view(
       outcome({
         exercise: 'stroop',
         key: { value: 640, unit: 'ms', of: null },
@@ -444,6 +450,7 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
     expect(card.difficulty).toBe('Дальше будет чуть легче.');
     expect(card.flag).toBe('Одна часть была прервана и считается неудачной.');
     expect(card.details).toEqual([
+      pair('Скорость', '640~мс'),
       pair('Цвет и слово совпадают', '520~мс'),
       pair('Не совпадают', '610~мс'),
       pair('Несовпадение замедляет', 'на 90~мс'),
@@ -452,7 +459,7 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
   });
 
   it('«Поймай момент», even', () => {
-    const card = resultCard(
+    const card = view(
       outcome({
         exercise: 'rdo',
         variant: 'all',
@@ -468,11 +475,11 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
     expect(card.keyLine).toBe(nb('В среднем мимо на 34~мс · обычно 38~мс'));
     expect(card.tip).toBe('Попадаешь ровно, без перекоса.');
     expect(card.difficulty).toBe('Сложность останется такой же.');
-    expect(card.details).toEqual([pair('Попал точно', '14 из 20'), pair('Рано', '4'), pair('Поздно', '2'), pair('Перекос', 'нет'), pair('Точность, которую требует задание', '±55~мс')]);
+    expect(card.details).toEqual([pair('В среднем мимо', 'на 34~мс'), pair('Попал точно', '14 из 20'), pair('Рано', '4'), pair('Поздно', '2'), pair('Перекос', 'нет'), pair('Точность, которую требует задание', '±55~мс')]);
   });
 
   it('«Красно-чёрная таблица»', () => {
-    const card = resultCard(
+    const card = view(
       outcome({
         exercise: 'gorbov',
         variant: 'all',
@@ -497,7 +504,7 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
   });
 
   it('«Поиск чисел», a table not finished', () => {
-    const card = resultCard(
+    const card = view(
       outcome({
         exercise: 'schulte',
         variant: 'size5',
@@ -518,7 +525,7 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
   });
 
   it('«Память», the first result of a new variant', () => {
-    const card = resultCard(
+    const card = view(
       outcome({
         exercise: 'memory',
         variant: 'all',
@@ -536,11 +543,11 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
     expect(card.keyLine).toBe(nb('Запомнил 85~%'));
     expect(card.tip).toBe('Хорошо держишь ряд в памяти.');
     expect(card.flag).toBe('Задание стало сложнее — сравнить пока не с чем.');
-    expect(card.details).toEqual([pair('Рядов без единой ошибки', '12 из 30'), pair('Цифры', '85~%'), pair('Длина ряда', '7')]);
+    expect(card.details).toEqual([pair('Запомнил', '85~%'), pair('Рядов без единой ошибки', '12 из 30'), pair('Цифры', '85~%'), pair('Длина ряда', '7')]);
   });
 
   it('«Числовые ряды» (a set of 0.3.0)', () => {
-    const card = resultCard(
+    const card = view(
       outcome({
         exercise: 'numseries',
         identity: 'set',
@@ -568,7 +575,7 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
   });
 
   it('a long run of «Простая реакция»', () => {
-    const card = resultCard(
+    const card = view(
       outcome({
         exercise: 'pzmr',
         identity: 'long_run',
@@ -586,6 +593,7 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
     expect(card.difficulty).toBeNull();
     expect(card.flag).toBe('Это длинная серия: 70 сигналов подряд, как на отборе. На сложность она не влияет.');
     expect(card.details).toEqual([
+      pair('Среднее время', '352~мс'),
       pair('Сигналов подряд', '70'),
       pair('Ошибок', '0'),
       pair('Раньше сигнала', '0'),
@@ -595,7 +603,7 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
   });
 
   it('a boosted «Нажать или удержаться» after a slow warm-up', () => {
-    const card = resultCard(
+    const card = view(
       outcome({
         exercise: 'gonogo',
         identity: 'boosted',
@@ -612,10 +620,95 @@ describe('whole cards, one per exercise (spec §7.1–§7.7)', () => {
     expect(card.tip).toBe('3 раза нажал, когда было нельзя. Сначала узнай сигнал — потом нажимай.');
     expect(card.flag).toBe('Это усиленное упражнение — оно труднее обычных. На сложность оно не влияет.');
     expect(card.details).toEqual([
+      pair('Скорость', '330~мс'),
       pair('Нажал, когда нельзя', '3'),
       pair('Разминка сегодня', '301~мс · обычно 286~мс'),
       pair('Ровность в разминке', '40~мс · обычно 31~мс'),
       pair('', 'Разминка сегодня медленнее обычного — работай спокойно, без спешки.'),
     ]);
+  });
+});
+
+describe('fix round 1: band labels, cost, the key number in «Подробнее», flag 2, dates', () => {
+  it('«Условия» says «no-go» in plain words (ruling U-R17); other labels stay as they are', () => {
+    expect(shownBandLabel('no-go 20 %, интервал 0,5–2,5 с')).toBe('нельзя нажимать на 20 % сигналов, интервал 0,5–2,5 с');
+    expect(shownBandLabel('no-go — красный квадрат, интервал 0,3–1 с')).toBe('нельзя нажимать на красный квадрат, интервал 0,3–1 с');
+    expect(shownBandLabel('no-go — круг с белой точкой, интервал 0,3–1 с, звук, помехи')).toBe('нельзя нажимать на круг с белой точкой, интервал 0,3–1 с, звук, помехи');
+    expect(shownBandLabel('4 цвета, интервал 0,3–1,2 с')).toBe('4 цвета, интервал 0,3–1,2 с');
+    const card = view(outcome({ exercise: 'gonogo', key: null, details: [d('conditions', [], 'no-go 15 %, интервал 0,3–1 с')] }));
+    expect(card.details).toEqual([pair('Условия', 'нельзя нажимать на 15~% сигналов, интервал 0,3–1~с')]);
+  });
+
+  it('a cost of zero or less is «нет» (ruling U-R19)', () => {
+    const rows = view(
+      outcome({ exercise: 'stroop', key: null, details: [d('stroop_cost', [-20]), d('stroop_cost', [0]), d('switch_cost', [-5]), d('noise_cost', [0]), d('noise_cost', [1])] }),
+    ).details;
+    expect(rows).toEqual([
+      pair('Несовпадение замедляет', 'нет'),
+      pair('Несовпадение замедляет', 'нет'),
+      pair('Задержка после смены', 'нет'),
+      pair('Помехи замедляют', 'нет'),
+      pair('Помехи замедляют', 'на 1~мс'),
+    ]);
+  });
+
+  it('the first row repeats the key number as on the card (ruling U-R20)', () => {
+    const first = (over: Partial<ExerciseOutcome>): { label: string; value: string } | undefined => view(outcome({ ...over, details: [d('signals', [60])] })).details[0];
+    expect(first({})).toEqual(pair('Скорость', '286~мс'));
+    expect(first({ exercise: 'gonogo', identity: 'boosted' })).toEqual(pair('Скорость', '286~мс'));
+    expect(first({ exercise: 'rdo', key: { value: 34, unit: 'miss_ms', of: null } })).toEqual(pair('В среднем мимо', 'на 34~мс'));
+    expect(first({ exercise: 'rdo', identity: 'long_run', key: { value: 31, unit: 'miss_ms', of: null } })).toEqual(pair('В среднем мимо', 'на 31~мс'));
+    expect(first({ exercise: 'schulte', key: { value: 38.4, unit: 's', of: null } })).toEqual(pair('Таблица', '38,4~с'));
+    expect(first({ exercise: 'memory', key: { value: 85, unit: 'percent', of: null } })).toEqual(pair('Запомнил', '85~%'));
+    expect(first({ exercise: 'pzmr', identity: 'long_run', key: { value: 352, unit: 'ms', of: null } })).toEqual(pair('Среднее время', '352~мс'));
+  });
+
+  it('no key row where a row already carries the key, or without a number', () => {
+    const labels = (over: Partial<ExerciseOutcome>): string[] => view(outcome({ ...over, details: [d('signals', [60])] })).details.map((p) => p.label);
+    expect(labels({ exercise: 'gorbov', key: { value: 92, unit: 's', of: null } })).toEqual(['Сигналов']);
+    expect(labels({ exercise: 'numseries', identity: 'set', key: { value: 8, unit: 'count', of: 10 } })).toEqual(['Сигналов']);
+    expect(labels({ key: null })).toEqual(['Сигналов']);
+    expect(labels({ exercise: 'schulte', key: null, unfinished: true })).toEqual(['Сигналов']);
+  });
+
+  it('flag 2 with two or more unreliable parts (ruling U-R21)', () => {
+    expect(view(outcome({ flags: [{ id: 'unreliable_some', n: 2 }] })).flag).toBe('В нескольких частях компьютер притормозил — они в результат не вошли.');
+    expect(view(outcome({ flags: [{ id: 'unreliable_some', n: 1 }] })).flag).toBe('В одной из частей компьютер притормозил — она в результат не вошла.');
+  });
+
+  it('«Лучший результат» of the same day reads «(сегодня)»; of another year carries the year (ruling U-R23)', () => {
+    const best = (at: string): string | undefined => view(outcome({ key: null, details: [d('best', [262], null, at)] })).details[0]?.value;
+    expect(best('2026-11-20T08:00:00.000Z')).toBe(nb('262~мс (сегодня)'));
+    expect(best('2025-11-04T12:00:00.000Z')).toBe(nb('262~мс (4 ноября 2025)'));
+    expect(best('2026-01-04T12:00:00.000Z')).toBe(nb('262~мс (4 января)'));
+    expect(best('not a date')).toBe(nb('262~мс'));
+  });
+
+  it('a long run of «Поймай момент»: «Рано» and «Перекос» (ruling U-R23)', () => {
+    const card = view(
+      outcome({
+        exercise: 'rdo',
+        identity: 'long_run',
+        key: { value: 31, unit: 'miss_ms', of: null },
+        usual: 33,
+        verdict: 'usual',
+        tip: { id: 'd_even' },
+        details: [d('run_signals', [40]), d('run_errors', [3]), d('run_early', [1]), d('run_thirds', [29, 31, 33]), d('rdo_bias', [0])],
+      }),
+    );
+    expect(card.title).toBe('Длинная серия: поймай момент');
+    expect(card.tip).toBe('Попадаешь ровно, без перекоса.');
+    expect(card.details).toEqual([
+      pair('В среднем мимо', 'на 31~мс'),
+      pair('Сигналов подряд', '40'),
+      pair('Ошибок', '3'),
+      pair('Рано', '1'),
+      pair('В начале, середине и конце', '29 / 31 / 33~мс'),
+      pair('Перекос', 'нет'),
+    ]);
+  });
+
+  it('without `today` the card is dated against the clock', () => {
+    expect(resultCard(outcome({ key: null, details: [d('best', [262], null, new Date().toISOString())] })).details[0]?.value).toBe(nb('262~мс (сегодня)'));
   });
 });

@@ -66,32 +66,36 @@ const PATTERNS: Readonly<Record<ForbiddenWord, RegExp>> = {
   блок: stem('блок'),
   модул: stem('модул'),
   сесси: stem('сесси'),
-  калибров: stem('калибров'),
+  // калибровка, калибруется (ruling U-R22)
+  калибров: stem('калибр(?:ов|у)'),
   перегруз: stem('перегруз'),
   финишер: stem('финишер'),
   интерференц: stem('интерференц'),
   полос: stem('полос'),
   'окно ответа': stem('окн\\p{L}* ответа'),
   раскладк: stem('раскладк'),
-  диагностик: stem('диагностик'),
+  // диагностика, диагностический (ruling U-R22)
+  диагностик: stem('диагност'),
   тайминг: stem('тайминг'),
   Гц: word('Гц'),
   прогон: stem('прогон'),
-  'на приборе': word('на приборе'),
+  // на приборе, на приборах; «для прибора» stays clean (ruling U-R22)
+  'на приборе': word('на прибор(?:е|ах)'),
 };
 
-/** «баллы» of the texts of «Как на тесте» (§12.4). */
-const MOCK_POINTS = new RegExp(`${START}баллы${END}`, 'giu');
+/** «баллы», «27 баллов», «24 балла», «21 балл»: every form, in the texts of «Как на тесте» (§12.4, ruling U-R22). */
+const MOCK_POINTS = new RegExp(`${START}балл\\p{L}*`, 'giu');
 /** The line of the real test on the difficulty charts in «Подробнее» (§7.13). */
 const REAL_TEST_LEVEL = new RegExp(`${START}уровень настоящего теста${END}`, 'giu');
 
 /**
- * The forbidden words in `text`, in the order of FORBIDDEN. `mock`: a text of «Как на тесте» — «баллы» and the words
- * about the level (the names of the levels, «уровень {слово}») are allowed; `details`: a text of «Подробнее» —
- * «уровень настоящего теста» is allowed. A no-break space counts as a space.
+ * The forbidden words in `text`, in the order of FORBIDDEN. `mock`: a text of «Как на тесте» — every form of «балл»
+ * and the words about the level (the names of the levels, «уровень {слово}») are allowed; `details`: a text of
+ * «Подробнее» — «уровень настоящего теста» is allowed. Any run of white space (a no-break space, a line break) counts
+ * as one space.
  */
 export function findForbidden(text: string, o: { mock?: boolean; details?: boolean } = {}): ForbiddenWord[] {
-  let t = text.replaceAll(' ', ' ');
+  let t = text.replace(/\s+/gu, ' ');
   if (o.details === true) t = t.replace(REAL_TEST_LEVEL, ' ');
   if (o.mock === true) t = t.replace(MOCK_POINTS, ' ');
   return FORBIDDEN.filter((w) => !(o.mock === true && w === 'уровень') && PATTERNS[w].test(t));

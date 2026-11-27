@@ -71,12 +71,19 @@ const withUsual = (first: string, usual: number | null, format: (u: number) => s
 
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 
-/** « (12 ноября)» — the local day of `iso`; nothing for an unreadable date. */
-function dated(iso: string | null): string {
+const sameDay = (a: Date, b: Date): boolean => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+/**
+ * « (12 ноября)» — the local day of `iso`; « (сегодня)» on the day of `today`; another year than `today`'s carries the
+ * year, « (4 ноября 2025)» (ruling U-R23). Nothing for an unreadable date.
+ */
+function dated(iso: string | null, today: Date): string {
   const t = iso === null ? NaN : Date.parse(iso);
   if (Number.isNaN(t)) return '';
   const d = new Date(t);
-  return ` (${String(d.getDate())} ${MONTHS[d.getMonth()] ?? ''})`;
+  if (sameDay(d, today)) return ' (сегодня)';
+  const year = d.getFullYear() === today.getFullYear() ? '' : ` ${String(d.getFullYear())}`;
+  return ` (${String(d.getDate())} ${MONTHS[d.getMonth()] ?? ''}${year})`;
 }
 
 // ---------- the verdict and the title ----------
@@ -192,8 +199,8 @@ const TIPS: Readonly<Record<TipId, (t: TipRef) => string>> = {
   m_better: () => 'Запоминаешь лучше обычного.',
   m_good: () => 'Хорошо держишь ряд в памяти.',
   s_timeouts: (t) => `${int(count(t))} ${plural(count(t), 'задание', 'задания', 'заданий')} не успел. Сначала точность — скорость придёт сама.`,
-  // Rule 2 names the kind of task by patternNames (tipName, advice), which comes with the sets (I2a1); resultModel does
-  // not produce it before then. Until then the text of rule 3, which never contradicts a card with errors.
+  // TODO(I2a1): rule 2 names the kind of task by patternNames (tipName, advice), which comes with the sets; resultModel
+  // does not produce s_pattern before then. Until then the text of rule 3, which never contradicts a card with errors.
   s_pattern: () => 'Ошибки в разных заданиях — посмотри разбор.',
   s_scattered: () => 'Ошибки в разных заданиях — посмотри разбор.',
   s_all_correct: () => 'Все ответы верные.',
@@ -224,7 +231,8 @@ const difficultyText = (d: Difficulty): string => `${CHANGES[d.change]}${d.reaso
 /** §7.7, one sentence per row. */
 const FLAGS: Readonly<Record<FlagId, (f: ResultFlag) => string>> = {
   unreliable_all: () => 'Компьютер притормозил — результат мог получиться неточным и не засчитан.',
-  unreliable_some: () => 'В одной из частей компьютер притормозил — она в результат не вошла.',
+  unreliable_some: (f) =>
+    (f.n ?? 1) >= 2 ? 'В нескольких частях компьютер притормозил — они в результат не вошли.' : 'В одной из частей компьютер притормозил — она в результат не вошла.',
   interrupted: (f) =>
     (f.n ?? 1) >= 2 ? 'Несколько частей были прерваны и считаются неудачными.' : 'Одна часть была прервана и считается неудачной.',
   boosted: () => 'Это усиленное упражнение — оно труднее обычных. На сложность оно не влияет.',
@@ -244,7 +252,7 @@ const FLAGS: Readonly<Record<FlagId, (f: ResultFlag) => string>> = {
 // ---------- «Подробнее» ----------
 
 type Pair = readonly [label: string, value: string];
-type DetailText = (d: DetailRef, o: ExerciseOutcome) => Pair | null;
+type DetailText = (d: DetailRef, o: ExerciseOutcome, today: Date) => Pair | null;
 
 const one =
   (label: string, format: (a: number) => string): DetailText =>
@@ -267,6 +275,23 @@ const againstUsual =
     const [a, b] = d.nums;
     return a === undefined ? null : [label, withUsual(ms(a), b ?? null, ms)];
   };
+
+/** A cost of zero or less slows nothing: «нет», as «Перекос: нет» (ruling U-R19); the sign alone decides. */
+const slowsBy = (cost: number, shown: string): string => (cost <= 0 ? 'нет' : shown);
+
+/**
+ * The band labels as stored by the modules (§1.3, frozen) → as the card shows them (ruling U-R17): «no-go» is a word
+ * of the glossary's left column; «Нажать или удержаться» says it in the card's own words.
+ */
+const BAND_LABEL_REPLACEMENTS: ReadonlyArray<readonly [from: RegExp, to: string]> = [
+  [/^no-go (\d+ %)/u, 'нельзя нажимать на $1 сигналов'],
+  [/^no-go — /u, 'нельзя нажимать на '],
+];
+
+/** A band label as «Условия» shows it. */
+export function shownBandLabel(label: string): string {
+  return BAND_LABEL_REPLACEMENTS.reduce((t, [from, to]) => t.replace(from, to), label);
+}
 
 const MEMORY_MODES: Readonly<Record<StoredMemoryMode, string>> = {
   digits: 'Цифры',
@@ -300,16 +325,16 @@ const DETAILS: Readonly<Record<DetailId, DetailText>> = {
     if (a === undefined) return null;
     return ['Время на ответ', b === undefined ? ms(a) : `${int(a)} → ${ms(b)}`];
   },
-  conditions: (d) => (d.text === null ? null : ['Условия', d.text]),
+  conditions: (d) => (d.text === null ? null : ['Условия', shownBandLabel(d.text)]),
   stroop_same: one('Цвет и слово совпадают', ms),
   stroop_diff: one('Не совпадают', ms),
-  stroop_cost: one('Несовпадение замедляет', (a) => `на ${ms(a)}`),
+  stroop_cost: one('Несовпадение замедляет', (a) => slowsBy(a, `на ${ms(a)}`)),
   switch_same: one('Правило то же', ms),
   switch_changed: one('Правило сменилось', ms),
-  switch_cost: one('Задержка после смены', ms),
+  switch_cost: one('Задержка после смены', (a) => slowsBy(a, ms(a))),
   noise_off: one('Без помех', ms),
   noise_on: one('С помехами', ms),
-  noise_cost: one('Помехи замедляют', (a) => `на ${ms(a)}`),
+  noise_cost: one('Помехи замедляют', (a) => slowsBy(a, `на ${ms(a)}`)),
   norm: two('Для сравнения', (a, b) => `у большинства людей ${int(a)}–${ms(b)} (опубликованные данные для прибора плюс 30 мс на клавиатуру).`),
   rdo_hits: two('Попал точно', outOf),
   rdo_early: one('Рано', int),
@@ -337,22 +362,34 @@ const DETAILS: Readonly<Record<DetailId, DetailText>> = {
   set_limit: one('Времени на задание', (a) => `до ${limit(a)}`),
   run_signals: one('Сигналов подряд', int),
   run_errors: one('Ошибок', int),
-  run_early: one('Раньше сигнала', int),
+  // «Поймай момент» has its own word for a press before the mark (ruling U-R23).
+  run_early: (d, o, today) => one(o.exercise === 'rdo' ? 'Рано' : 'Раньше сигнала', int)(d, o, today),
   run_thirds: (d) => {
     const [a, b, c] = d.nums;
     return a === undefined || b === undefined || c === undefined ? null : ['В начале, середине и конце', `${int(a)} / ${int(b)} / ${ms(c)}`];
   },
-  best: (d, o) => (d.nums.length === 0 ? null : [BEST_LABELS[o.identity], `${VALUE_TEXT[unitOf(o)](d.nums)}${dated(d.at)}`]),
+  best: (d, o, today) => (d.nums.length === 0 ? null : [BEST_LABELS[o.identity], `${VALUE_TEXT[unitOf(o)](d.nums)}${dated(d.at, today)}`]),
   warmup_today: againstUsual('Разминка сегодня'),
   warmup_spread: againstUsual('Ровность в разминке'),
   parts_played: two('Сыграно частей', outOf),
 };
 
-function detailRows(o: ExerciseOutcome): Array<{ label: string; value: string }> {
-  const rows = o.details.flatMap((d) => {
-    const pair = DETAILS[d.id](d, o);
-    return pair === null ? [] : [{ label: pair[0], value: noBreakUnits(pair[1]) }];
-  });
+/**
+ * The first row of «Подробнее» repeats the key number as the card shows it (§7.12 rule 8, ruling U-R20); null where a
+ * row of §7.6 already carries it («С чередованием», «Верно»).
+ */
+const KEY_ROWS: Readonly<Record<KeyUnit, (o: ExerciseOutcome, value: number) => Pair | null>> = {
+  ms: (o, v) => [o.identity === 'long_run' ? 'Среднее время' : 'Скорость', ms(v)],
+  miss_ms: (_o, v) => ['В среднем мимо', `на ${ms(v)}`],
+  s: (o, v) => (o.exercise === 'gorbov' ? null : ['Таблица', timeText(v)]),
+  percent: (_o, v) => ['Запомнил', percent(v)],
+  count: () => null,
+};
+
+function detailRows(o: ExerciseOutcome, today: Date): Array<{ label: string; value: string }> {
+  const key = o.key === null ? null : KEY_ROWS[o.key.unit](o, o.key.value);
+  const pairs = [key, ...o.details.map((d) => DETAILS[d.id](d, o, today))];
+  const rows = pairs.flatMap((pair) => (pair === null ? [] : [{ label: pair[0], value: noBreakUnits(pair[1]) }]));
   // Every flag but the one on the card: a row without a label (§7.6).
   const flags = o.flags.slice(1).map((f) => ({ label: '', value: FLAGS[f.id](f) }));
   return [...rows, ...flags];
@@ -362,8 +399,11 @@ function detailRows(o: ExerciseOutcome): Array<{ label: string; value: string }>
 
 const text = (s: string | null): string | null => (s === null ? null : noBreakUnits(s));
 
-/** The result card (§7.1): title, verdict, key line, tip, difficulty, one flag, «Подробнее»; mistakes come with the sets (I2a1). */
-export function resultCard(o: ExerciseOutcome): ResultCardView {
+/**
+ * The result card (§7.1): title, verdict, key line, tip, difficulty, one flag, «Подробнее»; mistakes come with the sets
+ * (I2a1). `today` dates «Лучший результат» («(сегодня)», the year of another year): the day the card is shown.
+ */
+export function resultCard(o: ExerciseOutcome, today: Date = new Date()): ResultCardView {
   const [flag] = o.flags;
   return {
     title: TITLES[o.identity](EXERCISES[o.exercise].title),
@@ -374,7 +414,7 @@ export function resultCard(o: ExerciseOutcome): ResultCardView {
     tip: o.tip === null ? null : text(TIPS[o.tip.id](o.tip)),
     difficulty: o.difficulty === null ? null : difficultyText(o.difficulty),
     flag: flag === undefined ? null : FLAGS[flag.id](flag),
-    details: detailRows(o),
+    details: detailRows(o, today),
     mistakes: [],
   };
 }

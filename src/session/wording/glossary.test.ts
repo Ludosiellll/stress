@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DetailId, DetailRef, ExerciseOutcome, FlagId, KeyUnit, TipId } from '../resultModel';
+import { swapColours } from '../../modules/reaction/gonogo';
+import { DIAGNOSTIC_PARAMS } from '../../modules/reaction/diagnosticParams';
+import { bandModules } from '../../modules/registry';
 import { FORBIDDEN, findForbidden } from './glossary';
 import {
   BOOSTED_BADGE,
@@ -13,7 +16,7 @@ import {
   partLabel,
   partsLine,
 } from './instruction';
-import { resultCard, timeText, verdictWord, warmupLine, type ResultCardView } from './result';
+import { resultCard, shownBandLabel, timeText, verdictWord, warmupLine, type ResultCardView } from './result';
 import { restLine } from './rest';
 
 describe('findForbidden (spec §12.4, the list of the glossary lint)', () => {
@@ -86,11 +89,12 @@ describe('findForbidden (spec §12.4, the list of the glossary lint)', () => {
     expect(findForbidden('')).toEqual([]);
   });
 
-  it('«баллы» only in the texts of «Как на тесте» (mock); «балл» stays forbidden there', () => {
+  it('«баллы» only in the texts of «Как на тесте» (mock)', () => {
     const text = 'В заданиях с вариантами отвечай всегда: за неверный ответ баллы не снимают.';
     expect(findForbidden(text)).toEqual(['балл']);
     expect(findForbidden(text, { mock: true })).toEqual([]);
-    expect(findForbidden('Средний балл за неделю', { mock: true })).toEqual(['балл']);
+    expect(findForbidden('Средний балл за неделю', { mock: true })).toEqual([]);
+    expect(findForbidden('Средний балл за неделю', { details: true })).toEqual(['балл']);
   });
 
   it('the words about the level only in the texts of «Как на тесте» (mock)', () => {
@@ -104,6 +108,27 @@ describe('findForbidden (spec §12.4, the list of the glossary lint)', () => {
     expect(findForbidden('Линия: уровень настоящего теста', { details: true })).toEqual([]);
     expect(findForbidden('Уровень настоящего теста и уровень 13', { details: true })).toEqual(['уровень']);
     expect(findForbidden('баллы', { details: true })).toEqual(['балл']);
+  });
+
+  it('every form of «балл» passes in «Как на тесте» (ruling U-R22)', () => {
+    for (const text of ['27 баллов', '24 балла', '21 балл', 'баллы не снимают', 'Баллом']) {
+      expect(findForbidden(text)).toEqual(['балл']);
+      expect(findForbidden(text, { mock: true })).toEqual([]);
+    }
+  });
+
+  it('inflected forms (ruling U-R22): «калибруется», «на приборах», «диагностический»; «для прибора» is clean', () => {
+    expect(findForbidden('Сложность калибруется')).toEqual(['калибров']);
+    expect(findForbidden('Калибровка')).toEqual(['калибров']);
+    expect(findForbidden('Данные на приборах')).toEqual(['на приборе']);
+    expect(findForbidden('Диагностический отчёт')).toEqual(['диагностик']);
+    expect(findForbidden('Опубликованные данные для прибора')).toEqual([]);
+  });
+
+  it('any white space counts as one space (ruling U-R22)', () => {
+    expect(findForbidden('окно\n  ответа')).toEqual(['окно ответа']);
+    expect(findForbidden('уровень\u2009настоящего\nтеста', { details: true })).toEqual([]);
+    expect(findForbidden('на\tприборе')).toEqual(['на приборе']);
   });
 
   it('a no-break space is a space', () => {
@@ -178,7 +203,7 @@ const DETAIL_TEXT: Readonly<Record<DetailId, string | null>> = {
   mean_time: null,
   evenness: null,
   window: null,
-  conditions: '3 цвета, интервал 0,3–1,2 с',
+  conditions: 'no-go 15 %, интервал 0,3–1 с',
   stroop_same: null,
   stroop_diff: null,
   stroop_cost: null,
@@ -307,6 +332,34 @@ const instructionStrings = (): string[] =>
     colourMeaning(['красный', 'жёлтый'], false),
     featureMeaning(['синяя', 'квадрат', 'маленькая']),
   ].filter((s): s is string => s !== null);
+
+/** Every band label a stored block can carry: the ladders, every level's parameters, the swapped colours, the diagnostics. */
+function storedBandLabels(): string[] {
+  const labels = new Set<string>();
+  for (const m of Object.values(bandModules)) {
+    for (const band of m.bands ?? []) labels.add(band.label);
+    for (let level = 0; level <= 120; level++) labels.add(m.params(level).bandLabel);
+  }
+  for (let level = 0; level <= 120; level++) labels.add(swapColours(bandModules.gonogo.params(level) as Parameters<typeof swapColours>[0]).bandLabel);
+  for (const p of Object.values(DIAGNOSTIC_PARAMS)) if ('bandLabel' in p) labels.add(p.bandLabel);
+  return [...labels];
+}
+
+describe('band labels as «Условия» shows them (ruling U-R17)', () => {
+  const labels = storedBandLabels();
+
+  it('every stored band label of every module is clean once shown', () => {
+    expect(labels.length).toBeGreaterThan(40);
+    expect(labels.filter((l) => findForbidden(`Условия: ${shownBandLabel(l)}`, { details: true }).length > 0)).toEqual([]);
+  });
+
+  it('the labels of «Нажать или удержаться» are the ones that change; every other label stays as stored', () => {
+    const changed = labels.filter((l) => shownBandLabel(l) !== l);
+    expect(changed.length).toBeGreaterThan(0);
+    expect(changed.every((l) => l.startsWith('no-go'))).toBe(true);
+    expect(labels.filter((l) => l.includes('no-go') && shownBandLabel(l).includes('no-go'))).toEqual([]);
+  });
+});
 
 describe('the glossary lint on the strings of src/session/wording (spec §12.4)', () => {
   it('every string of the result card is clean, with «Подробнее» as it is (no exceptions)', () => {

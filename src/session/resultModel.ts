@@ -811,14 +811,19 @@ function reactionDetails(s: Selection): DetailRef[] {
   return [...out, ...conditionDetails(s.exercise, s.counted), ...normDetail(s.exercise, s.counted)];
 }
 
+/** «Перекос» of «Поймай момент»: the mean signed miss, 0 below 15 ms either way («Перекос: нет», the tip d_even). */
+function biasDetail(blocks: readonly Read[]): DetailRef[] {
+  const bias = biasOf(blocks);
+  return bias === null ? [] : [row('rdo_bias', [Math.abs(bias) < BIAS_MS ? 0 : bias])];
+}
+
 function rdoDetails(s: Selection): DetailRef[] {
   const out: DetailRef[] = [];
   const c = countsOf(s.counted);
   // «Рано» is every press before the mark, early presses included (ruling U-R10): «Попал точно» + «Рано» + «Поздно» are the
   // signals without the misses (no press at all); tip d_early names the early presses only, never more than this row.
   if (c !== null) out.push(row('rdo_hits', [c.hit, c.n]), row('rdo_early', [c.early + c.false_start]), row('rdo_late', [c.timing_late]));
-  const bias = biasOf(s.counted);
-  if (bias !== null) out.push(row('rdo_bias', [Math.abs(bias) < BIAS_MS ? 0 : bias]));
+  out.push(...biasDetail(s.counted));
   const tolerance = num(s.counted.at(-1)?.params ?? null, 'toleranceMs');
   if (tolerance !== null) out.push(row('rdo_tolerance', [whole(tolerance)]));
   return out;
@@ -897,7 +902,8 @@ function runDetails(s: Selection): DetailRef[] {
     const [a, b, c3] = first.thirds;
     if (a !== null && b !== null && c3 !== null) out.push(row('run_thirds', [whole(a), whole(b), whole(c3)]));
   }
-  return out;
+  // «Поймай момент»: its tips speak of the bias, so its long run shows «Перекос» too (ruling U-R23).
+  return s.exercise === 'rdo' ? [...out, ...biasDetail(s.counted)] : out;
 }
 
 /** The rows of the exercise itself: none when nothing was counted (no rows of zeros on a card without a number). */
@@ -920,10 +926,11 @@ function ownDetails(s: Selection): DetailRef[] {
 
 /**
  * «Лучший результат» of the variant: the earlier results and this one; a set by its share. The earliest of equal ones;
- * none when the history could not be read or nothing has a number.
+ * none when the history could not be read, nothing was counted, or nothing has a number.
  */
 function bestDetail(s: Selection, history: ResultHistory | null, ref: number, refIso: string): DetailRef[] {
-  if (history === null || Number.isNaN(ref)) return [];
+  // A card with nothing counted has no number, and no best to set it against (ruling U-R23).
+  if (history === null || Number.isNaN(ref) || s.counted.length === 0) return [];
   const earlier = (history.get(historyKey(s)) ?? []).filter((e) => readableBefore(e.at, ref));
   const candidates = [...earlier, ...(s.value === null ? [] : [{ at: refIso, value: s.value, of: s.of }])];
   const score = (e: { value: number | null; of: number | null }): number | null => {

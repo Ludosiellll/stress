@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { block as contractBlock, session } from '../../data/repository.contract';
 import type { BlockRow, SessionRow } from '../../data/rows';
 import { COND_PAIRS } from '../../engine/reaction/conditions';
+import { bandModules } from '../../modules/registry';
 import type { BlockFlag, ExerciseId, ModuleId } from '../../engine/types';
 import { MINUS, NBSP } from '../../engine/text';
 import { verdictOf, type KeyKind } from '../../engine/verdict';
-import { buildResultHistory, exerciseOutcome, type ExerciseOutcome, type KeyUnit } from '../resultModel';
+import { buildResultHistory, exerciseOutcome, type ExerciseOutcome, type KeyUnit, type TipId } from '../resultModel';
 import { findForbidden } from './glossary';
 import { resultCard, type ResultCardView } from './result';
 
@@ -46,6 +47,9 @@ function marked(spec: Spec, mark: BlockFlag | null): Spec {
 }
 
 type ReactionModule = 'pzmr' | 'szmr' | 'gonogo' | 'pomeh' | 'stroop' | 'taskswitch';
+
+/** The label the module stores for a band (gonogo's say «no-go»: the card must show them in plain words, U-R17). */
+const storedLabel = (module: ReactionModule, band: number): string => bandModules[module].bands?.[band]?.label ?? `полоса ${String(band)}`;
 const WRONG: ReadonlySet<ModuleId> = new Set<ModuleId>(['szmr', 'stroop', 'taskswitch', 'pomeh']);
 
 function reactionArb(module: ReactionModule, shape: Shape): fc.Arbitrary<Spec> {
@@ -89,7 +93,7 @@ function reactionArb(module: ReactionModule, shape: Shape): fc.Arbitrary<Spec> {
         ...(pair === null ? {} : { conditions: { [pair.fast]: { medianRt: r.fast }, [pair.slow]: { medianRt: r.fast + r.cost } } }),
         ...(long ? { testFormat: { mean: r.medianRt + 10, sd: 40, errors: testErrors, falseStarts: fs, thirds: [r.medianRt - 5, r.medianRt, r.medianRt + 12] } } : {}),
       };
-      const params = { windowMs: r.windowMs, trials: n, layout: 'keyboard', ...(long ? {} : { band: r.band, bandLabel: `${String(r.band + 2)} цвета, интервал 0,3–1 с` }) };
+      const params = { windowMs: r.windowMs, trials: n, layout: 'keyboard', ...(long ? {} : { band: r.band, bandLabel: storedLabel(module, r.band) }) };
       const flags: BlockFlag[] = long ? ['test_format'] : shape === 'boosted' || (shape === 'mix' && r.overload) ? ['overload'] : [];
       return marked({ params, summary, flags, lBefore: r.level.lBefore, lAfter: r.level.lBefore + r.level.delta }, r.mark);
     });
@@ -299,6 +303,16 @@ const firstInt = (text: string): number => Number(match(/(-?\d+)/, plain(text))[
 const ACCURACY_ADVICE = 'Лучше чуть медленнее, но точно.';
 const sentences = (tip: string): string[] => tip.split(/(?<=\.) /).filter((s) => s !== ACCURACY_ADVICE);
 
+/** The row of «Подробнее» whose count a tip names. */
+const TIP_ROWS: Partial<Record<TipId, string>> = {
+  r_nogo: 'Нажал, когда нельзя',
+  r_wrong_key: 'Не та клавиша',
+  r_early: 'Раньше сигнала',
+  r_missed: 'Не успел',
+  t_extra: 'Лишних нажатий',
+  s_timeouts: 'Не успел',
+};
+
 const COST_ROWS: Partial<Record<ExerciseId, readonly [fast: string, slow: string, cost: string]>> = {
   stroop: ['Цвет и слово совпадают', 'Не совпадают', 'Несовпадение замедляет'],
   taskswitch: ['Правило то же', 'Правило сменилось', 'Задержка после смены'],
@@ -313,7 +327,7 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     const verdicts = new Set(sample.map((s) => s.o.verdict));
     const tips = new Set(sample.map((s) => s.o.tip?.id));
     expect([...verdicts].sort()).toEqual(['better', 'first', 'usual', 'worse', null].sort());
-    for (const id of ['r_clean', 't_no_extra', 'd_even', 'r_stroop_cost', 'r_switch_cost', 'r_noise_cost', 'd_early', 'r_faster', 'r_slower'] as const) expect(tips).toContain(id);
+    for (const id of ['r_clean', 't_no_extra', 'd_even', 'r_stroop_cost', 'r_switch_cost', 'r_noise_cost', 'd_early', 'r_faster', 'r_slower', 'r_nogo', 'r_wrong_key', 'r_early', 'r_missed', 't_extra', 's_timeouts', 's_all_correct'] as const) expect(tips).toContain(id);
     expect(sample.some((s) => s.o.unfinished)).toBe(true);
     expect(sample.some((s) => s.o.difficulty?.reason !== null && s.o.difficulty !== null)).toBe(true);
   });
@@ -371,10 +385,14 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
           expect(row(card, 'Ровность')).not.toBe('неровно');
         }
         if (card.tip === 'Без лишних нажатий.') expect(row(card, 'Лишних нажатий')).toBe('0');
-        if (card.tip === 'Попадаешь ровно, без перекоса.') {
-          // A long run of «Поймай момент» has the rows of a long run (§7.6), without «Перекос»: nothing to argue with.
-          if (o.identity === 'long_run') expect(row(card, 'Перекос')).toBeUndefined();
-          else expect(row(card, 'Перекос')).toBe('нет');
+        if (card.tip === 'Попадаешь ровно, без перекоса.') expect(row(card, 'Перекос')).toBe('нет');
+        if (card.tip === 'Все ответы верные.') expect(row(card, 'Верно')).toMatch(/^(\d+) из \1$/u);
+        // Every count a tip names is the count of its row (a long run has only «Раньше сигнала» of them).
+        const named = o.tip === null ? undefined : TIP_ROWS[o.tip.id];
+        if (named !== undefined && card.tip !== null) {
+          const value = row(card, named);
+          if (o.identity !== 'long_run' || named === 'Раньше сигнала') expect(value).toBeDefined();
+          if (value !== undefined) expect(firstInt(card.tip)).toBe(firstInt(value));
         }
       }),
       RUNS,
@@ -390,7 +408,12 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
         const fast = row(card, fastLabel);
         const slow = row(card, slowLabel);
         const cost = row(card, costLabel);
-        if (fast !== undefined && slow !== undefined && cost !== undefined) expect(firstInt(cost)).toBe(firstInt(slow) - firstInt(fast));
+        if (fast !== undefined && slow !== undefined && cost !== undefined) {
+          // A cost of zero or less is «нет» (U-R19); otherwise the difference of the two shown rows.
+          const difference = firstInt(slow) - firstInt(fast);
+          if (difference <= 0) expect(cost).toBe('нет');
+          else expect(firstInt(cost)).toBe(difference);
+        }
         if (o.tip?.id === 'r_stroop_cost' || o.tip?.id === 'r_switch_cost' || o.tip?.id === 'r_noise_cost') {
           expect(cost).toBeDefined();
           expect(firstInt(card.tip ?? '')).toBe(firstInt(cost ?? ''));
@@ -400,12 +423,11 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     );
   });
 
-  it('«Поймай момент»: the tip’s «нажал слишком рано» is never above the «Рано» row (U-R10), or «Раньше сигнала» of a long run', () => {
+  it('«Поймай момент»: the tip’s «нажал слишком рано» is never above the «Рано» row, its long run included (U-R10, U-R23)', () => {
     fc.assert(
       fc.property(seenArb, ({ o, card }) => {
         if (o.tip?.id !== 'd_early') return;
-        // A long run names its presses before the signal «Раньше сигнала» (§7.6), a main result «Рано».
-        const early = row(card, o.identity === 'long_run' ? 'Раньше сигнала' : 'Рано');
+        const early = row(card, 'Рано');
         expect(early).toBeDefined();
         expect(firstInt(card.tip ?? '')).toBeLessThanOrEqual(firstInt(early ?? ''));
       }),
@@ -426,13 +448,19 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     );
   });
 
-  it('the key number in «Подробнее» is written as on the card', () => {
+  it('the key number is repeated in «Подробнее» as on the card, for every exercise (§7.12 rule 8, U-R20)', () => {
     fc.assert(
       fc.property(seenArb, ({ o, card }) => {
-        if (card.keyLine === null || o.key === null) return;
-        const shown = (card.keyLine.split(' · ')[0] ?? '').replace(/^(?:Чередование цветов: |Верно )/u, '');
-        const repeated = o.exercise === 'gorbov' ? card.details.find((p) => p.label === 'С чередованием') : o.key.unit === 'count' ? card.details.find((p) => p.label === 'Верно') : undefined;
-        if (repeated !== undefined) expect(repeated.value).toBe(shown);
+        if (card.keyLine === null || o.key === null) {
+          expect(card.details.map((p) => p.label)).not.toContain('Скорость');
+          return;
+        }
+        const shown = (card.keyLine.split(' · ')[0] ?? '').replace(/^(?:Чередование цветов: |Таблица за |Верно |Запомнил |В среднем мимо на )/u, '');
+        const repeated =
+          o.exercise === 'gorbov' ? card.details.find((p) => p.label === 'С чередованием') : o.key.unit === 'count' ? card.details.find((p) => p.label === 'Верно') : card.details[0];
+        expect(repeated).toBeDefined();
+        expect(repeated?.value).toBe(o.key.unit === 'miss_ms' ? `на ${shown}` : shown);
+        if (o.exercise !== 'gorbov' && o.key.unit !== 'count') expect(['Скорость', 'Среднее время', 'В среднем мимо', 'Таблица', 'Запомнил']).toContain(repeated?.label);
       }),
       RUNS,
     );
