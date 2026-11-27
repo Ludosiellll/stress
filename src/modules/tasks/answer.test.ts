@@ -243,6 +243,12 @@ describe('checkAnswer (§2.4.2)', () => {
     expect(both(num(rat(5, 2)), '2,4')).toEqual([WRONG, WRONG]);
   });
 
+  it('a zero is never an approximation of a non-zero answer (L-R7)', () => {
+    expect(both(num(rat(1, 300), { display: 'fraction' }), '0,00')).toEqual([WRONG, WRONG]);
+    expect(both(num(rat(1, 300), { display: 'fraction' }), '0,003')).toEqual([hint('exact'), CORRECT]);
+    expect(both(num(rat(-1, 3000), { display: 'fraction' }), '−0,000')).toEqual([WRONG, WRONG]);
+  });
+
   describe('approximations of an answer without a finite decimal (property, L-R7)', () => {
     const repeating = fc
       .tuple(fc.integer({ min: -99_999, max: 99_999 }), fc.integer({ min: 1, max: 999 }), fc.constantFrom(3, 7, 9, 11, 13))
@@ -274,7 +280,10 @@ describe('checkAnswer (§2.4.2)', () => {
       fc.assert(
         fc.property(repeating, fc.integer({ min: 2, max: 4 }), fc.boolean(), (value, places, round) => {
           const { truncated, rounded } = atPlaces(value, places);
-          const typed = typedDecimal(round ? rounded : truncated, places);
+          const digits = round ? rounded : truncated;
+          // A zero is never accepted: a value below one unit of the place has no approximation there.
+          fc.pre(digits !== 0n);
+          const typed = typedDecimal(digits, places);
           expect(both(num(value, { display: 'mixed' }), typed)).toEqual([hint('exact'), CORRECT]);
         }),
         RUNS,

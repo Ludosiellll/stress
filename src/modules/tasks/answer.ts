@@ -175,15 +175,16 @@ function formHint(spec: NumberSpec, form: AnswerForm): HintId | null {
 
 /**
  * L-R7: `typed` (a decimal with `places` places) is a fair approximation of `value`, which has no finite decimal: it
- * has at least 2 places or at least 3 significant digits, and equals the value rounded half-up or truncated (toward
- * zero) at its last place. «33,3», «0,67», «0,66», «0,14» pass; «0,7» for 2/3 and «0,1» for 1/7 do not.
+ * is not zero, has at least 2 places or at least 3 significant digits, and equals the value rounded half-up or
+ * truncated (toward zero) at its last place. «33,3», «0,67», «0,66», «0,14» pass; «0,7» for 2/3, «0,1» for 1/7 and
+ * «0,00» for 1/300 do not.
  */
 function approximates(value: Rational, typed: Rational, places: number): boolean {
   const unit = 10n ** BigInt(places);
   // typed × 10^places is the integer the user typed without the point («33,3» → 333).
   const digits = (BigInt(typed.n) * unit) / BigInt(typed.d);
   const significant = (digits < 0n ? -digits : digits).toString().length;
-  if (places < 2 && significant < 3) return false;
+  if (digits === 0n || (places < 2 && significant < 3)) return false;
   const n = BigInt(value.n);
   const d = BigInt(value.d);
   const sign = n < 0n ? -1n : 1n;
