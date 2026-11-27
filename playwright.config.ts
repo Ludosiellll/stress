@@ -1,6 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
 
 // Браузеры берутся из PLAYWRIGHT_BROWSERS_PATH (в облачном окружении — /opt/pw-browsers).
+// E2E_PORT lets two checkouts run the suite at the same time: each serves its own build on its own port.
+const port = Number(process.env['E2E_PORT'] ?? 4173);
+const origin = `http://localhost:${String(port)}`;
+
 export default defineConfig({
   testDir: 'tests/e2e',
   fullyParallel: true,
@@ -12,13 +16,13 @@ export default defineConfig({
   ...(process.env['CI'] ? { workers: 2 } : {}),
   reporter: process.env['CI'] ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
-    baseURL: 'http://localhost:4173',
+    baseURL: origin,
     trace: 'retain-on-failure',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: 'npm run build && npx vite preview --port 4173 --strictPort',
-    url: 'http://localhost:4173',
+    command: `npm run build && npx vite preview --port ${String(port)} --strictPort`,
+    url: origin,
     reuseExistingServer: !process.env['CI'],
     timeout: 120_000,
   },
