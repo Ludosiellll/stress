@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryRepository } from '../../data/memoryRepository';
-import { session } from '../../data/repository.contract';
+import { block, session } from '../../data/repository.contract';
 import type { SessionPlan } from '../../engine/planner';
 import { localDate } from '../format';
 import { MODULE_IDS } from '../../engine/types';
@@ -79,6 +79,7 @@ describe('Free', () => {
     const repo = new MemoryRepository();
     const yesterday = new Date(Date.now() - 86_400_000).toISOString();
     await repo.createSession(session('y', yesterday, { endedAt: yesterday }));
+    await repo.addBlock(block('y1', 'y', yesterday, { module: 'pzmr' }), [], []);
     const day2 = await renderFree(repo);
     fireEvent.click(screen.getByRole('button', { name: moduleTitles.pzmr }));
     expect((day2.onStart.mock.calls[0]?.[0] as SessionPlan).layout).toBe('pult');
@@ -94,6 +95,19 @@ describe('Free', () => {
     const off = await renderFree(repo);
     fireEvent.click(screen.getByRole('button', { name: moduleTitles.pzmr }));
     expect((off.onStart.mock.calls[0]?.[0] as SessionPlan).layout).toBe('mouse');
+  });
+
+  it('a day with only a number-series set is no training day of the card «Реакция и внимание» (§6.6)', async () => {
+    const repo = new MemoryRepository();
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString();
+    await repo.createSession(session('y', yesterday, { kind: 'free', endedAt: yesterday }));
+    await repo.addBlock(block('y1', 'y', yesterday, { module: 'numseries' }), [], []);
+    const { onStart } = await renderFree(repo);
+    fireEvent.click(screen.getByRole('button', { name: moduleTitles.gorbov }));
+    const plan = onStart.mock.calls[0]?.[0] as SessionPlan;
+    expect(plan.layout).toBe('keyboard');
+    // The table plays its three tasks on one table, not 5 minutes (§6.3).
+    expect(plan.segments).toEqual([{ module: 'gorbov', budgetMs: 0, purpose: 'free', runs: 3 }]);
   });
 
   it('a diagnostic is no training day: the day after it plays the primary (T-R64)', async () => {

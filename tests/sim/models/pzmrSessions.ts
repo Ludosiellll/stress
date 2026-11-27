@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryRepository } from '../../../src/data/memoryRepository';
 import { currentPhase, firstSessionAt } from '../../../src/engine/phases';
-import { planFree, planTraining, taperBudget, type Segment, type SessionPlan } from '../../../src/engine/planner';
+import { PART_MINUTES, planFree, planTraining, type Segment, type SessionPlan } from '../../../src/engine/planner';
 import { createRng } from '../../../src/engine/rng';
 import { mean } from '../../../src/engine/stats';
 import { FLOOR_FACTOR } from '../../../src/engine/windowFloor';
@@ -130,12 +130,12 @@ export interface SimCase {
 /** Free ПЗМР: 5 minutes, 8 blocks of 40 s. */
 const free = (planSeed: number): Promise<SessionPlan> => Promise.resolve(planFree('pzmr', planSeed));
 
-/** A ПЗМР reaction slot: 5 minutes, 11 blocks of 28 s (in the taper × 0.6: 7 blocks). */
-const pzmrSlot = (taper: boolean): Segment => ({ module: 'pzmr', budgetMs: taper ? taperBudget(300_000) : 300_000, purpose: 'reaction' });
+/** A ПЗМР main slot: 5 minutes, 11 blocks of 28 s (in the taper PART_MINUTES.taper.main, 3 minutes: 7 blocks). */
+const pzmrSlot = (taper: boolean): Segment => ({ module: 'pzmr', budgetMs: (taper ? PART_MINUTES.taper.main : 5) * 60_000, purpose: 'reaction' });
 
 /**
  * A training session cut to the day's ПЗМР warm-up (2 minutes, 5 blocks of 28 s; 1 minute, 3 blocks in the taper)
- * and a ПЗМР reaction slot (F5: ПЗМР is in the reaction pool, and only that slot moves L_saved). Planned as Home
+ * and a ПЗМР main slot (F5: ПЗМР is in the main pool of the card, and only that slot moves L_saved). Planned as Home
  * does: the phase from the first session (firstSessionAt).
  */
 export async function warmupAndSlot(planSeed: number, repo: MemoryRepository, todayIso: string, testDate: string | null = null): Promise<SessionPlan> {

@@ -35,8 +35,21 @@ describe('currentPhase', () => {
       reason: 'first_days',
       dayNumber: 1,
       daysToTest: null,
-      uncalibrated: [...MODULE_IDS],
+      uncalibrated: MODULE_IDS.filter((m) => m !== 'numseries'),
     });
+  });
+
+  it('calibration counts the modules of the card «Реакция и внимание»: number series are never uncalibrated (§6.3)', () => {
+    expect(phase(1, null, states(0)).uncalibrated).not.toContain('numseries');
+    // Number series without a single block do not keep the phase in «База»: development comes without them.
+    expect(phase(15, null, states(3, { numseries: 0 }))).toEqual({
+      phase: 'development',
+      reason: 'weak_spots',
+      dayNumber: 15,
+      daysToTest: null,
+      uncalibrated: [],
+    });
+    expect(phase(20, null, states(3, { numseries: 0, memory: 2 }))).toMatchObject({ phase: 'base', reason: 'calibration', uncalibrated: ['memory'] });
   });
 
   it('base for the first 14 days, development from day 15 when everything is calibrated', () => {

@@ -832,14 +832,14 @@ describe('buildResultHistory', () => {
     const entries = [...history.values()].flat();
     expect(entries.some((e) => e.sessionId === diagnostic?.id)).toBe(false);
     const later = new Date(Date.parse(blocks.at(-1)?.startedAt ?? '') + DAY_MS).toISOString();
+    // Every module was played outside the diagnostic. «Красно-чёрная таблица» plays its three tasks at any scale (§6.3):
+    // the alternating one gives its number.
     const counted = new Set(blocks.filter((b) => b.sessionId !== diagnostic?.id).map((b) => b.module));
-    // At the e2e scale «Красно-чёрная таблица» plays one block, the black table: it has no alternating task to time.
-    counted.delete('gorbov');
     const withUsual = new Set(
       [...history].filter(([, list]) => usualOf(list.map((e) => ({ at: e.at, value: e.value })), later) !== null).map(([key]) => key.split('|')[0]),
     );
     expect(withUsual).toEqual(counted);
-    expect([...counted].sort()).toEqual(['gonogo', 'memory', 'numseries', 'pomeh', 'pzmr', 'rdo', 'schulte', 'stroop', 'szmr', 'taskswitch']);
+    expect([...counted].sort()).toEqual(['gonogo', 'gorbov', 'memory', 'numseries', 'pomeh', 'pzmr', 'rdo', 'schulte', 'stroop', 'szmr', 'taskswitch']);
   });
 
   it('a 0.3.0 segment of «Красно-чёрная таблица» (three tasks, then tables of its own) gives its number', () => {

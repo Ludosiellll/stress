@@ -111,22 +111,30 @@ export interface ModuleState {
 
 const MS_PER_MIN = 60_000;
 const DIAGNOSTIC_INTERVAL_DAYS = 14;
+/** A free exercise lasts this long, unless it has a fixed volume (planFree). */
+const FREE_MINUTES = 5;
 
-/** Pools of the training slots (§7.1). Pool order is the tie order at equal priority. */
-export const REACTION_POOL: readonly ModuleId[] = ['szmr', 'gonogo', 'rdo', 'pomeh', 'pzmr'];
-export const ATTENTION_POOL: readonly ModuleId[] = ['gorbov', 'schulte', 'stroop', 'taskswitch'];
-/** The «внимание и память» slot; the module already picked for attention is left out. */
-export const MEMORY_SLOT_POOL: readonly ModuleId[] = ['memory', ...ATTENTION_POOL];
+/**
+ * The card «Реакция и внимание» (spec §6.3): two main exercises from MAIN_POOL and one short one from SHORT_POOL. Pool
+ * order is the tie order at equal priority; ПЗМР comes last in the main pool (F5). Number series are on the card
+ * «Счёт и логика» now.
+ */
+export const MAIN_POOL: readonly ModuleId[] = ['szmr', 'gonogo', 'rdo', 'pomeh', 'stroop', 'taskswitch', 'pzmr'];
+export const SHORT_POOL: readonly ModuleId[] = ['memory', 'gorbov', 'schulte'];
 export const FINISHER_POOL: readonly ModuleId[] = ['szmr', 'gonogo', 'rdo', 'pomeh', 'stroop', 'taskswitch'];
 
-/** Reaction segments are 5 minutes, 6 in the overload phase («длинные прогоны», П5). */
-export const REACTION_MINUTES = 5;
-export const OVERLOAD_REACTION_MINUTES = 6;
-/** Finisher length per phase; none in «База» (calibration, W2-R12) and none in the taper. */
-export const FINISHER_MINUTES: Readonly<Record<PhaseId, number | null>> = { base: null, development: 3, overload: 5, taper: null };
-/** Taper volume: every budget × 0.6, i.e. 40 % less. */
-export const TAPER_VOLUME = 0.6;
-const BUDGET_STEP_MS = 30_000;
+/**
+ * The minutes of each step of the card by phase (§6.3): the warm-up, each main exercise, the short one and the finisher
+ * (none in «База», calibration W2-R12, and none in the taper).
+ */
+export const PART_MINUTES: Readonly<Record<PhaseId, { warmup: number; main: number; short: number; finisher: number | null }>> = {
+  base: { warmup: 2, main: 5, short: 3, finisher: null },
+  development: { warmup: 2, main: 5, short: 3, finisher: 2 },
+  overload: { warmup: 2, main: 6, short: 3, finisher: 3 },
+  taper: { warmup: 1, main: 3, short: 2, finisher: null },
+};
+/** «Красно-чёрная таблица» as the short exercise plays a fixed series of three tasks on one table (§6.3). */
+export const GORBOV_SHORT_RUNS = 3;
 /** Taper rehearsals (П5): two control diagnostics from TAPER_DAYS before the test date on, at least 2 days apart. */
 const REHEARSALS = 2;
 const REHEARSAL_GAP_DAYS = 2;
@@ -201,11 +209,6 @@ export function modulePriority(s: ModuleState, todayIso: string): number {
   return Math.min(daysSince, 7) / 7 + weakness + (s.plateau ? 0.5 : 0);
 }
 
-/** A taper budget: × 0.6, rounded to 30 s, at least 30 s. */
-export function taperBudget(ms: number): number {
-  return Math.max(BUDGET_STEP_MS, Math.round((ms * TAPER_VOLUME) / BUDGET_STEP_MS) * BUDGET_STEP_MS);
-}
-
 /** `modules` by priority, highest first; ties keep the given order. */
 function byPriority(modules: readonly ModuleId[], states: Record<ModuleId, ModuleState>, todayIso: string): ModuleId[] {
   return modules
@@ -235,16 +238,16 @@ function pick(
 }
 
 /**
- * The daily session (§7.1) for the phase (§7.2): ПЗМР warm-up 2 min (at warmupLevel, F5); two reaction modules
- * 5 min each (6 in the overload phase; ПЗМР is in their pool too, F5); an attention module and a memory-or-attention
- * module 5 min each; number series 10 min; then the finisher (3 min in development, 5 in overload; none in base and
- * taper). The taper scales every budget by 0.6 (to 30 s) and skips never-trained modules. A reaction, attention or
- * memory segment whose module is on a plateau mixes in overload blocks; the warm-up and the finisher never do, and
- * nothing does in the taper (it cuts the load).
- * When a test-format run is due (testFormatDue over `extras`; none without them), it comes first, before the warm-up
- * (a cold start), in the taper too (F4): it takes one reaction slot, its module plays in no other slot, and a ПЗМР run
- * replaces the warm-up. With the extras the plan also names the layout of the day (dayLayout of the training day, F9,
- * T-R64).
+ * The card «Реакция и внимание» (spec §6.3) for the phase (§7.2), the minutes of each step from PART_MINUTES: the ПЗМР
+ * warm-up (at warmupLevel, F5); two main exercises from MAIN_POOL (ПЗМР is in it too, F5); one short exercise from
+ * SHORT_POOL — «Красно-чёрная таблица» plays GORBOV_SHORT_RUNS tasks on one table instead of minutes (budget 0, runs);
+ * then the finisher of the phase (none in base and taper). The taper skips never-trained modules. A main or short
+ * segment whose module is on a plateau mixes in overload blocks; the warm-up and the finisher never do, and nothing does
+ * in the taper (it cuts the load).
+ * When a test-format run («длинная серия») is due (testFormatDue over `extras`; none without them), it comes first,
+ * before the warm-up (a cold start), in the taper too (F4): it takes one main slot, its module plays in no other slot,
+ * and a ПЗМР run replaces the warm-up. With the extras the plan also names the layout of the day (dayLayout of the
+ * training day, F9, T-R64).
  */
 export function planTraining(
   states: Record<ModuleId, ModuleState>,
@@ -255,28 +258,24 @@ export function planTraining(
 ): SessionPlan {
   const taper = phase.phase === 'taper';
   const ctx = { states, todayIso, taper };
-  const budget = (minutes: number): number => (taper ? taperBudget(minutes * MS_PER_MIN) : minutes * MS_PER_MIN);
-  const slot = (module: ModuleId, minutes: number, purpose: SegmentPurpose): Segment =>
-    states[module].plateau && !taper
-      ? { module, budgetMs: budget(minutes), purpose, overload: 'mix' }
-      : { module, budgetMs: budget(minutes), purpose };
+  const minutes = PART_MINUTES[phase.phase];
+  const slot = (module: ModuleId, volume: Pick<Segment, 'budgetMs' | 'runs'>, purpose: SegmentPurpose): Segment => {
+    const segment: Segment = { module, ...volume, purpose };
+    return states[module].plateau && !taper ? { ...segment, overload: 'mix' } : segment;
+  };
 
-  const reactionMinutes = phase.phase === 'overload' ? OVERLOAD_REACTION_MINUTES : REACTION_MINUTES;
   const runs = extras?.testFormatRuns;
   const run = runs !== undefined && testFormatDue(runs, phase.dayNumber, todayIso) ? nextTestFormat(runs) : null;
-  const reaction = pick(REACTION_POOL, run === null ? 2 : 1, ctx, run);
-  const [attention] = pick(ATTENTION_POOL, 1, ctx) as [ModuleId];
-  const [memorySlot] = pick(MEMORY_SLOT_POOL, 1, ctx, attention) as [ModuleId];
+  const main = pick(MAIN_POOL, run === null ? 2 : 1, ctx, run);
+  const [short] = pick(SHORT_POOL, 1, ctx) as [ModuleId];
   const segments: Segment[] = [
     ...(run === null ? [] : [testFormatSegment(run)]),
-    ...(run === 'pzmr' ? [] : [{ module: 'pzmr', budgetMs: budget(2), purpose: 'warmup' } satisfies Segment]),
-    ...reaction.map((m) => slot(m, reactionMinutes, 'reaction')),
-    slot(attention, 5, 'attention'),
-    slot(memorySlot, 5, 'attention'),
-    { module: 'numseries', budgetMs: budget(10), purpose: 'logic' },
+    ...(run === 'pzmr' ? [] : [{ module: 'pzmr', budgetMs: minutes.warmup * MS_PER_MIN, purpose: 'warmup' } satisfies Segment]),
+    ...main.map((m) => slot(m, { budgetMs: minutes.main * MS_PER_MIN }, 'reaction')),
+    slot(short, short === 'gorbov' ? { budgetMs: 0, runs: GORBOV_SHORT_RUNS } : { budgetMs: minutes.short * MS_PER_MIN }, 'attention'),
   ];
 
-  const finisherMinutes = FINISHER_MINUTES[phase.phase];
+  const finisherMinutes = minutes.finisher;
   if (finisherMinutes !== null) {
     const inPlan = new Set(segments.map((s) => s.module));
     const [finisher] = byPriority(
@@ -319,12 +318,20 @@ export interface FreeLayout {
   trainingDay: number;
 }
 
+/** What a free segment plays: 5 minutes; «Красно-чёрная таблица» its three tasks on one table, number series one block. */
+function freeVolume(module: ModuleId): Pick<Segment, 'budgetMs' | 'runs'> {
+  if (module === 'gorbov') return { budgetMs: 0, runs: GORBOV_SHORT_RUNS };
+  if (module === 'numseries') return { budgetMs: 0, runs: 1 };
+  return { budgetMs: FREE_MINUTES * MS_PER_MIN };
+}
+
 /**
- * One module for 5 minutes; with the phase of the day, its mark rate (F15, Р10); with the user's layout, its rotation and
- * the training day, the layout of the day (F9, T-R64; the primary without a phase).
+ * One module for 5 minutes (the table and number series a fixed volume, freeVolume); with the phase of the day, its mark
+ * rate (F15, Р10); with the user's layout, its rotation and the training day, the layout of the day (F9, T-R64; the
+ * primary without a phase).
  */
 export function planFree(module: ModuleId, seed: number, phase?: PhaseInfo, layout?: FreeLayout): SessionPlan {
-  let plan: SessionPlan = { kind: 'free', seed, segments: [{ module, budgetMs: 5 * MS_PER_MIN, purpose: 'free' }] };
+  let plan: SessionPlan = { kind: 'free', seed, segments: [{ module, ...freeVolume(module), purpose: 'free' }] };
   if (phase !== undefined) plan = { ...plan, feedback: feedbackRate(phase.phase) };
   if (layout === undefined) return plan;
   const day = phase === undefined ? null : { trainingDay: layout.trainingDay, daysToTest: phase.daysToTest };

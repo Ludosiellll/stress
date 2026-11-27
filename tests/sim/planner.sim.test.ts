@@ -3,7 +3,9 @@ import { deriveModuleStates, type DeriveBlock, type DeriveSession } from '../../
 import { currentPhase, firstSessionAt } from '../../src/engine/phases';
 import {
   L_NORM,
+  MAIN_POOL,
   OVERLOAD_LEVEL_STEP,
+  SHORT_POOL,
   TEST_FORMAT_FROM_DAY,
   TEST_FORMAT_ORDER,
   planTraining,
@@ -15,23 +17,30 @@ import { MODULE_IDS, type BlockFlag, type LayoutId, type ModuleId } from '../../
 import { Rand } from './models/learner';
 
 /**
- * Ruling W2-R40 (I1): 120 days of daily training planned by the real planTraining, in the phase currentPhase
- * gives (no test date: «База», then «Развитие», «Перегрузка» from day 60), with module states from the real
- * deriveModuleStates over the history so far. Every module plays at its norm, so no module is weaker than another
- * and only recency, plateaus and the finisher steer the plan.
+ * Ruling W2-R40 (I1), on the card «Реакция и внимание» of 0.4.0 (§6.3, §6.7): 120 days of daily training planned by
+ * the real planTraining, in the phase currentPhase gives (no test date: «База», then «Развитие», «Перегрузка» from
+ * day 60), with module states from the real deriveModuleStates over the history so far. Every module plays at its
+ * norm, so no module is weaker than another and only recency, plateaus and the finisher steer the plan. Number series
+ * are not on the card any more: they are neither planned nor checked.
  *
- * Each segment adds BLOCKS_PER_SEGMENT blocks the way the session builds them (blocks.ts isOverloadBlock): a finisher
- * plays only overload blocks; a mix (plateau) alternates a normal block and an overload block; the warm-up plays
- * warm-up blocks (F5); other segments play normal blocks. A normal block ends at L_NORM, an overload block 3 levels higher.
+ * Each segment adds BLOCKS_PER_SEGMENT blocks (a segment of fixed runs, the table, its runs) the way the session builds
+ * them (blocks.ts isOverloadBlock): a finisher plays only overload blocks; a mix (plateau) alternates a normal block and
+ * an overload block; the warm-up plays warm-up blocks (F5); other segments play normal blocks. A normal block ends at
+ * L_NORM, an overload block 3 levels higher.
  *
- * The finisher must not hide a module from its regular slot: every module gets a normal block at least every
- * MAX_GAP_DAYS days. Before the fix the finisher's overload blocks set lastTrainedAt, so the finisher module looked
+ * The finisher must not hide a module from its regular slot: every module of the card gets a normal block at least
+ * every MAX_GAP_DAYS days. Before the fix the finisher's overload blocks set lastTrainedAt, so the finisher module looked
  * trained yesterday, lost its slot and became the finisher again (taskswitch: no normal block in 120 days).
  */
 
 const DAYS = 120;
 const MAX_GAP_DAYS = 7;
 const BLOCKS_PER_SEGMENT = 2;
+/** The modules of the card «Реакция и внимание»: the main pool and the short one. */
+const CARD_MODULES: readonly ModuleId[] = [...MAIN_POOL, ...SHORT_POOL];
+
+/** The blocks a segment adds: its runs when it has a fixed volume (budget 0), else BLOCKS_PER_SEGMENT. */
+const blocksOf = (segment: Segment): number => (segment.budgetMs === 0 ? (segment.runs ?? 1) : BLOCKS_PER_SEGMENT);
 
 /** Local 18:00 of day `day` of the course (local calendar days, DST-safe). */
 const at = (day: number, minute: number): string => new Date(2026, 10, 2 + day, 18, minute).toISOString();
@@ -54,7 +63,7 @@ function simulate(): Record<ModuleId, number[]> {
     sessions.push({ id: sessionId, startedAt: today, kind: 'training' });
     let minute = 1;
     for (const segment of plan.segments) {
-      for (let i = 0; i < BLOCKS_PER_SEGMENT; i++) {
+      for (let i = 0; i < blocksOf(segment); i++) {
         const overload = isOverloadBlock(segment, i);
         // The warm-up is no regular block (F5): it keeps out of L_saved and lastTrainedAt like an overload block.
         const warmup = segment.purpose === 'warmup';
@@ -80,11 +89,12 @@ function gapsOf(days: readonly number[]): number[] {
 const longestGap = (days: readonly number[]): number => Math.max(...gapsOf(days));
 
 describe('planner simulation (W2-R40): 120 days with every module at its norm', () => {
-  it(`every module plays a normal block at least every ${String(MAX_GAP_DAYS)} days`, () => {
+  it(`every module of the card plays a normal block at least every ${String(MAX_GAP_DAYS)} days; number series never come`, () => {
     const regularDays = simulate();
-    const gaps = Object.fromEntries(MODULE_IDS.map((m) => [m, longestGap(regularDays[m])]));
+    const gaps = Object.fromEntries(CARD_MODULES.map((m) => [m, longestGap(regularDays[m])]));
     const tooLong = Object.entries(gaps).filter(([, gap]) => gap > MAX_GAP_DAYS);
     expect(tooLong).toEqual([]);
+    expect(regularDays.numseries).toEqual([]);
   });
 
   it('ПЗМР gets a regular reaction slot at least once in 7 days on average (F5)', () => {
@@ -188,6 +198,8 @@ function trains(schedule: Schedule, day: number, r: Rand): boolean {
 /** Each training day of the course, in order: its 0-based course day and the layout it played. */
 function simulateLayouts(primary: LayoutId, schedule: Schedule): { day: number; layout: LayoutId }[] {
   const sessions: DeriveSession[] = [{ id: 'diagnostic', startedAt: at(0, 0), kind: 'diagnostic' }];
+  // Every training plays blocks of the card (§6.6); the diagnostic does too, and still is no training day.
+  const card2 = new Set<string>(['diagnostic']);
   const testDate = at(LAYOUT_DAYS - 1, 0).slice(0, 10);
   const r = new Rand(7);
   const played: { day: number; layout: LayoutId }[] = [];
@@ -196,9 +208,11 @@ function simulateLayouts(primary: LayoutId, schedule: Schedule): { day: number; 
     const today = at(day, 30);
     const states = deriveModuleStates(sessions, []);
     const phase = currentPhase({ firstSessionAt: firstSessionAt(sessions), today, testDate, states });
-    const trainingDay = trainingDayNumber(sessions, today);
+    const trainingDay = trainingDayNumber(sessions, today, card2);
     const plan = planTraining(states, today, day + 1, phase, { testFormatRuns: [], layout: primary, layoutRotation: true, trainingDay });
-    sessions.push({ id: `s${String(day)}`, startedAt: today, kind: 'training' });
+    const id = `s${String(day)}`;
+    sessions.push({ id, startedAt: today, kind: 'training' });
+    card2.add(id);
     played.push({ day, layout: plan.layout ?? primary });
   }
   return played;

@@ -1,13 +1,12 @@
 import type { Repository } from '../data/repository';
-import type { DiagnosticRow, SessionRow, Settings } from '../data/rows';
+import type { BlockLevelRow, DiagnosticRow, SessionRow, Settings } from '../data/rows';
 import { signedDaysBetween } from '../engine/dates';
 import { MODULE_IDS } from '../engine/derive';
 import { parseResults, planDiagnostic } from '../engine/diagnostic';
 import { trainingDayNumber } from '../engine/layouts';
 import { BASE_DAYS, CALIBRATION_BLOCKS, currentPhase, firstSessionAt, type PhaseId, type PhaseInfo } from '../engine/phases';
 import {
-  OVERLOAD_REACTION_MINUTES,
-  TAPER_VOLUME,
+  PART_MINUTES,
   TEST_FORMAT_MINUTES,
   isDiagnosticDue,
   isRehearsalDue,
@@ -20,6 +19,7 @@ import {
 import { readinessOfLatest, type Ability, type Readiness } from '../engine/readiness';
 import { hashString } from '../engine/rng';
 import { computeStreak } from '../engine/streak';
+import { plural } from '../engine/text';
 import type { ModuleId, ReactionModuleId } from '../engine/types';
 import { moduleTitles } from '../modules/registry';
 import { dayLayoutLine } from '../session/steps';
@@ -87,8 +87,7 @@ const PHASE_TITLES: Record<PhaseId, string> = {
 
 const TAPER_HINTS: readonly string[] = ['Тренируйся утром, в то же время, на которое назначен тест.', 'Перед тестом спи не меньше 8 часов.'];
 
-const LONG_REACTION = `модули реакции по ${String(OVERLOAD_REACTION_MINUTES)} мин`;
-const TAPER_VOLUME_CUT = `объём меньше на ${String(Math.round((1 - TAPER_VOLUME) * 100))} %`;
+const LONG_REACTION = `модули реакции по ${String(PART_MINUTES.overload.main)} мин`;
 
 /**
  * The taper rules as the plan has them: «без новых модулей» only when no module of the plan is untried. A user with
@@ -96,7 +95,7 @@ const TAPER_VOLUME_CUT = `объём меньше на ${String(Math.round((1 - 
  */
 function taperRules(plan: Pick<SessionPlan, 'segments'>, untried: ReadonlySet<ModuleId>): string {
   const hasNew = plan.segments.some((s) => untried.has(s.module));
-  return `${TAPER_VOLUME_CUT}, ${hasNew ? 'без финишера' : 'без финишера и новых модулей'}`;
+  return hasNew ? 'без финишера' : 'без финишера и новых модулей';
 }
 
 /** The overload rules as the plan has them: the finisher is named only when the plan has one. */
@@ -160,8 +159,9 @@ const OVERLOAD_SUFFIX: Record<NonNullable<Segment['overload']>, string> = {
 };
 
 /**
- * A line of the plan on Home: «Струп — 3 мин — финишер с перегрузкой»; a test-format run (F4): «Прогон в формате теста:
- * СЗМР, 70 сигналов (около 3 мин)».
+ * A line of the plan on Home: «Струп — 3 мин — финишер с перегрузкой»; a segment of fixed runs, the number of tasks:
+ * «Красно-чёрные таблицы Горбова — 3 задания»; a test-format run (F4): «Прогон в формате теста: СЗМР, 70 сигналов
+ * (около 3 мин)».
  */
 export function planLine(s: Segment): string {
   if (s.purpose === 'test_format' && isTestFormat(s.module)) {
@@ -169,7 +169,16 @@ export function planLine(s: Segment): string {
     return `Прогон в формате теста: ${TEST_FORMAT_NAMES[s.module]}, ${signalsText(s.trialCount ?? 0)} (около ${minutes} мин)`;
   }
   const suffix = s.overload === undefined ? '' : OVERLOAD_SUFFIX[s.overload];
-  return `${moduleTitles[s.module]} — ${budgetMinutes(s.budgetMs)} мин${suffix}`;
+  const volume = s.runs === undefined ? `${budgetMinutes(s.budgetMs)} мин` : `${String(s.runs)} ${plural(s.runs, 'задание', 'задания', 'заданий')}`;
+  return `${moduleTitles[s.module]} — ${volume}${suffix}`;
+}
+
+/**
+ * The ids of the sessions with a block of an exercise of the card «Реакция и внимание» (any module but number series):
+ * only their days are training days for the layout of the day (trainingDayNumber, §6.6).
+ */
+export function card2Sessions(rows: readonly Pick<BlockLevelRow, 'sessionId' | 'module'>[]): Set<string> {
+  return new Set(rows.filter((r) => r.module !== 'numseries').map((r) => r.sessionId));
 }
 
 /** Everything Home shows, computed from the repository at the given local date (YYYY-MM-DD). */
@@ -196,8 +205,9 @@ export async function loadHomeModel(repo: Repository, today: string): Promise<Ho
     .filter((b) => b.flags.includes('test_format'))
     .map((b) => b.startedAt)
     .sort((a, b) => Date.parse(a) - Date.parse(b));
-  // The layout rotates over the training days (T-R64).
-  const extras = { testFormatRuns, layout: settings.layout, layoutRotation: settings.layoutRotation, trainingDay: trainingDayNumber(sessions, today) };
+  // The layout rotates over the training days of the card «Реакция и внимание» (T-R64, §6.6).
+  const trainingDay = trainingDayNumber(sessions, today, card2Sessions(blockLevels.flat()));
+  const extras = { testFormatRuns, layout: settings.layout, layoutRotation: settings.layoutRotation, trainingDay };
   const plan = planTraining(states, today, hashString(`${today}:${String(sessions.length)}`), phase, extras);
   const dayLayout = plan.layout ?? settings.layout;
   const untried = new Set(MODULE_IDS.filter((m) => states[m].lifetimeBlocks === 0));

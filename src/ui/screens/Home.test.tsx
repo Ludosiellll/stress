@@ -2,7 +2,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_RESULTS, type DiagnosticResults } from '../../engine/diagnostic';
 import { MemoryRepository } from '../../data/memoryRepository';
-import { session } from '../../data/repository.contract';
+import { block, session } from '../../data/repository.contract';
 import type { SessionPlan } from '../../engine/planner';
 import { settleUntil } from '../../testing/domFakes';
 import { createFakePlatform } from '../../testing/fakePlatform';
@@ -49,17 +49,10 @@ async function seedDiagnostic(repo: MemoryRepository, number: number, at: Date, 
 }
 
 describe('Home without history', () => {
-  it('shows the six plan segments with minutes and the base phase', async () => {
+  it('shows the four plan segments of the card «Реакция и внимание» with minutes and the base phase', async () => {
     await renderHome();
     expect(screen.getByRole('heading', { name: 'Сегодня' })).toBeTruthy();
-    expect(planLines()).toEqual([
-      'ПЗМР — 2 мин',
-      'Сложная реакция (СЗМР) — 5 мин',
-      'Go/No-Go — 5 мин',
-      'Красно-чёрные таблицы Горбова — 5 мин',
-      'Память — 5 мин',
-      'Числовые ряды — 10 мин',
-    ]);
+    expect(planLines()).toEqual(['ПЗМР — 2 мин', 'Сложная реакция (СЗМР) — 5 мин', 'Go/No-Go — 5 мин', 'Память — 3 мин']);
     expect(screen.getByText('Фаза: база')).toBeTruthy();
     expect(screen.getByText('День 1 из 14: калибровка уровней и стартовая диагностика.')).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'Напоминания' })).toBeNull();
@@ -101,13 +94,13 @@ describe('Home without history', () => {
     // Nothing is calibrated yet: no finisher in the plan, none in the reason.
     expect(screen.getByText('До теста 10 дн.: модули реакции по 6 мин.')).toBeTruthy();
     expect(planLines()[1]).toBe('Сложная реакция (СЗМР) — 6 мин');
-    expect(planLines()).toHaveLength(6);
+    expect(planLines()).toHaveLength(4);
   });
 
   it('the overload reason names the finisher that is in the plan', async () => {
     const repo = new MemoryRepository();
     await repo.saveSettings({ testDate: localDate(daysFromNow(10)) });
-    // РДО is calibrated (3 blocks) and not among today's reaction picks, so it becomes the finisher.
+    // РДО is calibrated (3 blocks) and not among today's main picks, so it becomes the finisher.
     await repo.saveModuleState({
       module: 'rdo',
       lSaved: 10,
@@ -118,8 +111,8 @@ describe('Home without history', () => {
       lifetimeBlocks: 3,
     });
     await renderHome(repo);
-    expect(screen.getByText('До теста 10 дн.: финишер 5 мин, модули реакции по 6 мин.')).toBeTruthy();
-    expect(planLines()[6]).toBe('Реакция на движущийся объект — 5 мин — финишер с перегрузкой');
+    expect(screen.getByText('До теста 10 дн.: финишер 3 мин, модули реакции по 6 мин.')).toBeTruthy();
+    expect(planLines()[4]).toBe('Реакция на движущийся объект — 3 мин — финишер с перегрузкой');
   });
 
   it('on the test day the reason says the test is today', async () => {
@@ -127,7 +120,7 @@ describe('Home without history', () => {
     await repo.saveSettings({ testDate: localDate(new Date()) });
     await renderHome(repo);
     expect(screen.getByText('Фаза: подводка')).toBeTruthy();
-    expect(screen.getByText('Сегодня тест: объём меньше на 40 %, без финишера.')).toBeTruthy();
+    expect(screen.getByText('Сегодня тест: без финишера.')).toBeTruthy();
     expect(screen.queryByText(/До теста/)).toBeNull();
   });
 
@@ -150,20 +143,13 @@ describe('Home in the taper', () => {
     const { onStart } = await renderHome(repo);
     expect(screen.getByText('Фаза: подводка')).toBeTruthy();
     // Nothing was trained yet: the plan is made of new modules, so the reason does not say «без новых модулей».
-    expect(screen.getByText('До теста 5 дн.: объём меньше на 40 %, без финишера.')).toBeTruthy();
+    expect(screen.getByText('До теста 5 дн.: без финишера.')).toBeTruthy();
     const hints = within(screen.getByRole('list', { name: 'Напоминания' })).getAllByRole('listitem');
     expect(hints.map((li) => li.textContent)).toEqual([
       'Тренируйся утром, в то же время, на которое назначен тест.',
       'Перед тестом спи не меньше 8 часов.',
     ]);
-    expect(planLines()).toEqual([
-      'ПЗМР — 1 мин',
-      'Сложная реакция (СЗМР) — 3 мин',
-      'Go/No-Go — 3 мин',
-      'Красно-чёрные таблицы Горбова — 3 мин',
-      'Память — 3 мин',
-      'Числовые ряды — 6 мин',
-    ]);
+    expect(planLines()).toEqual(['ПЗМР — 1 мин', 'Сложная реакция (СЗМР) — 3 мин', 'Go/No-Go — 3 мин', 'Память — 2 мин']);
     expect(screen.getByText('Генеральная репетиция: пройди контрольную диагностику (в подводке — 2 раза)')).toBeTruthy();
     expect(screen.queryByText(/Пора пройти/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Пройти диагностику' }));
@@ -195,6 +181,7 @@ describe('Home actions', () => {
   it('a training yesterday: today the remote control, said above the plan (F9)', async () => {
     const repo = new MemoryRepository();
     await repo.createSession(session('y', daysFromNow(-1).toISOString(), { endedAt: daysFromNow(-1).toISOString() }));
+    await repo.addBlock(block('y1', 'y', daysFromNow(-1).toISOString(), { module: 'pzmr' }), [], []);
     const { onStart } = await renderHome(repo);
     expect(screen.getByText('Сегодня раскладка: пульт (стрелки и цифры). Основная — клавиатура.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Начать тренировку' }));

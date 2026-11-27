@@ -79,15 +79,18 @@ test('full training session at scale 0.02 reaches done and wellbeing', async ({ 
   const screens = await playSession(page, { onScreen: checkSummaries(page, titles) });
   expect(screens).toContain('wellbeing');
   expect(screens.indexOf('wellbeing')).toBeLessThan(screens.lastIndexOf('done'));
+  // Number series left the card «Реакция и внимание» (§6.3): a training has no series screen.
+  expect(screens).not.toContain('series');
   await screenIs(page, 'done');
   await expect(page.getByRole('heading', { name: 'Сессия завершена' })).toBeVisible();
-  // The first day's plan («База», no history): ПЗМР, СЗМР, Go/No-Go, Горбов, Память, ряды; no finisher.
+  // The first day's plan («База», no history): the ПЗМР warm-up, СЗМР and Go/No-Go, Память as the short one; no finisher.
   const lines = page.getByRole('list', { name: 'Итог по модулям' }).getByRole('listitem');
-  await expect(lines).toHaveCount(6);
+  await expect(lines).toHaveCount(4);
   await expect(lines.first()).toContainText('ПЗМР: блоков');
-  for (const module of ['ПЗМР', 'Сложная реакция (СЗМР)', 'Go/No-Go', 'Красно-чёрные таблицы Горбова', 'Память', 'Числовые ряды']) {
+  for (const module of ['ПЗМР', 'Сложная реакция (СЗМР)', 'Go/No-Go', 'Память']) {
     expect(titles.some((t) => t.includes(module)), `a ${module} block was played`).toBe(true);
   }
+  expect(titles.some((t) => t.includes('Числовые ряды')), 'no number-series block').toBe(false);
   await primary(page);
   await screenIs(page, 'home');
   await expect(page.getByText('Серия: 1 дн.')).toBeVisible();
@@ -105,14 +108,12 @@ test('a test date in 20 days shows the overload phase on Home', async ({ page })
   await expect(page.getByText('До теста 20 дн.: модули реакции по 6 мин.')).toBeVisible();
   // The reason counts the days, so there is no second countdown under the plan.
   await expect(page.getByText(/До теста/)).toHaveCount(1);
-  // No module has 3 blocks yet, so there is no finisher; the reaction segments are 6 minutes long.
+  // No module has 3 blocks yet, so there is no finisher; the main exercises are 6 minutes long, the short one 3 (§6.3).
   await expect(page.getByRole('list', { name: 'План на сегодня' }).getByRole('listitem')).toHaveText([
     'ПЗМР — 2 мин',
     'Сложная реакция (СЗМР) — 6 мин',
     'Go/No-Go — 6 мин',
-    'Красно-чёрные таблицы Горбова — 5 мин',
-    'Память — 5 мин',
-    'Числовые ряды — 10 мин',
+    'Память — 3 мин',
   ]);
 
   // Clearing the date brings the first days' phase back at once.
@@ -349,6 +350,10 @@ test('number series: a skipped item counts as wrong', async ({ page }) => {
   await expect(counter).toHaveText('Задача 2 из 3');
   await playSession(page, { stopAt: 'summary' });
   await expect(page.locator('[data-screen="summary"]')).toContainText(/Верно 2 из 3 · пропущено 1 · среднее время \d+,\d\sс/);
+  // A free number-series exercise is one block (§6.3): the session ends after it.
+  await playSession(page);
+  await screenIs(page, 'done');
+  await expect(page.getByRole('list', { name: 'Итог по модулям' }).getByRole('listitem')).toHaveText(['Числовые ряды: блоков 1']);
 });
 
 test('settings layout pult changes key hints to arrows', async ({ page }) => {
@@ -371,8 +376,9 @@ test('settings layout pult changes key hints to arrows', async ({ page }) => {
 
 test('on a remote-control day the bot presses the arrows', async ({ page }) => {
   await openApp(page, E2E_URL);
-  // A training yesterday: today is the second training day, the remote control's for a keyboard user (F9, T-R64).
-  await restoreBundle(page, await historyBundle(page, { sessions: [{ daysAgo: 1 }] }));
+  // A training yesterday with a block of the card «Реакция и внимание»: today is the second training day, the remote
+  // control's for a keyboard user (F9, T-R64, §6.6).
+  await restoreBundle(page, await historyBundle(page, { sessions: [{ daysAgo: 1, blocks: [{}] }] }));
   await expect(page.getByText('Сегодня раскладка: пульт (стрелки и цифры). Основная — клавиатура.')).toBeVisible();
   await startExercise(page, 'pzmr');
   await playSession(page, { stopAt: 'instruction' });

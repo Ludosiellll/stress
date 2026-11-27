@@ -80,14 +80,20 @@ const LAYOUT_ORDER: readonly LayoutId[] = ['keyboard', 'pult', 'mouse'];
 const PRIMARY_DAYS_BEFORE_TEST = 3;
 
 /**
- * Today's number among the training days (T-R64): the local calendar days with a training or free session before today,
- * plus 1 for today. Diagnostics, today's sessions, later days (a clock moved back) and unreadable dates do not count.
+ * Today's number among the training days (T-R64, §6.6): the local calendar days before today with a training or free
+ * session that has a block of an exercise of the card «Реакция и внимание» (its id in `card2Sessions`: any module but
+ * number series), plus 1 for today. A lone «Счёт и логика» set does not move the layout. Diagnostics, today's sessions,
+ * later days (a clock moved back) and unreadable dates do not count.
  */
-export function trainingDayNumber(sessions: readonly { startedAt: string; kind: SessionKind }[], todayIso: string): number {
+export function trainingDayNumber(
+  sessions: readonly { id: string; startedAt: string; kind: SessionKind }[],
+  todayIso: string,
+  card2Sessions: ReadonlySet<string>,
+): number {
   const today = localDayNumber(todayIso);
   const days = new Set<number>();
   for (const s of sessions) {
-    if (s.kind !== 'training' && s.kind !== 'free') continue;
+    if ((s.kind !== 'training' && s.kind !== 'free') || !card2Sessions.has(s.id)) continue;
     let day: number;
     try {
       day = localDayNumber(s.startedAt);

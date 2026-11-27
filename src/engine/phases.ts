@@ -13,9 +13,15 @@ export interface PhaseInfo {
   dayNumber: number;
   /** Days left to the test date; null without a date or once it has passed. */
   daysToTest: number | null;
-  /** Modules with fewer than CALIBRATION_BLOCKS blocks, in MODULE_IDS order (whatever the phase). */
+  /**
+   * Modules of the card «Реакция и внимание» (CALIBRATED_MODULES) with fewer than CALIBRATION_BLOCKS blocks, in
+   * MODULE_IDS order (whatever the phase).
+   */
   uncalibrated: ModuleId[];
 }
+
+/** The modules «База» calibrates: those of the card «Реакция и внимание», MODULE_IDS without number series (§6.3). */
+const CALIBRATED_MODULES: readonly ModuleId[] = MODULE_IDS.filter((m) => m !== 'numseries');
 
 /** «База» lasts at least this many days. */
 export const BASE_DAYS = 14;
@@ -47,8 +53,8 @@ export function firstSessionAt(sessions: readonly { readonly startedAt: string }
 /**
  * The phase of `today` (local YYYY-MM-DD), checked in this order:
  * 1. 0–9 days to the test → taper; 2. 10–28 days → overload; 3. no date (or a past one) and day ≥ 60 → overload;
- * 4. day ≤ 14 → base; 5. a module under 3 blocks → base (calibration); 6. otherwise development.
- * Days are local calendar days, so the phase changes at local midnight and never with a DST shift.
+ * 4. day ≤ 14 → base; 5. a module of the card «Реакция и внимание» under 3 blocks → base (calibration); 6. otherwise
+ * development. Days are local calendar days, so the phase changes at local midnight and never with a DST shift.
  */
 export function currentPhase(i: {
   firstSessionAt: string | null;
@@ -59,7 +65,7 @@ export function currentPhase(i: {
   const dayNumber = i.firstSessionAt === null ? 1 : daysBetween(i.firstSessionAt, i.today) + 1;
   const toTest = i.testDate === null ? null : signedDaysBetween(i.today, i.testDate);
   const daysToTest = toTest !== null && toTest >= 0 ? toTest : null;
-  const uncalibrated = MODULE_IDS.filter((m) => !isCalibrated(i.states[m]));
+  const uncalibrated = CALIBRATED_MODULES.filter((m) => !isCalibrated(i.states[m]));
   const info = (phase: PhaseId, reason: PhaseReason): PhaseInfo => ({ phase, reason, dayNumber, daysToTest, uncalibrated });
 
   if (daysToTest !== null && daysToTest <= TAPER_DAYS) return info('taper', 'taper');

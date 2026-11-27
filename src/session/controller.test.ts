@@ -308,8 +308,8 @@ describe('SessionController — flow', () => {
     const plan = firstDayPlan(await repo.getModuleStates(), T0, 42);
     const h = await begin(plan, { repo });
     const seen = await drive(h, { blockMs: 150_000 });
-    const summaries = (n: number): string[] => Array<string>(n).fill('summary');
     const blocks = (step: string, n: number): string[] => Array.from({ length: n }, () => [step, 'summary']).flat();
+    // The first day (§6.3): the warm-up, two main exercises, memory as the short one; no number series.
     expect(seen).toEqual([
       'instruction:pzmr',
       ...blocks('reaction_block:pzmr', 1),
@@ -317,12 +317,6 @@ describe('SessionController — flow', () => {
       ...blocks('reaction_block:szmr', 2),
       'instruction:gonogo',
       ...blocks('reaction_block:gonogo', 2),
-      'instruction:gorbov',
-      'table_block:gorbov:black_up',
-      'summary',
-      'instruction:gorbov',
-      'table_block:gorbov:red_down',
-      'summary',
       // Each memory block plays another mode, so each has its own instruction.
       'instruction:memory',
       'memory_block',
@@ -330,31 +324,13 @@ describe('SessionController — flow', () => {
       'instruction:memory',
       'memory_block',
       'summary',
-      'instruction:numseries',
-      ...['numseries_block', summaries(1), 'numseries_block', summaries(1), 'numseries_block', summaries(1)].flat(),
-      'numseries_block',
-      'summary',
       'wellbeing',
       'done',
     ]);
     const [session] = await repo.listSessions();
     expect(session).toMatchObject({ id: h.c.sessionId, kind: 'training', phase: 'base', appVersion: '0.1.0-test', startedAt: new Date(T0).toISOString() });
     expect(session?.endedAt).toBe(h.clock.now().toISOString());
-    expect((await repo.listBlocks()).map((b) => b.module)).toEqual([
-      'pzmr',
-      'szmr',
-      'szmr',
-      'gonogo',
-      'gonogo',
-      'gorbov',
-      'gorbov',
-      'memory',
-      'memory',
-      'numseries',
-      'numseries',
-      'numseries',
-      'numseries',
-    ]);
+    expect((await repo.listBlocks()).map((b) => b.module)).toEqual(['pzmr', 'szmr', 'szmr', 'gonogo', 'gonogo', 'memory', 'memory']);
     expect(expectStep(h.c, 'done')).toEqual({
       kind: 'done',
       sessionId: h.c.sessionId,
@@ -410,6 +386,46 @@ describe('SessionController — flow', () => {
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
     await h.c.continueAfterSummary();
     expectStep(h.c, 'done');
+  });
+
+  it('a training or free segment without a budget plays its runs (1 without), however long they take (§6.3)', async () => {
+    // Free «Красно-чёрная таблица»: three parts on one table, as in the diagnostic, long past 5 minutes.
+    const free = await begin(planFree('gorbov', 4));
+    expect(await drive(free, { blockMs: 10 * MIN })).toEqual([
+      'instruction:gorbov',
+      'table_block:gorbov:black_up',
+      'summary',
+      'instruction:gorbov',
+      'table_block:gorbov:red_down',
+      'summary',
+      'instruction:gorbov',
+      'table_block:gorbov:alternate',
+      'summary',
+      'done',
+    ]);
+    const tables = (await free.repo.listBlocks()).map((b) => JSON.parse(b.paramsJson) as { table: string; tableSeed: number });
+    expect(tables.map((t) => [t.table, t.tableSeed])).toEqual(Array.from({ length: 3 }, () => ['series', trainingBlockSeed(4, 0, 0, 0)]));
+    // The table as the short exercise of a training: its three parts, then the next segment; a segment without runs plays one.
+    const training = await begin({
+      kind: 'training',
+      seed: 5,
+      phase: 'development',
+      segments: [
+        { module: 'gorbov', budgetMs: 0, purpose: 'attention', runs: 3 },
+        { module: 'schulte', budgetMs: 0, purpose: 'attention' },
+      ],
+    });
+    const seen = await drive(training, { blockMs: 1 });
+    expect(seen.filter((s) => s.startsWith('table_block'))).toEqual([
+      'table_block:gorbov:black_up',
+      'table_block:gorbov:red_down',
+      'table_block:gorbov:alternate',
+      'table_block:schulte:schulte',
+    ]);
+    expect(seen.slice(-2)).toEqual(['wellbeing', 'done']);
+    // Free number series: one block.
+    const series = await drive(await begin(planFree('numseries', 1)), { blockMs: 1 });
+    expect(series.filter((s) => s === 'numseries_block')).toHaveLength(1);
   });
 
   it('instruction texts and key hints', async () => {
@@ -2774,8 +2790,11 @@ describe('SessionController — wellbeing', () => {
 });
 
 describe('SessionController — tables', () => {
+  /** A Горбов segment of 5 minutes: more blocks than the three of the series (the time loop, until U4a2). */
+  const tableMinutes = (seed: number): SessionPlan => ({ kind: 'free', seed, segments: [segment('gorbov', 5 * MIN)] });
+
   it('gorbov runs cycle the tasks with an instruction before each; table rows keep clicks', async () => {
-    const h = await begin(planFree('gorbov', 4));
+    const h = await begin(tableMinutes(4));
     const seen = await drive(h, { blockMs: 70_000 });
     expect(seen).toEqual([
       'instruction:gorbov',
@@ -2827,7 +2846,7 @@ describe('SessionController — tables', () => {
   });
 
   it('a restart of block 0 deals a new table, of blocks 1–2 keeps it; block 3 has its own (F10)', async () => {
-    const h = await begin(planFree('gorbov', 4));
+    const h = await begin(tableMinutes(4));
     const next = (): StepOf<'table_block'> => {
       if (h.c.step.kind === 'instruction') h.c.ackInstruction();
       return expectStep(h.c, 'table_block');
@@ -2904,7 +2923,7 @@ describe('SessionController — tables', () => {
 
   it('«what changed» after series block 2 describes the next block, an own table that may reshuffle (T-R65)', async () => {
     const repo = await calibratedRepo(stateWith('gorbov', { lSaved: 15, lastTrainedAt: T0, lifetimeBlocks: 10 }));
-    const h = await begin(planFree('gorbov', 4), { repo });
+    const h = await begin(tableMinutes(4), { repo });
     const views: BlockSummaryView[] = [];
     for (let k = 0; k < 3; k++) {
       if (h.c.step.kind === 'instruction') h.c.ackInstruction();
@@ -3281,7 +3300,8 @@ describe('SessionController — number series', () => {
   });
 
   it('later blocks are generated from the updated ratings', async () => {
-    const h = await begin(planFree('numseries', 21));
+    // A number-series segment of 5 minutes (free number series play one block now, §6.3).
+    const h = await begin({ kind: 'free', seed: 21, segments: [segment('numseries', 5 * MIN)] });
     h.c.ackInstruction();
     await h.c.submitNumSeries(perfectSeriesAnswers(expectStep(h.c, 'numseries_block').items));
     await h.c.continueAfterSummary();
@@ -4124,8 +4144,8 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(summary).toMatchObject({ correct: 3, total: 10, discarded: { reason: 'user', progress: 0.4 } });
     expect(summary.items.map((it) => it.skipped)).toEqual([undefined, undefined, undefined, undefined, true, true, true, true, true, true]);
     expect(summary.items.map((it) => it.itemId)).toEqual(block.items.map((it) => it.id));
-    // The next block follows.
-    expect(expectStep(h.c, 'numseries_block').items).not.toEqual(block.items);
+    // Free number series play one block (§6.3); a block counted after Esc is that block, so the session ends (§6.4).
+    expectStep(h.c, 'done');
   });
 
   it('number series: answers that are not the first items of the block are rejected', async () => {

@@ -120,25 +120,39 @@ describe('dayLayout (F9, T-R64)', () => {
   });
 });
 
-describe('trainingDayNumber (T-R64)', () => {
+describe('trainingDayNumber (T-R64, §6.6)', () => {
   const TODAY = '2026-10-14';
-  const at = (startedAt: string, kind: SessionKind = 'training') => ({ startedAt, kind });
+  /** A session with its id: the id is its local day, its time and kind. */
+  const at = (startedAt: string, kind: SessionKind = 'training') => ({ id: `${kind}@${startedAt}`, startedAt, kind });
+  /** Every session given has a block of a module of the card «Реакция и внимание». */
+  const card2 = (sessions: readonly { id: string }[]): ReadonlySet<string> => new Set(sessions.map((s) => s.id));
 
   it('no session yet: training day 1', () => {
-    expect(trainingDayNumber([], TODAY)).toBe(1);
+    expect(trainingDayNumber([], TODAY, new Set())).toBe(1);
   });
 
-  it('the local days with a training or free session before today, plus 1; two sessions on a day count once', () => {
+  it('the local days with a training or free session of the card before today, plus 1; two sessions on a day count once', () => {
     const sessions = [
       at('2026-10-08T09:00:00'),
       at('2026-10-08T20:00:00', 'free'),
       at('2026-10-10T09:00:00', 'free'),
       at('2026-10-12T23:30:00'),
     ];
-    expect(trainingDayNumber(sessions, TODAY)).toBe(4);
+    expect(trainingDayNumber(sessions, TODAY, card2(sessions))).toBe(4);
   });
 
-  it('diagnostics, today’s sessions, later days and unreadable dates do not count', () => {
+  it('a day counts only when its session has a block of the card: a lone number-series set or an empty session does not', () => {
+    const counted = at('2026-10-08T09:00:00');
+    const series = at('2026-10-10T09:00:00', 'free');
+    const empty = at('2026-10-12T09:00:00');
+    expect(trainingDayNumber([counted, series, empty], TODAY, card2([counted]))).toBe(2);
+    // The number-series set on the day of a counted session changes nothing.
+    const sameDay = at('2026-10-08T20:00:00', 'free');
+    expect(trainingDayNumber([counted, sameDay], TODAY, card2([counted]))).toBe(2);
+    expect(trainingDayNumber([counted, series, empty], TODAY, card2([counted, series, empty]))).toBe(4);
+  });
+
+  it('diagnostics, today’s sessions, later days and unreadable dates do not count, whatever their blocks', () => {
     const sessions = [
       at('2026-10-11T09:00:00', 'diagnostic'),
       at('2026-10-14T08:00:00'),
@@ -146,14 +160,15 @@ describe('trainingDayNumber (T-R64)', () => {
       at('yesterday'),
       at('2026-10-13T09:00:00', 'free'),
     ];
-    expect(trainingDayNumber(sessions, TODAY)).toBe(2);
+    expect(trainingDayNumber(sessions, TODAY, card2(sessions))).toBe(2);
   });
 
   it('an every-other-day course from day 2 rotates by training day: the primary comes back every other session', () => {
     // Calendar days 2, 4, 6, 8 of a course begun by a diagnostic on day 1: by calendar day they were all «others».
     const days = ['2026-10-02', '2026-10-04', '2026-10-06', '2026-10-08'];
     const layouts = days.map((d, i) => {
-      const trainingDay = trainingDayNumber(days.slice(0, i).map((x) => at(`${x}T09:00:00`)), d);
+      const before = days.slice(0, i).map((x) => at(`${x}T09:00:00`));
+      const trainingDay = trainingDayNumber(before, d, card2(before));
       return dayLayout('keyboard', { trainingDay, daysToTest: null }, true);
     });
     expect(layouts).toEqual(['keyboard', 'pult', 'keyboard', 'mouse']);

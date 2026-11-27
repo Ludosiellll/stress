@@ -4,13 +4,13 @@ import { exportBundle } from '../data/export';
 import { importBundle } from '../data/importBundle';
 import { MemoryRepository } from '../data/memoryRepository';
 import { block, session } from '../data/repository.contract';
-import type { DiagnosticRow } from '../data/rows';
+import type { DiagnosticRow, SessionRow } from '../data/rows';
 import { EMPTY_RESULTS, diagnosticSegmentSeed, type DiagnosticResults } from '../engine/diagnostic';
 import { currentPhase, firstSessionAt, type PhaseInfo } from '../engine/phases';
-import type { Segment, SessionPlan } from '../engine/planner';
+import { PART_MINUTES, type Segment, type SessionPlan } from '../engine/planner';
 import { readiness } from '../engine/readiness';
 import { MODULE_IDS, type ModuleId } from '../engine/types';
-import { loadHomeModel, phaseOfDay, phaseTexts, planLine, readinessOf } from './homeModel';
+import { card2Sessions, loadHomeModel, phaseOfDay, phaseTexts, planLine, readinessOf } from './homeModel';
 
 const EMPTY: DiagnosticResults = EMPTY_RESULTS;
 
@@ -153,8 +153,9 @@ describe('loadHomeModel', () => {
     const repo = new MemoryRepository();
     // Day 1: the primary, no line.
     expect(await loadHomeModel(repo, TODAY)).toMatchObject({ plan: { layout: 'keyboard' }, layoutLine: null });
-    // A training yesterday: today is day 2, the remote control.
+    // A training yesterday with a block of the card: today is day 2, the remote control.
     await repo.createSession(session('y', '2026-10-13T10:00:00'));
+    await repo.addBlock(block('y1', 'y', '2026-10-13T10:01:00', { module: 'szmr' }), [], []);
     expect(await loadHomeModel(repo, TODAY)).toMatchObject({
       plan: { layout: 'pult' },
       layoutLine: 'Сегодня раскладка: пульт (стрелки и цифры). Основная — клавиатура.',
@@ -169,12 +170,17 @@ describe('loadHomeModel', () => {
     // A diagnostic three days ago starts the course; trainings two days ago and today: today is calendar day 4 but the
     // second training day, the remote control.
     const repo = new MemoryRepository();
-    await repo.createSession(session('d', '2026-10-11T10:00:00', { kind: 'diagnostic' }));
+    /** A session with a block of the card «Реакция и внимание» (§6.6). */
+    const withBlock = async (id: string, at: string, kind: SessionRow['kind'] = 'training'): Promise<void> => {
+      await repo.createSession(session(id, at, { kind }));
+      await repo.addBlock(block(`${id}1`, id, at, { module: 'gorbov' }), [], []);
+    };
+    await withBlock('d', '2026-10-11T10:00:00', 'diagnostic');
     expect(await loadHomeModel(repo, TODAY)).toMatchObject({ phase: { dayNumber: 4 }, plan: { layout: 'keyboard' } });
-    await repo.createSession(session('t', '2026-10-12T10:00:00'));
+    await withBlock('t', '2026-10-12T10:00:00');
     // Two sessions on one day are one training day; today's sessions are not counted.
-    await repo.createSession(session('f', '2026-10-12T19:00:00', { kind: 'free' }));
-    await repo.createSession(session('now', '2026-10-14T08:00:00'));
+    await withBlock('f', '2026-10-12T19:00:00', 'free');
+    await withBlock('now', '2026-10-14T08:00:00');
     expect(await loadHomeModel(repo, TODAY)).toMatchObject({ plan: { layout: 'pult' } });
   });
 
@@ -184,7 +190,7 @@ describe('loadHomeModel', () => {
     // The earliest session of any kind starts the count: day 1 was 2026-09-24, today is day 21.
     await repo.createSession(session('d', '2026-09-24T23:30:00', { kind: 'diagnostic' }));
     let m = await loadHomeModel(repo, TODAY);
-    expect(m.phase).toEqual({ phase: 'base', reason: 'calibration', dayNumber: 21, daysToTest: null, uncalibrated: [...MODULE_IDS] });
+    expect(m.phase).toEqual({ phase: 'base', reason: 'calibration', dayNumber: 21, daysToTest: null, uncalibrated: MODULE_IDS.filter((x) => x !== 'numseries') });
     expect(m.plan.phase).toBe('base');
     expect(m.phaseTitle).toBe('Фаза: база');
     expect(m.phaseWhy).toMatch(/^Нужно откалибровать \(по 3 блока\): ПЗМР, /);
@@ -222,7 +228,7 @@ describe('loadHomeModel', () => {
     expect(m.plan.phase).toBe('taper');
     expect(m.testLine).toBeNull();
     // Nothing was ever trained, so the taper plan is made of new modules and the reason does not deny it (B2).
-    expect(m.phaseWhy).toBe('До теста 5 дн.: объём меньше на 40 %, без финишера.');
+    expect(m.phaseWhy).toBe('До теста 5 дн.: без финишера.');
     expect(m.hints).toHaveLength(2);
     expect(m.rehearsalDue).toBe(true);
 
@@ -266,16 +272,14 @@ describe('phaseTexts', () => {
     purpose,
     ...over,
   });
-  /** The overload-phase plan: reaction modules 6 min each, with or without the 5-minute finisher. */
+  /** The overload-phase plan: main exercises 6 min each, the short one 3, with or without the 3-minute finisher. */
   const overloadPlan = (finisher: boolean): Pick<SessionPlan, 'segments'> => ({
     segments: [
       seg('pzmr', 'warmup', 120000),
       seg('szmr', 'reaction', 360000),
       seg('gonogo', 'reaction', 360000),
-      seg('gorbov', 'attention', 300000),
-      seg('memory', 'attention', 300000),
-      seg('numseries', 'logic', 600000),
-      ...(finisher ? [seg('rdo', 'finisher', 300000, { overload: 'finisher' })] : []),
+      seg('memory', 'attention', 180000),
+      ...(finisher ? [seg('rdo', 'finisher', 180000, { overload: 'finisher' })] : []),
     ],
   });
   const NO_PLAN: Pick<SessionPlan, 'segments'> = { segments: [] };
@@ -299,19 +303,26 @@ describe('phaseTexts', () => {
     });
     expect(phaseTexts(info({ phase: 'overload', reason: 'test_soon', daysToTest: 20 }), overloadPlan(true), NONE_NEW)).toEqual({
       title: 'Фаза: перегрузка',
-      why: 'До теста 20 дн.: финишер 5 мин, модули реакции по 6 мин.',
+      why: 'До теста 20 дн.: финишер 3 мин, модули реакции по 6 мин.',
       hints: [],
     });
     expect(phaseTexts(info({ phase: 'overload', reason: 'day_60', dayNumber: 64 }), overloadPlan(true), NONE_NEW)).toEqual({
       title: 'Фаза: перегрузка',
-      why: '64-й день тренировок, дата теста не задана: финишер 5 мин, модули реакции по 6 мин.',
+      why: '64-й день тренировок, дата теста не задана: финишер 3 мин, модули реакции по 6 мин.',
       hints: [],
     });
     expect(phaseTexts(info({ phase: 'taper', reason: 'taper', daysToTest: 5 }), NO_PLAN, NONE_NEW)).toEqual({
       title: 'Фаза: подводка',
-      why: 'До теста 5 дн.: объём меньше на 40 %, без финишера и новых модулей.',
+      why: 'До теста 5 дн.: без финишера и новых модулей.',
       hints: ['Тренируйся утром, в то же время, на которое назначен тест.', 'Перед тестом спи не меньше 8 часов.'],
     });
+  });
+
+  it('the minutes of the main exercises in the overload reason are those of PART_MINUTES', () => {
+    expect(PART_MINUTES.overload.main).toBe(6);
+    expect(phaseTexts(info({ phase: 'overload', reason: 'test_soon', daysToTest: 20 }), overloadPlan(false), NONE_NEW).why).toContain(
+      `модули реакции по ${String(PART_MINUTES.overload.main)} мин`,
+    );
   });
 
   it('the overload reason mentions the finisher only when the plan has one', () => {
@@ -327,20 +338,14 @@ describe('phaseTexts', () => {
     const taper = info({ phase: 'taper', reason: 'taper', daysToTest: 5 });
     const plan = { segments: [seg('pzmr', 'warmup', 60000), seg('szmr', 'reaction', 180000), seg('gonogo', 'reaction', 180000)] };
     // Go/No-Go was never trained and fills a slot the trained modules could not: the plan has a new module.
-    expect(phaseTexts(taper, plan, new Set<ModuleId>(['gonogo', 'stroop'])).why).toBe('До теста 5 дн.: объём меньше на 40 %, без финишера.');
+    expect(phaseTexts(taper, plan, new Set<ModuleId>(['gonogo', 'stroop'])).why).toBe('До теста 5 дн.: без финишера.');
     // Струп was never trained and was left out: the plan has none.
-    expect(phaseTexts(taper, plan, new Set<ModuleId>(['stroop'])).why).toBe(
-      'До теста 5 дн.: объём меньше на 40 %, без финишера и новых модулей.',
-    );
+    expect(phaseTexts(taper, plan, new Set<ModuleId>(['stroop'])).why).toBe('До теста 5 дн.: без финишера и новых модулей.');
   });
 
   it('the test day says the test is today', () => {
-    expect(phaseTexts(info({ phase: 'taper', reason: 'taper', daysToTest: 0 }), NO_PLAN, NONE_NEW).why).toBe(
-      'Сегодня тест: объём меньше на 40 %, без финишера и новых модулей.',
-    );
-    expect(phaseTexts(info({ phase: 'taper', reason: 'taper', daysToTest: 1 }), NO_PLAN, NONE_NEW).why).toBe(
-      'До теста 1 дн.: объём меньше на 40 %, без финишера и новых модулей.',
-    );
+    expect(phaseTexts(info({ phase: 'taper', reason: 'taper', daysToTest: 0 }), NO_PLAN, NONE_NEW).why).toBe('Сегодня тест: без финишера и новых модулей.');
+    expect(phaseTexts(info({ phase: 'taper', reason: 'taper', daysToTest: 1 }), NO_PLAN, NONE_NEW).why).toBe('До теста 1 дн.: без финишера и новых модулей.');
   });
 });
 
@@ -366,5 +371,39 @@ describe('planLine', () => {
     );
     expect(planLine({ module: 'gorbov', budgetMs: 210000, purpose: 'attention' })).toBe('Красно-чёрные таблицы Горбова — 3,5 мин');
     expect(planLine({ module: 'pzmr', budgetMs: 60000, purpose: 'warmup' })).toBe('ПЗМР — 1 мин');
+  });
+
+  it('a segment of fixed runs: the number of tasks instead of minutes', () => {
+    expect(planLine({ module: 'gorbov', budgetMs: 0, purpose: 'attention', runs: 3 })).toBe('Красно-чёрные таблицы Горбова — 3 задания');
+    expect(planLine({ module: 'gorbov', budgetMs: 0, purpose: 'attention', runs: 3, overload: 'mix' })).toBe(
+      'Красно-чёрные таблицы Горбова — 3 задания — с блоками перегрузки (плато)',
+    );
+    expect(planLine({ module: 'numseries', budgetMs: 0, purpose: 'free', runs: 1 })).toBe('Числовые ряды — 1 задание');
+    expect(planLine({ module: 'gorbov', budgetMs: 0, purpose: 'free', runs: 5 })).toBe('Красно-чёрные таблицы Горбова — 5 заданий');
+  });
+});
+
+describe('card2Sessions (§6.6)', () => {
+  it('the ids of the sessions with a block of any module but number series', () => {
+    const rows = [
+      { sessionId: 'a', module: 'pzmr' },
+      { sessionId: 'b', module: 'numseries' },
+      { sessionId: 'c', module: 'memory' },
+      { sessionId: 'c', module: 'numseries' },
+      { sessionId: 'a', module: 'gorbov' },
+    ] as const;
+    expect([...card2Sessions(rows)].sort()).toEqual(['a', 'c']);
+    expect(card2Sessions([])).toEqual(new Set());
+  });
+
+  it('loadHomeModel counts the training days by them: a day with only a number-series set does not rotate the layout', async () => {
+    const repo = new MemoryRepository();
+    // Yesterday: a free number-series set only. Today would be the second training day if it counted (the remote control).
+    await repo.createSession(session('y', '2026-10-13T10:00:00', { kind: 'free', endedAt: '2026-10-13T10:10:00' }));
+    await repo.addBlock(block('y1', 'y', '2026-10-13T10:01:00', { module: 'numseries' }), [], []);
+    expect((await loadHomeModel(repo, '2026-10-14')).plan.layout).toBe('keyboard');
+    // A ПЗМР block in that session makes it a training day of the card.
+    await repo.addBlock(block('y2', 'y', '2026-10-13T10:05:00', { module: 'pzmr' }), [], []);
+    expect((await loadHomeModel(repo, '2026-10-14')).plan.layout).toBe('pult');
   });
 });

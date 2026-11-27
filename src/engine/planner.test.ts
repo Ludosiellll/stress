@@ -2,12 +2,13 @@ import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PhaseId, PhaseInfo } from './phases';
 import {
-  ATTENTION_POOL,
   FINISHER_POOL,
+  GORBOV_SHORT_RUNS,
   L_NORM,
-  MEMORY_SLOT_POOL,
+  MAIN_POOL,
   OLD_L_NORM,
-  REACTION_POOL,
+  PART_MINUTES,
+  SHORT_POOL,
   TEST_FORMAT_FROM_DAY,
   TEST_FORMAT_MINUTES,
   TEST_FORMAT_ORDER,
@@ -19,10 +20,10 @@ import {
   nextTestFormat,
   planFree,
   planTraining,
-  taperBudget,
   testFormatDue,
   warmupLevel,
   type ModuleState,
+  type Segment,
   type SessionPlan,
   type TrainingExtras,
 } from './planner';
@@ -204,137 +205,193 @@ describe('modulePriority', () => {
   });
 });
 
+describe('the card «Реакция и внимание» (§6.3)', () => {
+  it('the pools, the minutes of each step by phase and the runs of the table, as the spec has them', () => {
+    expect(MAIN_POOL).toEqual(['szmr', 'gonogo', 'rdo', 'pomeh', 'stroop', 'taskswitch', 'pzmr']);
+    expect(SHORT_POOL).toEqual(['memory', 'gorbov', 'schulte']);
+    expect(PART_MINUTES).toEqual({
+      base: { warmup: 2, main: 5, short: 3, finisher: null },
+      development: { warmup: 2, main: 5, short: 3, finisher: 2 },
+      overload: { warmup: 2, main: 6, short: 3, finisher: 3 },
+      taper: { warmup: 1, main: 3, short: 2, finisher: null },
+    });
+    expect(GORBOV_SHORT_RUNS).toBe(3);
+  });
+
+  it('the two pools hold every module of the card: all but number series, which went to «Счёт и логика»', () => {
+    expect([...MAIN_POOL, ...SHORT_POOL].sort()).toEqual(MODULE_IDS.filter((m) => m !== 'numseries').sort());
+  });
+});
+
 describe('planTraining', () => {
   const modules = (plan: SessionPlan): ModuleId[] => plan.segments.map((s) => s.module);
-  const reaction = (plan: SessionPlan): ModuleId[] => plan.segments.slice(1, 3).map((s) => s.module);
+  const main = (plan: SessionPlan): ModuleId[] => plan.segments.filter((s) => s.purpose === 'reaction').map((s) => s.module);
+  const short = (plan: SessionPlan): Segment | undefined => plan.segments.find((s) => s.purpose === 'attention');
   const FRESH = { lifetimeBlocks: 0, lSaved: 0, lastTrainedAt: null } as const;
+  const PHASES = ['base', 'development', 'overload', 'taper'] as const;
+  /** Memory and Шульте trained today: the table has the highest priority of the short pool. */
+  const tableDay = (over: Partial<Record<ModuleId, Partial<ModuleState>>> = {}): Record<ModuleId, ModuleState> =>
+    trained({ memory: { lastTrainedAt: TODAY }, schulte: { lastTrainedAt: TODAY }, ...over });
 
-  it('base: no finisher', () => {
+  it('base: the warm-up, two main exercises, the short one; no finisher', () => {
     const plan = planTraining(allStates(), TODAY, 42, phaseInfo('base'));
     expect(plan).toMatchObject({ kind: 'training', seed: 42, phase: 'base' });
     expect(plan.segments).toEqual([
       { module: 'pzmr', budgetMs: 120000, purpose: 'warmup' },
       { module: 'szmr', budgetMs: 300000, purpose: 'reaction' },
       { module: 'gonogo', budgetMs: 300000, purpose: 'reaction' },
-      { module: 'gorbov', budgetMs: 300000, purpose: 'attention' },
-      { module: 'memory', budgetMs: 300000, purpose: 'attention' },
-      { module: 'numseries', budgetMs: 600000, purpose: 'logic' },
+      { module: 'memory', budgetMs: 180000, purpose: 'attention' },
     ]);
     // Not even when the modules are calibrated (W2-R12: the finisher starts in «Развитие»).
-    expect(planTraining(trained(), TODAY, 1, phaseInfo('base', { reason: 'calibration' })).segments).toHaveLength(6);
+    expect(planTraining(trained(), TODAY, 1, phaseInfo('base', { reason: 'calibration' })).segments).toHaveLength(4);
   });
 
-  it('development: finisher is the calibrated top-priority module not in the plan', () => {
-    const plan = planTraining(trained(), TODAY, 1, phaseInfo('development'));
+  it('development: a finisher of 2 minutes, the calibrated top-priority module not in the plan', () => {
+    const plan = planTraining(trained(), TODAY, 1, DEV);
     expect(plan.phase).toBe('development');
-    expect(modules(plan)).toEqual(['pzmr', 'szmr', 'gonogo', 'gorbov', 'memory', 'numseries', 'rdo']);
-    expect(plan.segments.at(-1)).toEqual({ module: 'rdo', budgetMs: 180000, purpose: 'finisher', overload: 'finisher' });
+    expect(plan.segments).toEqual([
+      { module: 'pzmr', budgetMs: 120000, purpose: 'warmup' },
+      { module: 'szmr', budgetMs: 300000, purpose: 'reaction' },
+      { module: 'gonogo', budgetMs: 300000, purpose: 'reaction' },
+      { module: 'memory', budgetMs: 180000, purpose: 'attention' },
+      { module: 'rdo', budgetMs: 120000, purpose: 'finisher', overload: 'finisher' },
+    ]);
   });
 
-  it('the finisher skips modules already in the plan and modules under 3 blocks', () => {
-    const states = trained({
-      szmr: { lSaved: 0 }, // 1/7 + 1: a reaction pick
-      gonogo: { lSaved: 0 }, // 1/7 + 1: a reaction pick
-      rdo: { lSaved: 5, lifetimeBlocks: 2 }, // 1/7 + 0.5, not calibrated
-      pomeh: { lSaved: 10 }, // 1/7 + 2/7
-      stroop: { lastTrainedAt: '2026-10-08' }, // 6/7: the attention pick
-    });
-    const plan = planTraining(states, TODAY, 1, phaseInfo('overload'));
-    expect(modules(plan)).toEqual(['pzmr', 'szmr', 'gonogo', 'stroop', 'memory', 'numseries', 'pomeh']);
-    expect(plan.segments.at(-1)).toEqual({ module: 'pomeh', budgetMs: 300000, purpose: 'finisher', overload: 'finisher' });
-  });
-
-  it('no finisher when no pool module outside the plan has 3 blocks', () => {
-    expect(planTraining(allStates(), TODAY, 1, phaseInfo('development')).segments).toHaveLength(6);
-    const two = Object.fromEntries(FINISHER_POOL.map((m) => [m, { lifetimeBlocks: 2 }]));
-    expect(planTraining(trained(two), TODAY, 1, phaseInfo('overload')).segments).toHaveLength(6);
-  });
-
-  it('overload phase: 6-minute reaction segments and a 5-minute finisher', () => {
+  it('overload: main exercises of 6 minutes and a finisher of 3', () => {
     const plan = planTraining(trained(), TODAY, 1, phaseInfo('overload'));
     expect(plan.phase).toBe('overload');
     expect(plan.segments.map((s) => [s.module, s.budgetMs, s.purpose])).toEqual([
       ['pzmr', 120000, 'warmup'],
       ['szmr', 360000, 'reaction'],
       ['gonogo', 360000, 'reaction'],
-      ['gorbov', 300000, 'attention'],
-      ['memory', 300000, 'attention'],
-      ['numseries', 600000, 'logic'],
-      ['rdo', 300000, 'finisher'],
+      ['memory', 180000, 'attention'],
+      ['rdo', 180000, 'finisher'],
     ]);
   });
 
-  it('taper: budgets × 0.6 to 30 s, no finisher, no never-trained modules', () => {
-    const states = trained({ stroop: FRESH });
-    // Stroop has the highest priority of all and wins the attention slot outside the taper.
-    for (const m of MODULE_IDS) {
-      if (m !== 'stroop') expect(modulePriority(states.stroop, TODAY)).toBeGreaterThan(modulePriority(states[m], TODAY));
-    }
-    expect(modules(planTraining(states, TODAY, 1, phaseInfo('development')))[3]).toBe('stroop');
-    const plan = planTraining(states, TODAY, 1, phaseInfo('taper'));
+  it('taper: the warm-up 1 minute, main exercises 3, the short one 2; no finisher', () => {
+    const plan = planTraining(trained(), TODAY, 1, phaseInfo('taper', { daysToTest: 5 }));
     expect(plan.phase).toBe('taper');
-    expect(modules(plan)).toEqual(['pzmr', 'szmr', 'gonogo', 'gorbov', 'memory', 'numseries']);
-    expect(plan.segments.map((s) => s.budgetMs)).toEqual([60000, 180000, 180000, 180000, 180000, 360000]);
+    expect(plan.segments).toEqual([
+      { module: 'pzmr', budgetMs: 60000, purpose: 'warmup' },
+      { module: 'szmr', budgetMs: 180000, purpose: 'reaction' },
+      { module: 'gonogo', budgetMs: 180000, purpose: 'reaction' },
+      { module: 'memory', budgetMs: 120000, purpose: 'attention' },
+    ]);
   });
 
-  it('taperBudget: × 0.6 rounded to 30 s, at least 30 s', () => {
-    expect([120000, 300000, 360000, 600000, 30000, 1000].map(taperBudget)).toEqual([60000, 180000, 210000, 360000, 30000, 30000]);
+  it('every budget is PART_MINUTES of its phase, never cut further', () => {
+    for (const ph of PHASES) {
+      const minutes = PART_MINUTES[ph];
+      const plan = planTraining(trained(), TODAY, 1, phaseInfo(ph));
+      const budgets = Object.fromEntries(plan.segments.map((s) => [s.purpose, s.budgetMs / 60000]));
+      expect(budgets, ph).toEqual({
+        warmup: minutes.warmup,
+        reaction: minutes.main,
+        attention: minutes.short,
+        ...(minutes.finisher === null ? {} : { finisher: minutes.finisher }),
+      });
+    }
   });
 
-  it('taper keeps a slot filled when every pool module is new', () => {
-    const allNew = trained(Object.fromEntries([...REACTION_POOL, ...MEMORY_SLOT_POOL].map((m) => [m, FRESH])));
-    expect(modules(planTraining(allNew, TODAY, 1, phaseInfo('taper')))).toEqual(['pzmr', 'szmr', 'gonogo', 'gorbov', 'memory', 'numseries']);
-    // One trained reaction module takes a slot; the slot left over takes the first module of the pool.
-    const oneTrained = trained({ szmr: FRESH, gonogo: FRESH, pomeh: FRESH, pzmr: FRESH });
-    expect(reaction(planTraining(oneTrained, TODAY, 1, phaseInfo('taper')))).toEqual(['rdo', 'szmr']);
-    const onlySzmr = trained({ gonogo: FRESH, rdo: FRESH, pomeh: FRESH, pzmr: FRESH });
-    expect(reaction(planTraining(onlySzmr, TODAY, 1, phaseInfo('taper')))).toEqual(['szmr', 'gonogo']);
-    // The memory slot: its pool without the attention pick, in order.
-    const onlySchulte = trained({ memory: FRESH, gorbov: FRESH, stroop: FRESH, taskswitch: FRESH });
-    expect(modules(planTraining(onlySchulte, TODAY, 1, phaseInfo('taper'))).slice(3, 5)).toEqual(['schulte', 'memory']);
+  it('«Красно-чёрная таблица» as the short exercise: three parts on one table, no budget, in every phase', () => {
+    for (const ph of PHASES) {
+      const plan = planTraining(tableDay(), TODAY, 1, phaseInfo(ph));
+      expect(short(plan), ph).toEqual({ module: 'gorbov', budgetMs: 0, purpose: 'attention', runs: GORBOV_SHORT_RUNS });
+      expect(plan.segments.filter((s) => s.runs !== undefined)).toHaveLength(1);
+    }
   });
 
-  it('plateau module gets a mixed segment; warm-up never does', () => {
+  it('the card takes 15 minutes in «База», 17 in «Развитие», 20 in «Перегрузка», 9 in «Подводка»; a minute more with the table', () => {
+    // The table plays three parts instead of the short minutes: about a minute longer (§6.3).
+    const minutes = (plan: SessionPlan): number =>
+      plan.segments.reduce((sum, s) => sum + (s.runs === undefined ? s.budgetMs / 60000 : PART_MINUTES[plan.phase ?? 'base'].short + 1), 0);
+    const expected: Record<PhaseId, number> = { base: 15, development: 17, overload: 20, taper: 9 };
+    for (const ph of PHASES) {
+      expect(minutes(planTraining(trained(), TODAY, 1, phaseInfo(ph))), ph).toBe(expected[ph]);
+      expect(minutes(planTraining(tableDay(), TODAY, 1, phaseInfo(ph))), `${ph}, the table`).toBe(expected[ph] + 1);
+    }
+  });
+
+  it('the finisher skips modules already in the plan and modules under 3 blocks', () => {
+    const states = trained({
+      szmr: { lSaved: 0 }, // 1/7 + 1: a main pick
+      gonogo: { lSaved: 0 }, // 1/7 + 1: a main pick
+      rdo: { lSaved: 5, lifetimeBlocks: 2 }, // 1/7 + 0.5, not calibrated
+      pomeh: { lSaved: 6 }, // 1/7 + 1/4
+      stroop: { lastTrainedAt: '2026-10-12' }, // 2/7
+    });
+    const plan = planTraining(states, TODAY, 1, phaseInfo('overload'));
+    expect(modules(plan)).toEqual(['pzmr', 'szmr', 'gonogo', 'memory', 'pomeh']);
+    expect(plan.segments.at(-1)).toEqual({ module: 'pomeh', budgetMs: 180000, purpose: 'finisher', overload: 'finisher' });
+  });
+
+  it('no finisher when no pool module outside the plan has 3 blocks', () => {
+    expect(planTraining(allStates(), TODAY, 1, DEV).segments).toHaveLength(4);
+    const two = Object.fromEntries(FINISHER_POOL.map((m) => [m, { lifetimeBlocks: 2 }]));
+    expect(planTraining(trained(two), TODAY, 1, phaseInfo('overload')).segments).toHaveLength(4);
+  });
+
+  it('taper: never-trained modules are left out of the main and short slots', () => {
+    const states = trained({ stroop: FRESH, schulte: FRESH });
+    // Струп and Шульте have the highest priorities of their pools and win their slots outside the taper.
+    const dev = planTraining(states, TODAY, 1, DEV);
+    expect(main(dev)).toEqual(['stroop', 'szmr']);
+    expect(short(dev)?.module).toBe('schulte');
+    const taper = planTraining(states, TODAY, 1, phaseInfo('taper'));
+    expect(modules(taper)).toEqual(['pzmr', 'szmr', 'gonogo', 'memory']);
+  });
+
+  it('taper keeps a slot filled when its pool has too few trained modules', () => {
+    const allNew = trained(Object.fromEntries([...MAIN_POOL, ...SHORT_POOL].map((m) => [m, FRESH])));
+    expect(modules(planTraining(allNew, TODAY, 1, phaseInfo('taper')))).toEqual(['pzmr', 'szmr', 'gonogo', 'memory']);
+    // One trained main module takes a slot; the slot left over takes the first module of the pool.
+    const oneTrained = trained({ szmr: FRESH, gonogo: FRESH, rdo: FRESH, pomeh: FRESH, stroop: FRESH, pzmr: FRESH });
+    expect(main(planTraining(oneTrained, TODAY, 1, phaseInfo('taper')))).toEqual(['taskswitch', 'szmr']);
+    // The trained one first in the pool: the fill skips it and takes the next one.
+    const onlySzmr = trained({ gonogo: FRESH, rdo: FRESH, pomeh: FRESH, stroop: FRESH, taskswitch: FRESH, pzmr: FRESH });
+    expect(main(planTraining(onlySzmr, TODAY, 1, phaseInfo('taper')))).toEqual(['szmr', 'gonogo']);
+    const onlySchulte = trained({ memory: FRESH, gorbov: FRESH });
+    expect(short(planTraining(onlySchulte, TODAY, 1, phaseInfo('taper')))).toEqual({ module: 'schulte', budgetMs: 120000, purpose: 'attention' });
+  });
+
+  it('a plateau module gets a mixed segment, the table too; the warm-up and the finisher never do', () => {
     const plateau = { plateau: true };
-    const plan = planTraining(
-      trained({ pzmr: plateau, szmr: plateau, gonogo: plateau, rdo: plateau, gorbov: plateau, memory: plateau }),
-      TODAY,
-      1,
-      phaseInfo('development'),
-    );
+    const plan = planTraining(trained({ pzmr: plateau, szmr: plateau, gonogo: plateau, rdo: plateau, memory: plateau }), TODAY, 1, DEV);
     // rdo ties with szmr and gonogo, loses on pool order and becomes the finisher: a finisher is never a mix.
     expect(plan.segments.map((s) => [s.module, s.overload ?? null])).toEqual([
       ['pzmr', null],
       ['szmr', 'mix'],
       ['gonogo', 'mix'],
-      ['gorbov', 'mix'],
       ['memory', 'mix'],
-      ['numseries', null],
       ['rdo', 'finisher'],
     ]);
+    expect(short(planTraining(tableDay({ gorbov: plateau }), TODAY, 1, DEV))).toEqual({
+      module: 'gorbov',
+      budgetMs: 0,
+      purpose: 'attention',
+      runs: GORBOV_SHORT_RUNS,
+      overload: 'mix',
+    });
   });
 
   it('taper: a plateau module gets no overload blocks (the taper cuts the load)', () => {
     const plateau = { plateau: true };
-    const plan = planTraining(
-      trained({ pzmr: plateau, szmr: plateau, gonogo: plateau, gorbov: plateau, memory: plateau }),
-      TODAY,
-      1,
-      phaseInfo('taper', { daysToTest: 5 }),
-    );
-    expect(modules(plan)).toEqual(['pzmr', 'szmr', 'gonogo', 'gorbov', 'memory', 'numseries']);
+    const plan = planTraining(trained({ pzmr: plateau, szmr: plateau, gonogo: plateau, memory: plateau }), TODAY, 1, phaseInfo('taper', { daysToTest: 5 }));
+    expect(modules(plan)).toEqual(['pzmr', 'szmr', 'gonogo', 'memory']);
     expect(plan.segments.every((s) => s.overload === undefined)).toBe(true);
+    expect(short(planTraining(tableDay({ gorbov: plateau }), TODAY, 1, phaseInfo('taper')))).not.toHaveProperty('overload');
   });
 
-  it('REACTION_POOL ends with ПЗМР (F5): at equal priority it is picked last', () => {
-    expect(REACTION_POOL).toEqual(['szmr', 'gonogo', 'rdo', 'pomeh', 'pzmr']);
+  it('MAIN_POOL ends with ПЗМР (F5): at equal priority it is picked last', () => {
     const atNorm = (m: ModuleId): Partial<ModuleState> => ({ lSaved: L_NORM[m], lastTrainedAt: '2026-10-13' });
-    const three = allStates({ szmr: atNorm('szmr'), gonogo: atNorm('gonogo'), rdo: atNorm('rdo') });
-    expect(reaction(planTraining(three, TODAY, 1, DEV))).toEqual(['pomeh', 'pzmr']);
+    const five = allStates(Object.fromEntries((['szmr', 'gonogo', 'rdo', 'pomeh', 'stroop'] as const).map((m) => [m, atNorm(m)])));
+    expect(main(planTraining(five, TODAY, 1, DEV))).toEqual(['taskswitch', 'pzmr']);
     // Trained less recently, ПЗМР wins its slot.
-    const all = allStates({ szmr: atNorm('szmr'), gonogo: atNorm('gonogo'), rdo: atNorm('rdo'), pomeh: atNorm('pomeh'), pzmr: atNorm('pzmr') });
+    const all = allStates(Object.fromEntries(MAIN_POOL.map((m) => [m, atNorm(m)])));
     const stale = { ...all, pzmr: { ...all.pzmr, lastTrainedAt: '2026-10-10' } };
-    expect(reaction(planTraining(stale, TODAY, 1, DEV))[0]).toBe('pzmr');
+    expect(main(planTraining(stale, TODAY, 1, DEV))[0]).toBe('pzmr');
   });
 
   it('warmupLevel = max(0, L_saved − 1)', () => {
@@ -344,77 +401,63 @@ describe('planTraining', () => {
     expect(warmupLevel(13.5)).toBe(12.5);
   });
 
-  it('reaction slots: the two highest priorities of the reaction pool; ties keep pool order', () => {
-    expect(reaction(planTraining(allStates(), TODAY, 1, DEV))).toEqual(['szmr', 'gonogo']);
+  it('main slots: the two highest priorities of MAIN_POOL; ties keep pool order', () => {
+    expect(main(planTraining(allStates(), TODAY, 1, DEV))).toEqual(['szmr', 'gonogo']);
     const atNorm = (m: ModuleId): Partial<ModuleState> => ({ lSaved: L_NORM[m], lastTrainedAt: '2026-10-13' });
-    expect(reaction(planTraining(allStates({ szmr: atNorm('szmr') }), TODAY, 1, DEV))).toEqual(['gonogo', 'rdo']);
-    expect(reaction(planTraining(allStates({ szmr: atNorm('szmr'), gonogo: atNorm('gonogo') }), TODAY, 1, DEV))).toEqual(['rdo', 'pomeh']);
+    expect(main(planTraining(allStates({ szmr: atNorm('szmr') }), TODAY, 1, DEV))).toEqual(['gonogo', 'rdo']);
+    expect(main(planTraining(allStates({ szmr: atNorm('szmr'), gonogo: atNorm('gonogo') }), TODAY, 1, DEV))).toEqual(['rdo', 'pomeh']);
   });
 
-  it('orders the two reaction picks by priority descending', () => {
+  it('orders the two main picks by priority descending', () => {
+    const norm = { lSaved: 14, lastTrainedAt: TODAY } as const;
     const plan = planTraining(
       allStates({
         szmr: { lSaved: 12, lastTrainedAt: TODAY },
         gonogo: { lSaved: 5, lastTrainedAt: '2026-10-12' },
         rdo: { lSaved: 0, lastTrainedAt: '2026-10-13' },
-        pomeh: { lSaved: 14, lastTrainedAt: TODAY },
-        pzmr: { lSaved: 14, lastTrainedAt: TODAY },
+        pomeh: norm,
+        stroop: norm,
+        taskswitch: norm,
+        pzmr: norm,
       }),
       TODAY,
       1,
       DEV,
     );
-    // rdo: 1/7 + 1 ; gonogo: 2/7 + 0.5 ; szmr, pomeh, pzmr: 0
-    expect(reaction(plan)).toEqual(['rdo', 'gonogo']);
+    // rdo: 1/7 + 1 ; gonogo: 2/7 + 0.375 ; the others: 0
+    expect(main(plan)).toEqual(['rdo', 'gonogo']);
   });
 
   it('plateau flag can promote a module', () => {
     const base = { lSaved: 8, lastTrainedAt: '2026-10-13' } as const;
     const norm = { lSaved: 14, lastTrainedAt: TODAY } as const;
-    const plan = planTraining(
-      allStates({ szmr: { ...base }, gonogo: { ...base }, rdo: { lSaved: 10, lastTrainedAt: TODAY }, pomeh: norm, pzmr: norm }),
-      TODAY,
-      1,
-      DEV,
-    );
-    expect(reaction(plan)).toEqual(['szmr', 'gonogo']);
-    const plateau = planTraining(
-      allStates({ szmr: { ...base }, gonogo: { ...base }, rdo: { lSaved: 10, lastTrainedAt: TODAY, plateau: true }, pomeh: norm, pzmr: norm }),
-      TODAY,
-      1,
-      DEV,
-    );
-    expect(reaction(plateau)).toEqual(['rdo', 'szmr']);
+    const states = (rdo: Partial<ModuleState>) =>
+      allStates({ szmr: base, gonogo: base, rdo: { lSaved: 10, lastTrainedAt: TODAY, ...rdo }, pomeh: norm, stroop: norm, taskswitch: norm, pzmr: norm });
+    expect(main(planTraining(states({}), TODAY, 1, DEV))).toEqual(['szmr', 'gonogo']);
+    expect(main(planTraining(states({ plateau: true }), TODAY, 1, DEV))).toEqual(['rdo', 'szmr']);
   });
 
-  it('the memory slot takes memory or an attention module, never the attention pick again', () => {
-    const plan = planTraining(
-      allStates({
-        gorbov: { lSaved: 12, lastTrainedAt: TODAY },
-        schulte: { lSaved: 6, lastTrainedAt: TODAY },
-        taskswitch: { lSaved: 5, lastTrainedAt: TODAY },
-        memory: { lSaved: 21, lastTrainedAt: TODAY },
-      }),
+  it('the short slot: the module of SHORT_POOL with the highest priority; the table plays its runs, the others the short minutes', () => {
+    const table = planTraining(
+      allStates({ memory: { lSaved: 21, lastTrainedAt: TODAY }, gorbov: { lSaved: 6, lastTrainedAt: '2026-10-12' }, schulte: { lSaved: 6, lastTrainedAt: TODAY } }),
       TODAY,
       1,
       DEV,
     );
-    // stroop (never trained): 2 — attention; then taskswitch 0.375 beats memory (at its L_norm 21, F13), gorbov and
-    // schulte (0).
-    expect(plan.segments.slice(3, 5)).toEqual([
-      { module: 'stroop', budgetMs: 300000, purpose: 'attention' },
-      { module: 'taskswitch', budgetMs: 300000, purpose: 'attention' },
-    ]);
+    // gorbov: 2/7 + 0.5 beats memory (at its L_norm 21, F13) and schulte (at its L_norm 6): 0.
+    expect(short(table)).toEqual({ module: 'gorbov', budgetMs: 0, purpose: 'attention', runs: GORBOV_SHORT_RUNS });
+    const schulte = planTraining(allStates({ memory: { lSaved: 21, lastTrainedAt: TODAY }, gorbov: { lSaved: 12, lastTrainedAt: TODAY } }), TODAY, 1, DEV);
+    expect(short(schulte)).toEqual({ module: 'schulte', budgetMs: 180000, purpose: 'attention' });
   });
 
-  it('property: the slots follow the pools and the phase rules, any inputs', () => {
+  it('property: the slots follow the pools and the phase rules; number series never come, any inputs', () => {
     const st = fc.record({
       lSaved: fc.double({ min: 0, max: 50, noNaN: true }),
       plateau: fc.boolean(),
       last: fc.option(fc.integer({ min: -30, max: 60 }), { nil: null }),
       blocks: fc.integer({ min: 0, max: 5 }),
     });
-    const phaseArb = fc.constantFrom<PhaseId>('base', 'development', 'overload', 'taper');
+    const phaseArb = fc.constantFrom<PhaseId>(...PHASES);
     fc.assert(
       fc.property(fc.array(st, { minLength: MODULE_IDS.length, maxLength: MODULE_IDS.length }), phaseArb, fc.integer(), (xs, ph, seed) => {
         const states = Object.fromEntries(
@@ -426,42 +469,42 @@ describe('planTraining', () => {
         ) as Record<ModuleId, ModuleState>;
         const plan = planTraining(states, TODAY, seed, phaseInfo(ph));
         const s = plan.segments;
-        const [warmup, r1, r2, attention, memorySlot, logic, finisher, ...rest] = s;
-        if (!warmup || !r1 || !r2 || !attention || !memorySlot || !logic || rest.length > 0) return false;
+        const [warmup, m1, m2, shortSlot, finisher, ...rest] = s;
+        if (!warmup || !m1 || !m2 || !shortSlot || rest.length > 0) return false;
         const taper = ph === 'taper';
-        const expectBudget = (min: number): number => (taper ? taperBudget(min * 60000) : min * 60000);
+        const minutes = PART_MINUTES[ph];
         const trainedIn = (pool: readonly ModuleId[]): number => pool.filter((m) => states[m].lifetimeBlocks > 0).length;
+        const shortOk =
+          SHORT_POOL.includes(shortSlot.module) &&
+          shortSlot.purpose === 'attention' &&
+          (shortSlot.module === 'gorbov'
+            ? shortSlot.budgetMs === 0 && shortSlot.runs === GORBOV_SHORT_RUNS
+            : shortSlot.budgetMs === minutes.short * 60000 && shortSlot.runs === undefined);
         const slotsOk =
           warmup.module === 'pzmr' &&
+          warmup.purpose === 'warmup' &&
           warmup.overload === undefined &&
-          warmup.budgetMs === expectBudget(2) &&
-          logic.module === 'numseries' &&
-          logic.overload === undefined &&
-          logic.budgetMs === expectBudget(10) &&
-          r1.module !== r2.module &&
-          [r1, r2].every((r) => REACTION_POOL.includes(r.module) && r.budgetMs === expectBudget(ph === 'overload' ? 6 : 5)) &&
-          ATTENTION_POOL.includes(attention.module) &&
-          MEMORY_SLOT_POOL.includes(memorySlot.module) &&
-          memorySlot.module !== attention.module &&
-          [attention, memorySlot].every((a) => a.budgetMs === expectBudget(5)) &&
-          [r1, r2, attention, memorySlot].every((x) => (x.overload === 'mix') === (!taper && states[x.module].plateau));
-        // Taper: a never-trained module takes a slot only when its pool has too few trained ones (the memory slot's
-        // pool without the attention module).
+          warmup.budgetMs === minutes.warmup * 60000 &&
+          m1.module !== m2.module &&
+          [m1, m2].every((r) => MAIN_POOL.includes(r.module) && r.purpose === 'reaction' && r.budgetMs === minutes.main * 60000) &&
+          shortOk &&
+          [m1, m2, shortSlot].every((x) => (x.overload === 'mix') === (!taper && states[x.module].plateau)) &&
+          s.every((x) => x.module !== 'numseries');
+        // Taper: a never-trained module takes a slot only when its pool has too few trained ones.
         const taperOk =
           !taper ||
-          ((trainedIn(REACTION_POOL) < 2 || [r1, r2].every((r) => states[r.module].lifetimeBlocks > 0)) &&
-            (trainedIn(ATTENTION_POOL) < 1 || states[attention.module].lifetimeBlocks > 0) &&
-            (trainedIn(MEMORY_SLOT_POOL.filter((m) => m !== attention.module)) < 1 || states[memorySlot.module].lifetimeBlocks > 0));
-        const inPlan = new Set(s.slice(0, 6).map((x) => x.module));
+          ((trainedIn(MAIN_POOL) < 2 || [m1, m2].every((r) => states[r.module].lifetimeBlocks > 0)) &&
+            (trainedIn(SHORT_POOL) < 1 || states[shortSlot.module].lifetimeBlocks > 0));
+        const inPlan = new Set(s.slice(0, 4).map((x) => x.module));
         const candidates = FINISHER_POOL.filter((m) => !inPlan.has(m) && states[m].lifetimeBlocks >= 3);
         const finisherOk =
-          ph === 'base' || ph === 'taper' || candidates.length === 0
+          minutes.finisher === null || candidates.length === 0
             ? finisher === undefined
             : finisher !== undefined &&
               candidates.includes(finisher.module) &&
               finisher.purpose === 'finisher' &&
               finisher.overload === 'finisher' &&
-              finisher.budgetMs === (ph === 'overload' ? 300000 : 180000) &&
+              finisher.budgetMs === minutes.finisher * 60000 &&
               candidates.every((m) => modulePriority(states[m], TODAY) <= modulePriority(states[finisher.module], TODAY));
         return plan.seed === seed && plan.phase === ph && slotsOk && taperOk && finisherOk;
       }),
@@ -489,8 +532,8 @@ describe('test-format runs (F4)', () => {
     expect(testFormatDue([], 15, TODAY)).toBe(true);
   });
 
-  it('day 15 without runs: a ПЗМР run comes first, no warm-up, one reaction slot without ПЗМР', () => {
-    // ПЗМР trained long ago: it would win a reaction slot without the run.
+  it('day 15 without runs: a ПЗМР run comes first, no warm-up, one main slot without ПЗМР', () => {
+    // ПЗМР trained long ago: it would win a main slot without the run.
     const states = trained({ pzmr: { lastTrainedAt: '2026-09-01' } });
     expect(planTraining(states, TODAY, 1, day(14)).segments[1]).toMatchObject({ module: 'pzmr', purpose: 'reaction' });
     const plan = planTraining(states, TODAY, 1, day(15), runsOf([]));
@@ -499,7 +542,7 @@ describe('test-format runs (F4)', () => {
     const reaction = plan.segments.filter((s) => s.purpose === 'reaction');
     expect(reaction).toHaveLength(1);
     expect(reaction[0]?.module).not.toBe('pzmr');
-    expect(purposes(plan)).toEqual(['test_format', 'reaction', 'attention', 'attention', 'logic', 'finisher']);
+    expect(purposes(plan)).toEqual(['test_format', 'reaction', 'attention', 'finisher']);
   });
 
   it('rotation by the number of stored runs', () => {
@@ -519,7 +562,7 @@ describe('test-format runs (F4)', () => {
       'szmr',
       'szmr',
     ]);
-    // A СЗМР run: the ПЗМР warm-up follows it, and the reaction slot left is not СЗМР.
+    // A СЗМР run: the ПЗМР warm-up follows it, and the main slot left is not СЗМР.
     const szmrDay = at(1);
     expect(szmrDay.segments[1]).toEqual({ module: 'pzmr', budgetMs: 120000, purpose: 'warmup' });
     expect(szmrDay.segments.filter((s) => s.purpose === 'reaction').map((s) => s.module)).toEqual(['gonogo']);
@@ -546,14 +589,12 @@ describe('test-format runs (F4)', () => {
   it('the taper keeps the runs', () => {
     const taper = phaseInfo('taper', { dayNumber: 40, daysToTest: 5 });
     const plan = planTraining(trained(), TODAY, 1, taper, runsOf(runs(10)));
-    // The run keeps its volume; the other budgets are cut.
+    // The run keeps its volume; the other parts take the taper minutes.
     expect(plan.segments.map((s) => [s.module, s.purpose, s.budgetMs])).toEqual([
       ['szmr', 'test_format', 0],
       ['pzmr', 'warmup', 60000],
       ['gonogo', 'reaction', 180000],
-      ['gorbov', 'attention', 180000],
-      ['memory', 'attention', 180000],
-      ['numseries', 'logic', 360000],
+      ['memory', 'attention', 120000],
     ]);
     expect(plan.segments[0]).toMatchObject({ trialCount: 70, practiceTrials: 5 });
   });
@@ -569,6 +610,16 @@ describe('test-format runs (F4)', () => {
     expect(plan.segments.filter((s) => s.module === 'rdo')).toHaveLength(1);
   });
 
+  it('a ПЗМР run takes the warm-up\'s place and one main slot; the short slot stays', () => {
+    const plan = planTraining(trained(), TODAY, 1, day(30), runsOf(runs(40, 39, 38, 37)));
+    expect(plan.segments.map((s) => [s.module, s.purpose])).toEqual([
+      ['pzmr', 'test_format'],
+      ['szmr', 'reaction'],
+      ['memory', 'attention'],
+      ['gonogo', 'finisher'],
+    ]);
+  });
+
   it('property: a run is the first segment exactly when it is due; its module is in no other slot', () => {
     const phaseArb = fc.constantFrom<PhaseId>('base', 'development', 'overload', 'taper');
     const agoArb = fc.array(fc.integer({ min: -3, max: 40 }), { maxLength: 12 });
@@ -579,7 +630,7 @@ describe('test-format runs (F4)', () => {
         const plan = planTraining(states, TODAY, 1, phaseInfo(ph, { dayNumber }), runsOf(r));
         const due = testFormatDue(r, dayNumber, TODAY);
         const [first, ...rest] = plan.segments;
-        if (first === undefined) return false;
+        if (first === undefined || plan.segments.some((s) => s.module === 'numseries')) return false;
         if (!due) return first.purpose === 'warmup' && rest.every((s) => s.purpose !== 'test_format');
         const module = nextTestFormat(r);
         const warmups = rest.filter((s) => s.purpose === 'warmup');
@@ -658,6 +709,12 @@ describe('planFree', () => {
       seed: 7,
       segments: [{ module: 'rdo', budgetMs: 300000, purpose: 'free' }],
     });
+  });
+
+  it('the table plays its three parts and number series one block: a fixed volume, no budget (§6.3)', () => {
+    expect(planFree('gorbov', 7).segments).toEqual([{ module: 'gorbov', budgetMs: 0, purpose: 'free', runs: GORBOV_SHORT_RUNS }]);
+    expect(planFree('numseries', 7).segments).toEqual([{ module: 'numseries', budgetMs: 0, purpose: 'free', runs: 1 }]);
+    expect(planFree('gorbov', 7, DEV, { primary: 'keyboard', rotation: true, trainingDay: 2 })).toMatchObject({ feedback: 'half', layout: 'pult' });
   });
 
   it('carries the mark rate of the phase of the day; without a phase, none (F15)', () => {

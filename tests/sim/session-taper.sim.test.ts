@@ -63,7 +63,7 @@ describe('session simulation (F5): the taper', () => {
     'seeds $name: every warm-up plays at warmupLevel(L_saved) and keeps it (F5)',
     async ({ seeds }) => {
       // 90 daily sessions (a day off after every 6), test date = day 90; plan = the day's warm-up + a ПЗМР reaction
-      // segment of 5 min (taperBudget in the taper); TAPER_PLAYER.
+      // segment of 5 min (PART_MINUTES.taper.main, 3 min, in the taper); TAPER_PLAYER.
       for (const seed of seeds) {
         const { lSaved, offWarmups } = await runCourse(seed);
         expect(offWarmups, `seed ${String(seed)}`).toEqual([]);

@@ -6,7 +6,7 @@ import { hashString } from '../../engine/rng';
 import { MODULE_IDS, type ModuleId } from '../../engine/types';
 import { moduleTitles } from '../../modules/registry';
 import { useApp } from '../AppContext';
-import { phaseOfDay } from '../homeModel';
+import { card2Sessions, phaseOfDay } from '../homeModel';
 import { logEvent } from '../errorLog';
 import { localDate } from '../format';
 import { useKeyDown } from '../keys';
@@ -19,7 +19,8 @@ export interface FreeProps {
 
 /**
  * What a free plan needs: the number of sessions (its seed), the phase of the day (its marks, F15) and the user's layout
- * with its rotation and today's training day (the layout of the day, F9, T-R64).
+ * with its rotation and today's training day (the layout of the day, F9, T-R64; the days of the card «Реакция и
+ * внимание», §6.6).
  */
 interface FreeContext {
   sessions: number;
@@ -38,11 +39,12 @@ export default function Free({ onStart, onBack }: FreeProps) {
 
   useEffect(() => {
     let live = true;
-    Promise.all([repo.getModuleStates(), repo.listSessions(), repo.getSettings()]).then(
-      ([states, list, settings]) => {
+    Promise.all([repo.getModuleStates(), repo.listSessions(), repo.getSettings(), Promise.all(MODULE_IDS.map((m) => repo.listBlockLevels(m)))]).then(
+      ([states, list, settings, levels]) => {
         const today = localDate();
         const phase = phaseOfDay(states, list, settings, today);
-        const layout = { primary: settings.layout, rotation: settings.layoutRotation, trainingDay: trainingDayNumber(list, today) };
+        const trainingDay = trainingDayNumber(list, today, card2Sessions(levels.flat()));
+        const layout = { primary: settings.layout, rotation: settings.layoutRotation, trainingDay };
         if (live) setContext({ sessions: list.length, phase, layout });
       },
       (e: unknown) => {

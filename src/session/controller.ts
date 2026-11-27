@@ -307,7 +307,8 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  * - Assessment (the «Оценка» of a block summary) and «Форма дня»: training and free sessions read the whole block
  *   history once at start (О11) and append each block once it is stored, so a dropped block never enters it.
  * - Training and free segments start a new block only while the budget (from the first instruction ack) is
- *   not used up; diagnostic segments play a fixed number of blocks (`runs`, default 1).
+ *   not used up; a training or free segment without a budget (budgetMs 0) and diagnostic segments play a fixed number
+ *   of blocks (`runs`, default 1).
  * - An instruction comes before the first block of a segment, before every Gorbov run, and again whenever
  *   its text or keys change (СЗМР / Go/No-Go / Шульте rules move with the level).
  */
@@ -1020,13 +1021,15 @@ export class SessionController {
   }
 
   /**
-   * Training/free: a block may start while the budget lasts. Diagnostics: a fixed number of blocks (runs, default 1);
-   * a test-format run is one block (F4).
+   * Training/free: a block may start while the budget lasts; a segment without a budget (budgetMs 0: the table of the
+   * card, free number series, §6.3) plays a fixed number of blocks (runs, default 1), however long they take.
+   * Diagnostics: a fixed number of blocks (runs, default 1); a test-format run is one block (F4).
    */
   private anotherBlock(seg: SegmentRun): boolean {
     const { segment } = seg;
     if (!this.counted) return seg.blocksDone < (segment.runs ?? 1);
     if (segment.purpose === 'test_format') return seg.blocksDone < 1;
+    if (segment.budgetMs === 0) return seg.blocksDone < (segment.runs ?? 1);
     const nowMs = this.now().getTime();
     return nowMs - (seg.clockStart ?? nowMs) < segment.budgetMs * this.scale;
   }

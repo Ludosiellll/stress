@@ -57,8 +57,10 @@ async function playToEnd(ctl: SessionController, advance: (ms: number) => void, 
 
 /**
  * Records into `repo` (a fresh MemoryRepository by default), at the e2e scale, from `startIso` (local time):
- * day 1 the first-day training (reaction blocks, Gorbov, memory, number series) with a wellbeing entry;
- * day 2 control diagnostic 1; day 3 free Струп; day 4 a second training with another wellbeing entry.
+ * day 1 the first-day training (reaction blocks, memory) with a wellbeing entry; day 2 control diagnostic 1; day 3
+ * free Струп, Переключение правил, Шульте and number series (the card of 0.4.0 has fewer slots, §6.3, so the history
+ * still holds every module; number series move the ratings); day 4 a second training (with the three Горбов tasks as
+ * its short exercise) with another wellbeing entry.
  */
 export async function recordHistory(repo: Repository = new MemoryRepository(), startIso = '2026-10-01T09:00:00'): Promise<Repository> {
   let nowMs = new Date(startIso).getTime();
@@ -81,6 +83,9 @@ export async function recordHistory(repo: Repository = new MemoryRepository(), s
   await run(planDiagnostic(1));
   advance(DAY_MS);
   await run(planFree('stroop', 3));
+  await run(planFree('taskswitch', 6));
+  await run(planFree('schulte', 7));
+  await run(planFree('numseries', 5));
   advance(DAY_MS);
   await run(await training(4), { sleepH: 6, caffeine: false, mood: 2 });
   return repo;
