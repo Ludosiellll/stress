@@ -110,7 +110,8 @@ describe('ratCmp and ratEq', () => {
         const diff = BigInt(a.n) * BigInt(b.d) - BigInt(b.n) * BigInt(a.d);
         const sign = diff < 0n ? -1 : diff > 0n ? 1 : 0;
         expect(ratCmp(a, b)).toBe(sign);
-        expect(ratCmp(b, a)).toBe(-sign);
+        // Antisymmetry as a sum: -sign would be -0 for equal numbers, and toBe tells -0 from 0.
+        expect(ratCmp(a, b) + ratCmp(b, a)).toBe(0);
         expect(ratEq(a, b)).toBe(sign === 0);
       }),
       RUNS,

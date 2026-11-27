@@ -219,20 +219,67 @@ describe('checkAnswer (§2.4.2)', () => {
     expect(both(spec, '1 7/4')).toEqual([hint('improper_mixed'), hint('improper_mixed')]);
   });
 
-  it('a decimal close to an answer without a finite decimal gets exact', () => {
+  it('a rounded or truncated decimal of an answer without a finite decimal gets exact (L-R7)', () => {
     const third = num(rat(100, 3), { display: 'mixed' });
-    expect(both(third, '33,3')).toEqual([hint('exact'), CORRECT]);
-    expect(both(third, '33,33')).toEqual([hint('exact'), CORRECT]);
-    expect(both(third, '33.333')).toEqual([hint('exact'), CORRECT]);
-    expect(both(third, '33,4')).toEqual([WRONG, WRONG]);
-    expect(both(third, '33,34')).toEqual([WRONG, WRONG]);
-    expect(both(third, '33')).toEqual([WRONG, WRONG]);
+    for (const given of ['33,3', '33,33', '33.333']) expect(both(third, given)).toEqual([hint('exact'), CORRECT]);
+    for (const given of ['33,4', '33,34', '33', '−33,3', '33,2']) expect(both(third, given)).toEqual([WRONG, WRONG]);
     expect(both(third, '33 1/3')).toEqual([CORRECT, CORRECT]);
-    const twoThirds = num(rat(50, 3), { display: 'mixed' });
-    expect(both(twoThirds, '16,7')).toEqual([hint('exact'), CORRECT]);
-    expect(both(twoThirds, '16,6')).toEqual([WRONG, WRONG]);
-    expect(both(num(rat(-1, 3), { display: 'fraction' }), '−0,33')).toEqual([hint('exact'), CORRECT]);
+    const sixteenTwoThirds = num(rat(50, 3), { display: 'mixed' });
+    for (const given of ['16,7', '16,6']) expect(both(sixteenTwoThirds, given)).toEqual([hint('exact'), CORRECT]);
+    expect(both(sixteenTwoThirds, '16,5')).toEqual([WRONG, WRONG]);
+    const twoThirds = num(rat(2, 3), { display: 'fraction' });
+    for (const given of ['0,67', '0,66', '0,667', '0,666']) expect(both(twoThirds, given)).toEqual([hint('exact'), CORRECT]);
+    for (const given of ['0,7', '0,6', '0,68', '0,65']) expect(both(twoThirds, given)).toEqual([WRONG, WRONG]);
+    const seventh = num(rat(1, 7), { display: 'fraction' });
+    expect(both(seventh, '0,14')).toEqual([hint('exact'), CORRECT]);
+    for (const given of ['0,1', '0,15', '0,13']) expect(both(seventh, given)).toEqual([WRONG, WRONG]);
+    // Fewer than 2 places and fewer than 3 significant digits: too rough even when correctly rounded.
+    const tenThirds = num(rat(10, 3), { display: 'mixed' });
+    expect(both(tenThirds, '3,3')).toEqual([WRONG, WRONG]);
+    expect(both(tenThirds, '3,33')).toEqual([hint('exact'), CORRECT]);
+    const minusTwoThirds = num(rat(-2, 3), { display: 'fraction' });
+    for (const given of ['−0,67', '−0,66']) expect(both(minusTwoThirds, given)).toEqual([hint('exact'), CORRECT]);
+    for (const given of ['0,67', '−0,68']) expect(both(minusTwoThirds, given)).toEqual([WRONG, WRONG]);
     expect(both(num(rat(5, 2)), '2,4')).toEqual([WRONG, WRONG]);
+  });
+
+  describe('approximations of an answer without a finite decimal (property, L-R7)', () => {
+    const repeating = fc
+      .tuple(fc.integer({ min: -99_999, max: 99_999 }), fc.integer({ min: 1, max: 999 }), fc.constantFrom(3, 7, 9, 11, 13))
+      .map(([p, q, f]) => rat(p, q * f))
+      .filter((value) => value.n !== 0 && value.d % 2 !== 0 && value.d % 5 !== 0 && value.d > 1);
+    /** value × 10^places truncated toward zero and rounded half away from zero, on BigInt. */
+    const atPlaces = (value: Rational, places: number): { truncated: bigint; rounded: bigint } => {
+      const sign = value.n < 0 ? -1n : 1n;
+      const scaled = sign * BigInt(value.n) * 10n ** BigInt(places);
+      const d = BigInt(value.d);
+      return { truncated: (sign * scaled) / d, rounded: sign * ((2n * scaled + d) / (2n * d)) };
+    };
+    const typedDecimal = (digits: bigint, places: number): string =>
+      encodeAnswer(num(ratOfDec(Number(digits), places), { display: 'decimal', places }));
+
+    it('a decimal more than one unit of its last place away is never accepted', () => {
+      fc.assert(
+        fc.property(repeating, fc.integer({ min: 1, max: 4 }), fc.integer({ min: -5, max: 5 }), (value, places, k) => {
+          const digits = atPlaces(value, places).truncated + BigInt(k);
+          const gap = digits * BigInt(value.d) - BigInt(value.n) * 10n ** BigInt(places);
+          fc.pre((gap < 0n ? -gap : gap) > BigInt(value.d));
+          expect(both(num(value, { display: 'mixed' }), typedDecimal(digits, places))).toEqual([WRONG, WRONG]);
+        }),
+        RUNS,
+      );
+    });
+
+    it('the value rounded or truncated at 2 to 4 places gets exact', () => {
+      fc.assert(
+        fc.property(repeating, fc.integer({ min: 2, max: 4 }), fc.boolean(), (value, places, round) => {
+          const { truncated, rounded } = atPlaces(value, places);
+          const typed = typedDecimal(round ? rounded : truncated, places);
+          expect(both(num(value, { display: 'mixed' }), typed)).toEqual([hint('exact'), CORRECT]);
+        }),
+        RUNS,
+      );
+    });
   });
 
   it('more places than asked, within half a unit of the last place, gets round (Р25)', () => {
@@ -254,6 +301,15 @@ describe('checkAnswer (§2.4.2)', () => {
     expect(both(num(rat(1500)), '1,500')).toEqual([WRONG, WRONG]);
     expect(both(num(rat(15000)), '1.500')).toEqual([WRONG, WRONG]);
     expect(both(num(rat(123456)), '123.456')).toEqual([WRONG, WRONG]);
+  });
+
+  it('a leading zero before the dot is never a thousands separator', () => {
+    expect(both(num(rat(500)), '0.500')).toEqual([WRONG, WRONG]);
+    expect(both(num(rat(500)), '00.500')).toEqual([WRONG, WRONG]);
+    expect(both(num(rat(5000)), '05.000')).toEqual([WRONG, WRONG]);
+    expect(both(num(rat(-500)), '−0.500')).toEqual([WRONG, WRONG]);
+    expect(both(num(rat(1, 2)), '0.500')).toEqual([CORRECT, CORRECT]);
+    expect(both(num(rat(1500)), '1.500')).toEqual([hint('thousands'), CORRECT]);
   });
 
   it('another value is wrong', () => {

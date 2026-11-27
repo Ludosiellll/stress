@@ -151,8 +151,8 @@ const FORM_HINT: Readonly<Record<Exclude<AnswerForm, 'integer'>, HintId>> = {
   mixed: 'form_mixed',
 };
 
-/** «d.ddd» or «dd.ddd»: a dot that the user may have meant as a thousands separator. */
-const THOUSANDS = /^-?\d{1,2}\.\d{3}$/;
+/** «d.ddd» or «dd.ddd» without a leading zero: a dot that the user may have meant as a thousands separator. */
+const THOUSANDS = /^-?[1-9]\d?\.\d{3}$/;
 
 /** A number with the sign of |a − b| − c, exact in BigInt whatever the denominators. */
 function distanceVs(a: Rational, b: Rational, c: Rational): bigint {
@@ -173,14 +173,33 @@ function formHint(spec: NumberSpec, form: AnswerForm): HintId | null {
   return wanted === undefined ? null : FORM_HINT[wanted];
 }
 
+/**
+ * L-R7: `typed` (a decimal with `places` places) is a fair approximation of `value`, which has no finite decimal: it
+ * has at least 2 places or at least 3 significant digits, and equals the value rounded half-up or truncated (toward
+ * zero) at its last place. «33,3», «0,67», «0,66», «0,14» pass; «0,7» for 2/3 and «0,1» for 1/7 do not.
+ */
+function approximates(value: Rational, typed: Rational, places: number): boolean {
+  const unit = 10n ** BigInt(places);
+  // typed × 10^places is the integer the user typed without the point («33,3» → 333).
+  const digits = (BigInt(typed.n) * unit) / BigInt(typed.d);
+  const significant = (digits < 0n ? -digits : digits).toString().length;
+  if (places < 2 && significant < 3) return false;
+  const n = BigInt(value.n);
+  const d = BigInt(value.d);
+  const sign = n < 0n ? -1n : 1n;
+  const scaled = sign * n * unit;
+  const truncated = scaled / d;
+  const rounded = (2n * scaled + d) / (2n * d);
+  return digits === sign * truncated || digits === sign * rounded;
+}
+
 /** The hint for a decimal of another value that is still a fair answer (thousands, round, exact); null: wrong. */
 function nearMiss(spec: NumberSpec, typed: string, value: Rational): HintId | null {
   if (THOUSANDS.test(typed) && ratEq(spec.value, rat(value.n * 1000, value.d))) return 'thousands';
   const places = typed.length - typed.search(/[,.]/) - 1;
   // Р25: more places than asked and at most half a unit of the asked place away, the bound included.
   if (spec.places !== null && places > spec.places && distanceVs(value, spec.value, halfUnit(spec.places)) <= 0n) return 'round';
-  // An answer without a finite decimal, and less than half a unit of the last typed place away.
-  if (decPlaces(spec.value) === null && distanceVs(value, spec.value, halfUnit(places)) < 0n) return 'exact';
+  if (decPlaces(spec.value) === null && approximates(spec.value, value, places)) return 'exact';
   return null;
 }
 
@@ -250,7 +269,8 @@ function optionText(prompt: ShownPrompt | undefined, key: number): string {
 /**
  * The correct answer for the screen: the number by fmt in its `display` form (with `places`), then the unit after a
  * no-break space («768 руб.»); an option — its text from the prompt; two options — both texts joined by « и »; a
- * letter — the letter. Options without the prompt are a RangeError (Р6).
+ * letter — the letter. Options without the prompt are a RangeError (Р6). With a unit other than «%» the text does not
+ * read back with parseNumber («768 руб.»): whoever parses a shown answer (the generator kit) strips the unit first.
  */
 export function showAnswer(spec: AnswerSpec, prompt?: ShownPrompt): string {
   switch (spec.kind) {
@@ -275,7 +295,11 @@ export function encodeChoice(indices: readonly number[]): string {
     .join('+');
 }
 
-/** answer_text: the number in its `display` form without groups, with «-» and a comma («-3», «1 3/4», «15,38»); «#3»; «#2+#5»; «Д». */
+/**
+ * answer_text: the number in its `display` form without groups, with «-» and a comma («-3», «1 3/4», «15,38»); «#3»;
+ * «#2+#5»; «Д». Like fmt, it does not enforce the parser's limits (12 digits, 16 characters): generators keep their
+ * answers inside them, and their tests catch a violation.
+ */
 export function encodeAnswer(spec: AnswerSpec): string {
   switch (spec.kind) {
     case 'number':

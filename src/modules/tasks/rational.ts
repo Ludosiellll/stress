@@ -120,7 +120,9 @@ function decimalBody(r: Rational, places: number | null): string {
  *   below one is a plain fraction.
  * - `places` applies to 'decimal' only: exactly that many places («15,00»).
  * - Digits are grouped by three (NBSP) from 10 000 in integers and in the whole part of decimals only: the parts of
- *   fractions and mixed numbers stay ungrouped, so every result reads back with parseNumber.
+ *   fractions and mixed numbers stay ungrouped, so every result reads back with parseNumber — as long as it stays
+ *   within the parser's limits of 12 digits and 16 characters. fmt does not enforce them: generators keep their
+ *   answers inside, and their tests (G6, G8) catch a violation.
  * - A form the value cannot be written in exactly (2,5 as 'integer', 1/3 as 'decimal', 14,291 with 2 places) is a
  *   RangeError.
  */
