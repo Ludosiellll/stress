@@ -85,12 +85,94 @@ const triple: RuleClass = (pts) => {
   return (i) => pts.find((p) => (p.i - i) % 3 === 0)?.v ?? null;
 };
 
+/**
+ * Steps repeating in a cycle of two (L-R30): t_i − t_{i−2} is one number S, so each parity is an arithmetic series
+ * that moves by S every two places; a place takes its value from a known term of its parity.
+ */
+const twoStepCycle: RuleClass = (pts) => {
+  let s: Frac | null = null;
+  for (const parity of [0, 1]) {
+    const same = pts.filter((p) => p.i % 2 === parity);
+    for (let m = 1; m < same.length; m++) {
+      const [p, q] = [same[m - 1] as Pt, same[m] as Pt];
+      const step = fDiv(fSub(q.v, p.v), frac((q.i - p.i) / 2));
+      if (s === null) s = step;
+      else if (!fEq(s, step)) return null;
+    }
+  }
+  const S = s;
+  if (S === null) return null;
+  return (i) => {
+    const p = pts.find((q) => (q.i - i) % 2 === 0);
+    return p === undefined ? null : fAdd(p.v, fMul(S, frac((i - p.i) / 2)));
+  };
+};
+
+/**
+ * t_i = t_{i−1} + k·t_{i−2} + c with any c (L-R30), solved for the term that is missing: each i of the range gives
+ * a·x + K = c, x the missing term (a its weight in that equation, 0 when it is not in it). A place just outside the
+ * range is continued by the rule.
+ */
+function sumOfTwo(k: number): RuleClass {
+  return (pts) => {
+    const known = new Map(pts.map((p) => [p.i, p.v]));
+    const idx = pts.map((p) => p.i);
+    const [lo, hi] = [Math.min(...idx), Math.max(...idx)];
+    const hole = Array.from({ length: hi - lo + 1 }, (_, m) => lo + m).find((i) => !known.has(i));
+    const eqs = Array.from({ length: hi - lo - 1 }, (_, m) => lo + 2 + m).map((i) => {
+      const parts: ReadonlyArray<readonly [number, number]> = [
+        [i, 1],
+        [i - 1, -1],
+        [i - 2, -k],
+      ];
+      let a = 0;
+      let K = frac(0);
+      for (const [j, w] of parts) {
+        const v = known.get(j);
+        if (v === undefined) a += w;
+        else K = fAdd(K, fMul(frac(w), v));
+      }
+      return { a, K };
+    });
+    let c: Frac | null = null;
+    for (const e of eqs.filter((q) => q.a === 0)) {
+      if (c !== null && !fEq(c, e.K)) return null;
+      c = e.K;
+    }
+    const withX = eqs.filter((q) => q.a !== 0);
+    let x: Frac | null = null;
+    if (withX.length > 0) {
+      const [e1, e2] = withX as [{ a: number; K: Frac }, ...{ a: number; K: Frac }[]];
+      if (c === null) {
+        if (e2 === undefined || e1.a === e2.a) return null;
+        x = fDiv(fSub(e2.K, e1.K), frac(e1.a - e2.a));
+        c = fAdd(fMul(frac(e1.a), x), e1.K);
+      } else x = fDiv(fSub(c, e1.K), frac(e1.a));
+      const [cc, xx] = [c, x];
+      if (!withX.every((e) => fEq(fAdd(fMul(frac(e.a), xx), e.K), cc))) return null;
+    }
+    const C = c;
+    if (C === null) return null;
+    const value = (i: number): Frac => known.get(i) as Frac;
+    return (i) => {
+      if (i === hole) return x;
+      if (i === hi + 1) return fAdd(fAdd(value(hi), fMul(frac(k), value(hi - 1))), C);
+      if (i === lo - 1) return fDiv(fSub(fSub(value(lo + 1), value(lo)), C), frac(k));
+      return known.get(i) ?? null;
+    };
+  };
+}
+
 const CLASSES: ReadonlyArray<readonly [string, RuleClass]> = [
   ['arithmetic', polynomial(1)],
   ['second differences', polynomial(2)],
   ['geometric', geometric],
   ['fractions 1/n', reciprocal],
   ['repeating triple', triple],
+  // Rejection only (L-R30): rules the user trains in other kinds.
+  ['steps in a cycle of two', twoStepCycle],
+  ['sum of the two before', sumOfTwo(1)],
+  ['previous plus twice the one before', sumOfTwo(2)],
 ];
 
 interface Verdict {
@@ -329,7 +411,7 @@ describe('s_replace: the definition', () => {
       { kind: 'number', value: { n: 1, d: 9 }, forms: ['fraction'], reduced: false, display: 'fraction', places: null, unitLabel: null },
       ['Ряд: у каждой дроби знаменатель на 3 больше, чем у предыдущей.', 'Не подходит 1/8: на его месте должно быть 1/9.', 'Ответ: 1/9.'],
     ],
-    [1350, 1, ['8', '20', '32', '64', '128'], integer(16), ['Ряд: каждое число получается из предыдущего умножением на 2.', 'Не подходит 20: на его месте должно быть 16.', 'Ответ: 16.']],
+    [1350, 1, ['18', '54', '162', '481', '1458'], integer(486), ['Ряд: каждое число получается из предыдущего умножением на 3.', 'Не подходит 481: на его месте должно быть 486.', 'Ответ: 486.']],
     [1350, 2, ['44', '45', '44', '41', '38', '29'], integer(36), ['Ряд: разности соседних чисел уменьшаются на 2: 1, −1, −3, −5, −7.', 'Не подходит 38: на его месте должно быть 36.', 'Ответ: 36.']],
   ];
   for (const [target, seed, terms, answer, solution] of examples) {
@@ -401,9 +483,18 @@ const RAW: Readonly<Record<Kind, fc.Arbitrary<Raw>>> = {
     }),
 };
 
+/**
+ * The rows where some raw candidates have a second repair. A geometric series of five terms is short: a spoiled term
+ * may also restore second differences, a ratio of another sign, a sum of the two before or steps in a cycle of two
+ * elsewhere. A series with second differences may restore steps in a cycle of two by another change (L-R30). The
+ * other rows rule out a second rule by themselves, unless the spoiled term repeats another one (the generator rejects
+ * that: see «a repeated term» below).
+ */
+const AMBIGUOUS_ROWS: ReadonlySet<Kind> = new Set(['geom', 'second']);
+
 describe('soleRepair (the generator’s own G5) against the test’s exhaustive check', () => {
   for (const kind of Object.keys(RAW) as Kind[]) {
-    it(`${kind}: the two agree on 1000 raw candidates of the row${kind === 'geom' ? ', and some are ambiguous' : ', and every one whose spoiled term repeats no other is unique'}`, () => {
+    it(`${kind}: the two agree on 1000 raw candidates of the row${AMBIGUOUS_ROWS.has(kind) ? ', and some are ambiguous' : ', and every one whose spoiled term repeats no other is unique'}`, () => {
       let ambiguous = 0;
       fc.assert(
         fc.property(RAW[kind], (raw) => {
@@ -422,12 +513,10 @@ describe('soleRepair (the generator’s own G5) against the test’s exhaustive 
           expect(generator?.index).toBe(raw.index);
           expect(fEq(toFrac(generator?.value ?? { n: 0, d: 1 }), raw.right)).toBe(true);
         }),
-        RUNS,
+        // Fixed samples: the counts below never flicker.
+        { ...RUNS, seed: 20_261_128 + Object.keys(RAW).indexOf(kind) },
       );
-      // A geometric series of five terms is short: a spoiled term may also restore second differences elsewhere. The
-      // other rows rule out a second rule by themselves, unless the spoiled term repeats another one (the generator
-      // rejects that: see «a repeated term» below).
-      if (kind === 'geom') expect(ambiguous).toBeGreaterThan(0);
+      if (AMBIGUOUS_ROWS.has(kind)) expect(ambiguous).toBeGreaterThan(0);
       else expect(ambiguous).toBe(0);
     });
   }
@@ -460,7 +549,24 @@ describe('soleRepair (the generator’s own G5) against the test’s exhaustive 
       null,
     ],
     ['no rule at all: 3, 1, 4, 1, 5, 9', [3, 1, 4, 1, 5, 9].map((n) => ({ n, d: 1 })), null],
+    // L-R30, the rules trained elsewhere. 20 → 16 restores the ratio 2; 4 → 8 restores 8 = 8 + 2 × 2 − 4, 20 = 8 + 2 × 8 − 4.
+    ['a sum of the two before elsewhere: 2, 4, 8, 20, 32', [2, 4, 8, 20, 32].map((n) => ({ n, d: 1 })), null],
+    // 5 → 2 restores the ratio 2; 16 → 7 restores the steps +4, −1, +4, −1.
+    ['steps in a cycle of two elsewhere: 1, 5, 4, 8, 16', [1, 5, 4, 8, 16].map((n) => ({ n, d: 1 })), null],
+    // 100 → 98 restores the differences 17, 18, 19, 20, 21; 44 → 40 restores the steps 21, 18, 21, 18, 21.
+    ['steps in a cycle of two elsewhere: 44, 61, 79, 100, 118, 139', [44, 61, 79, 100, 118, 139].map((n) => ({ n, d: 1 })), null],
+    // 8 → 68 at place 4 restores 32 = 20 + 2 × 8 − 4, 68 = 32 + 2 × 20 − 4, 128 = 68 + 2 × 32 − 4.
+    ['a sum of the two before elsewhere: 8, 20, 32, 64, 128', [8, 20, 32, 64, 128].map((n) => ({ n, d: 1 })), null],
+    // The ratio 2 is also t_i = t_{i−1} + 2·t_{i−2}: at the spoiled place both rules put 8, so the repair is one.
+    ['two rules, one repair: 2, 4, 7, 16, 32', [2, 4, 7, 16, 32].map((n) => ({ n, d: 1 })), { index: 2, value: { n: 8, d: 1 } }],
   ];
+  it('takes a series of 5 to 15 terms: RangeError otherwise', () => {
+    const ones = (n: number): Rational[] => Array.from({ length: n }, (_, i) => ({ n: i * i + 1, d: 1 }));
+    expect(() => soleRepair(ones(4))).toThrow(RangeError);
+    expect(() => soleRepair(ones(16))).toThrow(RangeError);
+    expect(() => soleRepair(ones(15))).not.toThrow();
+  });
+
   for (const [name, terms, want] of cases) {
     it(`${name}: both checks give ${want === null ? 'no single repair' : `place ${String(want.index + 1)}`}`, () => {
       const verdict = solve(terms.map(toFrac));

@@ -11,8 +11,6 @@ import { ALPHABET } from './letters';
 import { TRAINING_SERIES_PATTERNS, seriesTask } from './tasks';
 
 const RUNS = { numRuns: 1000 };
-/** generateTrainingItem takes up to ~4 ms an item (primes): 1000 of them need more than the root 20 s on a busy machine. */
-const SLOW = { timeout: 60_000 };
 const SEED = fc.integer({ min: 0, max: 0x7fffffff });
 const TARGET = fc.integer({ min: 600, max: 1800 });
 
@@ -56,7 +54,7 @@ describe('TRAINING_SERIES_PATTERNS', () => {
 
 describe('seriesTask', () => {
   for (const f of TRAINING_FAMILIES) {
-    it(`${f}: a training item becomes a «next term» task with the item's id, seed and D and the target it was asked for`, SLOW, () => {
+    it(`${f}: a training item becomes a «next term» task with the item's id, seed and D and the target it was asked for`, () => {
       fc.assert(
         fc.property(SEED, TARGET, (seed, targetD) => {
           const item = generateTrainingItem(f, targetD, seed);

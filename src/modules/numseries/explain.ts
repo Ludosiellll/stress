@@ -1,7 +1,9 @@
 /**
  * The explanation of a number series (spec §2.11): the parameters of the family's rule, found from the terms by the
  * formulas of families.ts and in its order of rules (the rule that names the item's difficulty), put into the template
- * of the family; then the answer line. The first line has its own limit of 120 characters (Р17).
+ * of the family; then the answer line. The first line ends in the worked step that gives the answer («48 × 2 = 96»),
+ * never in a bare number after a colon, which could pass for the division sign; it has its own limit of 120 characters
+ * (Р17).
  */
 import { MINUS, plural, ruInt } from '../../engine/text';
 import { answerLine, numberAnswer } from '../tasks/draft';
@@ -16,7 +18,8 @@ type Terms = readonly number[];
 type Explain = (t: Terms) => string | null;
 
 const at = (t: Terms, i: number): number => t[i] as number;
-const lastShown = (t: Terms): number => at(t, t.length - 2);
+/** The term `back` places before the answer: 1 is the last shown term. */
+const before = (t: Terms, back: number): number => at(t, t.length - 1 - back);
 const answerOf = (t: Terms): number => at(t, t.length - 1);
 const diffs = (t: Terms): number[] => t.slice(1).map((x, i) => x - at(t, i));
 const evens = <T>(xs: readonly T[]): T[] => xs.filter((_, i) => i % 2 === 0);
@@ -28,6 +31,8 @@ function follows(t: Terms, from: number, rule: (i: number) => number): boolean {
   return true;
 }
 
+// quotient, isPrime and primeAfter repeat those of families.ts: the frozen file does not export them.
+
 /** Integer n / d, or null when d is 0 or does not divide n (as in families.ts). */
 const quotient = (n: number, d: number): number | null => (d !== 0 && n % d === 0 ? n / d : null);
 const arithmetic = (xs: Terms): boolean => follows(xs, 2, (i) => 2 * at(xs, i - 1) - at(xs, i - 2));
@@ -36,12 +41,11 @@ const arithmetic = (xs: Terms): boolean => follows(xs, 2, (i) => 2 * at(xs, i - 
 const signed = (n: number): string => (n < 0 ? ruInt(n) : `+${ruInt(n)}`);
 /** «29 + 6», «−12 − 5». */
 const plusMinus = (x: number, d: number): string => `${ruInt(x)} ${d < 0 ? MINUS : '+'} ${ruInt(Math.abs(d))}`;
-/** A negative factor takes brackets in an expression: «12 × (−2)». */
-const factor = (r: number): string => (r < 0 ? `(${ruInt(r)})` : ruInt(r));
-/**
- * The shift of powers and primes: the template says «к каждому прибавлено {c}», which does not fit a negative c, so
- * that one reads «из каждого вычтено {|c|}».
- */
+/** A negative number after a sign of operation takes brackets: «12 × (−2)», «7 + (−3)». */
+const operand = (r: number): string => (r < 0 ? `(${ruInt(r)})` : ruInt(r));
+/** « + 3», « − 3», nothing for 0: the constant at the end of a worked step. */
+const constant = (c: number): string => (c === 0 ? '' : ` ${c < 0 ? MINUS : '+'} ${ruInt(Math.abs(c))}`);
+/** The shift of powers and primes in words: «, к каждому прибавлено 3», «, из каждого вычтено 3», nothing for 0. */
 const shifted = (c: number): string => (c > 0 ? `, к каждому прибавлено ${ruInt(c)}` : c < 0 ? `, из каждого вычтено ${ruInt(-c)}` : '');
 /** The interleaved series the answer belongs to: the second when it stands at an odd index. */
 const whichSeries = (t: Terms): string => ((t.length - 1) % 2 === 1 ? 'второго' : 'первого');
@@ -86,38 +90,43 @@ function primeRun(t: Terms, s: number, c: number): boolean {
 /** c = 0 first, as in families.ts: of two fits that agree, the simpler one names the difficulty. */
 const PRIMES_C = [0, ...Array.from({ length: 21 }, (_, i) => i - 10).filter((c) => c !== 0)];
 const POWERS_K = Array.from({ length: 11 }, (_, i) => i);
+const POWER_SIGN: Readonly<Record<number, string>> = { 2: '²', 3: '³' };
 
 const EXPLAIN: Readonly<Partial<Record<FamilyId, Explain>>> = {
   arith: (t) => {
     const d = at(t, 1) - at(t, 0);
     if (!follows(t, 2, (i) => at(t, i - 1) + d)) return null;
-    return `Каждое число на ${ruInt(Math.abs(d))} ${d > 0 ? 'больше' : 'меньше'} предыдущего: ${plusMinus(lastShown(t), d)} = ${ruInt(answerOf(t))}.`;
+    return `Каждое число на ${ruInt(Math.abs(d))} ${d > 0 ? 'больше' : 'меньше'} предыдущего: ${plusMinus(before(t, 1), d)} = ${ruInt(answerOf(t))}.`;
   },
   geom: (t) => {
     const r = quotient(at(t, 1), at(t, 0));
     if (r === null || !follows(t, 2, (i) => r * at(t, i - 1))) return null;
-    return `Каждое число получается из предыдущего умножением на ${ruInt(r)}: ${ruInt(lastShown(t))} × ${factor(r)} = ${ruInt(answerOf(t))}.`;
+    return `Каждое число получается из предыдущего умножением на ${ruInt(r)}: ${ruInt(before(t, 1))} × ${operand(r)} = ${ruInt(answerOf(t))}.`;
   },
   second: (t) => {
     const d = diffs(t);
     const e = at(d, 1) - at(d, 0);
     if (!follows(d, 2, (i) => at(d, i - 1) + e)) return null;
     const next = at(d, d.length - 1);
-    return `Разности идут по порядку: ${list(d.slice(0, -1))}. Следующая — ${ruInt(next)}: ${plusMinus(lastShown(t), next)} = ${ruInt(answerOf(t))}.`;
+    // No dash right before a negative difference: «Следующая разность −4: 66 − 4 = 62.»
+    return `Разности идут по порядку: ${list(d.slice(0, -1))}. Следующая разность ${ruInt(next)}: ${plusMinus(before(t, 1), next)} = ${ruInt(answerOf(t))}.`;
   },
   alt: (t) => {
     if (!arithmetic(evens(t)) || !arithmetic(odds(t))) return null;
     const shown = t.slice(0, -1);
-    return `Здесь два ряда через один: ${list(evens(shown))} и ${list(odds(shown))}. Нужное число — из ${whichSeries(t)}: ${ruInt(answerOf(t))}.`;
+    // The answer continues its own series: the term two places back plus that series' step.
+    const step = before(t, 2) - before(t, 4);
+    return `Здесь два ряда через один: ${list(evens(shown))} и ${list(odds(shown))}. Нужное число — из ${whichSeries(t)}: ${plusMinus(before(t, 2), step)} = ${ruInt(answerOf(t))}.`;
   },
   fib: (t) => {
     for (const k of [1, 2]) {
       const c = at(t, 2) - at(t, 1) - k * at(t, 0);
       if (!follows(t, 3, (i) => at(t, i - 1) + k * at(t, i - 2) + c)) continue;
-      const twice = k > 1 ? `, второе берётся ${String(k)} раза` : '';
-      // The template's «и ещё {c}» does not fit a negative c: that one reads «минус {|c|}».
-      const more = c > 0 ? `, и ещё ${ruInt(c)}` : c < 0 ? `, минус ${ruInt(-c)}` : '';
-      return `Каждое число — сумма двух предыдущих${twice}${more}: ${ruInt(answerOf(t))}.`;
+      const step = `${ruInt(before(t, 1))} + ${k === 1 ? '' : '2 × '}${operand(before(t, 2))}${constant(c)} = ${ruInt(answerOf(t))}`;
+      const plusC = c > 0 ? `плюс ${ruInt(c)}` : `минус ${ruInt(-c)}`;
+      // k = 2 says which term is doubled: the one before the previous.
+      const rule = k === 1 ? `сумма двух предыдущих${c === 0 ? '' : ` ${plusC}`}` : `предыдущее плюс удвоенное число перед ним${c === 0 ? '' : `, ${plusC}`}`;
+      return `Каждое число — ${rule}: ${step}.`;
     }
     return null;
   },
@@ -127,13 +136,17 @@ const EXPLAIN: Readonly<Partial<Record<FamilyId, Explain>>> = {
     if (a === null) return null;
     const b = at(t, 1) - a * at(t, 0);
     if (!follows(t, 3, (i) => a * at(t, i - 1) + b)) return null;
-    return `Каждое число — предыдущее, умноженное на ${ruInt(a)}, ${b < 0 ? 'минус' : 'плюс'} ${ruInt(Math.abs(b))}: ${ruInt(answerOf(t))}.`;
+    const rule = `умноженное на ${ruInt(a)}, ${b < 0 ? 'минус' : 'плюс'} ${ruInt(Math.abs(b))}`;
+    return `Каждое число — предыдущее, ${rule}: ${ruInt(before(t, 1))} × ${operand(a)}${constant(b)} = ${ruInt(answerOf(t))}.`;
   },
   powers: (t) => {
     for (const p of [2, 3]) {
       for (const k of POWERS_K) {
         const c = at(t, 0) - k ** p;
-        if (follows(t, 1, (i) => (i + k) ** p + c)) return `Это ${p === 2 ? 'квадраты' : 'кубы'} чисел подряд${shifted(c)}: ${ruInt(answerOf(t))}.`;
+        if (!follows(t, 1, (i) => (i + k) ** p + c)) continue;
+        // The answer is the power of the number t.length − 1 + k: «10² − 5 = 95».
+        const step = `${String(t.length - 1 + k)}${POWER_SIGN[p] as string}${constant(c)} = ${ruInt(answerOf(t))}`;
+        return `Это ${p === 2 ? 'квадраты' : 'кубы'} чисел подряд${shifted(c)}: ${step}.`;
       }
     }
     return null;
@@ -147,23 +160,27 @@ const EXPLAIN: Readonly<Partial<Record<FamilyId, Explain>>> = {
       // Operation i − 1 makes t_i; the even-numbered operations are the first one.
       const isAdd = (i: number): boolean => ((i - 1) % 2 === 0) === addFirst;
       if (!follows(t, 1, (i) => (isAdd(i) ? at(t, i - 1) + a : at(t, i - 1) * b))) continue;
-      const [plus, times] = [signed(a), `×${factor(b)}`];
+      const [plus, times] = [signed(a), `×${operand(b)}`];
       // The operations in the order they come in the series.
       const ops = addFirst ? [plus, times] : [times, plus];
-      return `Действия чередуются: ${ops.join(', ')}. Сейчас очередь ${isAdd(t.length - 1) ? plus : times}: ${ruInt(answerOf(t))}.`;
+      const adds = isAdd(t.length - 1);
+      const step = adds ? plusMinus(before(t, 1), a) : `${ruInt(before(t, 1))} × ${operand(b)}`;
+      return `Действия чередуются: ${ops.join(', ')}. Сейчас очередь ${adds ? plus : times}: ${step} = ${ruInt(answerOf(t))}.`;
     }
     return null;
   },
   letters: (t) => {
     const d = diffs(t);
-    const after = `после ${letter(lastShown(t))} — ${letter(answerOf(t))}`;
+    const after = `после ${letter(before(t, 1))} — ${letter(answerOf(t))}`;
     const step = at(d, 0);
     if (follows(d, 1, () => step)) return `Буквы идут ${skipping(step)}${step < 0 ? ', назад по алфавиту' : ''}: ${after}.`;
-    // As letterFits: a second-order rule from 4 shown letters, two interleaved series from 6; the lines follow the
-    // templates of second and alt.
+    // As letterFits: a second-order rule from 4 shown letters, two interleaved series from 6.
     const e = at(d, 1) - step;
     if (t.length >= 5 && follows(d, 2, (i) => at(d, i - 1) + e)) {
-      return `Шаги по алфавиту идут по порядку: ${list(d.slice(0, -1))}. Следующий — ${ruInt(at(d, d.length - 1))}: ${after}.`;
+      const shifts = d.slice(0, -1);
+      const places = plural(Math.abs(at(shifts, shifts.length - 1)), 'место', 'места', 'мест');
+      const growth = `каждый раз на ${Math.abs(e) === 1 ? 'одно' : ruInt(Math.abs(e))} ${e > 0 ? 'больше' : 'меньше'}`;
+      return `Буквы сдвигаются по алфавиту на ${list(shifts)} ${places} — ${growth}. Следующий сдвиг — на ${ruInt(at(d, d.length - 1))}: ${after}.`;
     }
     if (t.length >= 7 && arithmetic(evens(t)) && arithmetic(odds(t))) {
       const shown = t.slice(0, -1).map(letter);
@@ -174,15 +191,23 @@ const EXPLAIN: Readonly<Partial<Record<FamilyId, Explain>>> = {
   addsub: (t) => {
     const d = diffs(t);
     for (const cycle of [2, 3]) {
-      if (follows(d, cycle, (i) => at(d, i - cycle))) {
-        return `Шаги повторяются: ${d.slice(0, cycle).map(signed).join(', ')}. Следующий шаг ${signed(at(d, d.length - 1))}: ${ruInt(answerOf(t))}.`;
-      }
+      if (!follows(d, cycle, (i) => at(d, i - cycle))) continue;
+      const next = at(d, d.length - 1);
+      return `Шаги повторяются: ${d.slice(0, cycle).map(signed).join(', ')}. Следующий шаг ${signed(next)}: ${plusMinus(before(t, 1), next)} = ${ruInt(answerOf(t))}.`;
     }
     return null;
   },
   primes: (t) => {
     for (const s of [1, 2]) {
-      for (const c of PRIMES_C) if (primeRun(t, s, c)) return `Это простые числа ${s === 1 ? 'подряд' : 'через одно'}${shifted(c)}: ${ruInt(answerOf(t))}.`;
+      for (const c of PRIMES_C) {
+        if (!primeRun(t, s, c)) continue;
+        const [last, next] = [before(t, 1), answerOf(t)];
+        const how = s === 1 ? 'подряд' : 'через одно';
+        if (c !== 0) return `Это простые числа ${how}${shifted(c)}: ${plusMinus(next - c, c)} = ${ruInt(next)}.`;
+        // Without a shift the primes themselves are shown: name the next one (and the one skipped).
+        const skipped = s === 1 ? `идёт ${ruInt(next)}` : `пропускаем ${ruInt(primeAfter(last, 1))}, дальше ${ruInt(next)}`;
+        return `Это простые числа ${how}: после ${ruInt(last)} ${skipped}.`;
+      }
     }
     return null;
   },

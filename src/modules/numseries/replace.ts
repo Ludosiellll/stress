@@ -128,17 +128,82 @@ const triple: RuleClass = (A, points) => {
   return (i) => byRest[rest(i)];
 };
 
-/** The four classes of the table: stage 3 has two (geometric, second differences). */
-const CLASSES: readonly RuleClass[] = [arithmetic, triple, reciprocal, geometric, secondOrder];
+type Row = readonly [number, number, number];
+
+const det3 = ([a, b, c]: readonly [Row, Row, Row]): number =>
+  a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+
+/** The shortest and the longest series soleRepair takes. */
+const MIN_TERMS = 5;
+const MAX_TERMS = 15;
+
+/** Positions a < b < c among the first nine points, in order: where threeTerm looks for an independent triple. */
+const TRIPLES: readonly (readonly [number, number, number])[] = Array.from({ length: 9 }, (_, a) => a).flatMap((a) =>
+  Array.from({ length: 8 - a }, (_, b) => a + 1 + b).flatMap((b) => Array.from({ length: 8 - b }, (_, c) => [a, b, b + 1 + c] as const)),
+);
 
 /**
- * The one repair of a series of five terms or more (spec §2.11): the place where a rule of the four classes of the
- * table, with any rational parameters, fits all the other terms and puts another value, and that value. null when no
- * place or more than one has such a rule, when two rules put two values at the place, when a rule leaves a place open
- * (a triple with no term three apart, a pole of 1/n), and when a rule fits every term (nothing is wrong then). A class
- * is looked for exactly only where it fits roughly. Exported for tests.
+ * A rule with three free numbers: t_i = α·f_i + β·g_i + γ·h_i for three fixed integer sequences, row(i) = [f_i, g_i, h_i].
+ * It is pinned down by the first three points whose rows are independent (integers: the same choice in both arithmetics);
+ * a value is then a sum of those three terms with exact weights (Cramer's rule). Four points of five places or more in
+ * a row (one place left out at most) always hold such a triple: a nonzero series of either rule vanishes at no such set.
+ */
+function threeTerm(row: (i: number) => Row): RuleClass {
+  return (A, points) => {
+    const rowsOf = ([a, b, c]: readonly [number, number, number]): [Row, Row, Row] => [a, b, c].map((m) => row((points[m] as (typeof points)[number]).i)) as [Row, Row, Row];
+    const triple = TRIPLES.find((t) => t[2] < points.length && det3(rowsOf(t)) !== 0) as readonly [number, number, number];
+    const base = triple.map((m) => points[m] as (typeof points)[number]);
+    const rows = rowsOf(triple);
+    const d = det3(rows);
+    // The weight of base point m at index i: the system with row m replaced by row(i), over the determinant.
+    const weight = (m: number, i: number): number => det3(rows.map((r, k) => (k === m ? row(i) : r)) as [Row, Row, Row]);
+    return fitting(A, points, (i) => base.reduce((sum, p, m) => A.add(sum, A.mul(p.v, A.ratio(weight(m, i), d))), A.ratio(0, 1)));
+  };
+}
+
+/** Steps repeating in a cycle of two, any two steps: t_i − t_{i−1} = t_{i−2} − t_{i−3}, so t_i = α + β·i + γ·(−1)^i. */
+const twoStepCycle = threeTerm((i) => [1, i, i % 2 === 0 ? 1 : -1]);
+
+/** The terms 0…14 of the three series of t_i = t_{i−1} + k·t_{i−2} + c from (1, 0, c = 0), (0, 1, c = 0) and (0, 0, c = 1). */
+function sumRows(k: number): readonly Row[] {
+  const rows: Row[] = [
+    [1, 0, 0],
+    [0, 1, 0],
+  ];
+  for (let i = 2; i < MAX_TERMS; i++) {
+    const [p, q] = [rows[i - 1] as Row, rows[i - 2] as Row];
+    rows.push([p[0] + k * q[0], p[1] + k * q[1], p[2] + k * q[2] + 1]);
+  }
+  return rows;
+}
+
+/** t_i = t_{i−1} + k·t_{i−2} + c with any c: the rule of the family fib. */
+const sumOfTwo = (k: number): RuleClass => {
+  const rows = sumRows(k);
+  return threeTerm((i) => rows[i] as Row);
+};
+
+/**
+ * The four classes of the table (stage 3 has two: geometric, second differences), then two classes that never make a
+ * task but that the user trains elsewhere, so a second repair under them counts too (L-R30): steps repeating in a
+ * cycle of two and the sums t_{i−1} + k·t_{i−2} + c, k ∈ {1, 2}.
+ */
+const CLASSES: readonly RuleClass[] = [arithmetic, triple, reciprocal, geometric, secondOrder, twoStepCycle, sumOfTwo(1), sumOfTwo(2)];
+
+/**
+ * The one repair of a series of five terms or more (spec §2.11): the place where a rule of the classes above (the four
+ * of the table and the two trained elsewhere), with any rational parameters, fits all the other terms and puts another
+ * value, and that value. null when no place or more than one has such a rule, when two rules put two values at the
+ * place, when a rule leaves a place open (a triple with no term three apart, a pole of 1/n), and when a rule fits every
+ * term (nothing is wrong then). A class is looked for exactly only where it fits roughly. The rough screen is safe in
+ * build's domain: integers up to about 12 505 or 1/n with n ≤ 32, at most 9 points and weights of at most 85, so its worst
+ * error is about 10^−9 against the tolerance of 10^−6 — it only rules classes out, and the exact check decides.
+ * RangeError for fewer than 5 or more than 15 terms. Exported for tests.
  */
 export function soleRepair(terms: readonly Rational[]): { index: number; value: Rational } | null {
+  if (terms.length < MIN_TERMS || terms.length > MAX_TERMS) {
+    throw new RangeError(`soleRepair: ${String(terms.length)} terms, not ${String(MIN_TERMS)}–${String(MAX_TERMS)}`);
+  }
   const all = { exact: terms.map((v, i) => ({ i, v })), rough: terms.map((v, i) => ({ i, v: v.n / v.d })) };
   /** The exact rule of the class through the points. */
   const fit = (c: RuleClass, points: typeof all): Rule<Rational> | null => (c(ROUGH, points.rough) === null ? null : c(EXACT, points.exact));
