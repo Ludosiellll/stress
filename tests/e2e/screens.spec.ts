@@ -1,6 +1,8 @@
 import type { JSHandle, Page } from '@playwright/test';
-import type { BlockRow } from '../../src/data/rows';
-import type { ExerciseId, ModuleId } from '../../src/engine/types';
+import { exportBundle } from '../../src/data/export';
+import { MemoryRepository } from '../../src/data/memoryRepository';
+import type { BlockRow, LogicItemRow } from '../../src/data/rows';
+import { PATTERN_IDS, SET_SIZE, type ExerciseId, type LogicExerciseId, type ModuleId } from '../../src/engine/types';
 import {
   cancelPendingPresses,
   chooseExportFile,
@@ -523,9 +525,10 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   await expect(page.getByRole('table', { name: 'Результаты диагностики' })).toBeVisible();
   await primary(page);
   await screenIs(page, 'home');
-  // The check made the card done (mockup frame 1б, the done row); until task I3 there is no second card to expand.
+  // The check made card 2 done (the done row of mockup frame 1б); card 1, still to do, is the expanded one.
   await expect(dayCard(page, 'reaction')).toHaveAttribute('data-state', 'done');
-  await shot(page, 'home-one-done');
+  await expect(dayCard(page, 'logic')).toHaveAttribute('data-state', 'todo');
+  await shot(page, 'home-check-done');
 
   await goTo(page, 'results');
   // «Результаты» after a check: its row opens «Подробнее» with the 0.3.0 Progress screen (U-R38).
@@ -564,54 +567,176 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   expect(later.errors, 'console errors of the later page').toEqual([]);
 });
 
-test('screens: «Сегодня» — the first day, the taper, a training day, started, all done (mockup frames 1а, 1б)', async ({ page }) => {
+/** One set of «Счёт и логика» in a seeded history: `correct` of a whole set right, every task at D_eff `d`. */
+interface SeededSet {
+  exercise: LogicExerciseId;
+  correct: number;
+  d?: number;
+}
+
+/**
+ * An export file of sets of «Счёт и логика», seeded through the restore as the controller stores them: each day one
+ * `logic` session at local noon `daysAgo` local days before the page's today (in the page's time zone), finished 30
+ * minutes later; one block per set five minutes apart, its tasks stored three minutes after its start, right but the
+ * last `SET_SIZE − correct`. Written by the app's own exportBundle, so a restore reads it as a real file.
+ */
+async function setsBundle(page: Page, days: readonly { daysAgo: number; sets: readonly SeededSet[] }[]): Promise<string> {
+  const noons = await page.evaluate(
+    (ns) =>
+      ns.map((n) => {
+        const d = new Date();
+        d.setDate(d.getDate() - n);
+        d.setHours(12, 0, 0, 0);
+        return d.getTime();
+      }),
+    days.map((d) => d.daysAgo),
+  );
+  const repo = new MemoryRepository();
+  for (const [i, day] of days.entries()) {
+    const start = noons[i] as number;
+    const at = (minutes: number): string => new Date(start + minutes * 60_000).toISOString();
+    const sessionId = `e2e-logic-${String(i)}`;
+    await repo.createSession({ id: sessionId, startedAt: at(0), endedAt: at(30), kind: 'logic', phase: 'base', appVersion: '0.3.0' });
+    for (const [k, set] of day.sets.entries()) {
+      const blockId = `${sessionId}-set-${String(k)}`;
+      const total = SET_SIZE[set.exercise];
+      const d = set.d ?? 1000;
+      const items = Array.from({ length: total }, (_, n): LogicItemRow => ({
+        id: `${blockId}-${String(n)}`,
+        blockId,
+        family: PATTERN_IDS[set.exercise][0],
+        seed: n + 1,
+        difficulty: d,
+        answer: 0,
+        given: null,
+        correct: n < set.correct,
+        timeMs: 9_000,
+        timeLimitMs: 30_000,
+        at: at(5 * k + 4),
+        answerText: '1',
+        givenText: n < set.correct ? '1' : '2',
+        dEff: d,
+        reviewStage: null,
+      }));
+      const row: BlockRow = {
+        id: blockId,
+        sessionId,
+        module: set.exercise,
+        lBefore: 0,
+        lAfter: 0,
+        paramsJson: '{}',
+        score: set.correct / total,
+        flags: [],
+        startedAt: at(5 * k + 1),
+        summaryJson: JSON.stringify({ correct: set.correct, total }),
+      };
+      await repo.addBlock(row, [], items);
+    }
+  }
+  return exportBundle(repo, '0.3.0');
+}
+
+/** Presses Enter on «Сегодня» until the session is up: the page listens from the task after it is drawn (useKeyDown). */
+async function enterUntilSession(page: Page): Promise<void> {
+  await expect(async () => {
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.session')).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+}
+
+test('screens: «Сегодня» — the first day, the taper, both cards to do, card 1 done, card 2 started, all done (mockup frames 1а, 1б)', async ({ page }) => {
   await openApp(page, E2E_URL);
+  const logic = dayCard(page, 'logic');
   const card = dayCard(page, 'reaction');
-  // The first day: «Проверка», the first one.
+  const minutes = (c: typeof card) => c.locator('.part-head span');
+  // The first day: «Счёт и логика» expanded with its four sets and their lines (§6.2, §8.2); «Проверка», the first
+  // one, in one line.
+  await expect(logic).toHaveAttribute('data-state', 'todo');
+  await expect(logic.locator('li b')).toHaveText(['Устный счёт', 'Счёт на бумаге', 'Слова', 'Проценты и дроби']);
+  await expect(logic.locator('li span')).toHaveText(['быстрый счёт в уме', 'умножение и деление в столбик', 'близкие и противоположные по смыслу', 'скидки, доли, пропорции']);
+  await expect(minutes(logic)).toHaveText('около 21 минуты');
   await expect(card).toHaveAttribute('data-state', 'todo');
   await expect(card).toContainText('Первый замер: с ним будем сравнивать следующие.');
+  await expect(card.locator('li')).toHaveCount(0);
   await shot(page, 'home-first-day');
-  // Keyboard only: Tab goes through the four items of the bar, then the link to the test date, the main button, the link
-  // under the card; Enter on a link never starts the card.
+  // Keyboard only: Tab goes through the four items of the bar, then the link to the test date, the main button of card 1,
+  // the button of card 2 and the link under it; Enter on a link never starts a card.
   for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Указать дату теста' })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(card.locator('[data-action="primary"]')).toBeFocused();
+  await expect(logic.locator('[data-action="primary"]')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(card.locator('[data-action="secondary"]')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(card.locator('[data-postpone]')).toBeFocused();
 
-  // Five days before the test: the line of the taper; put off, the check is a training of 9 minutes.
+  // Five days before the test: the line of the taper; card 1 is three sets, card 2 put off is a training of 9 minutes.
   await goTo(page, 'settings');
   await page.getByLabel('Дата теста').fill(await pageDate(page, 5));
   await goTo(page, 'home');
   await postponeCheck(page);
-  await expect(card.locator('.part-head span')).toHaveText('около 9 минут');
+  await expect(logic.locator('li b')).toHaveText(['Устный счёт', 'Счёт на бумаге', 'Слова']);
+  await expect(minutes(logic)).toHaveText('около 15 минут');
+  await expect(minutes(card)).toHaveText('около 9 минут');
   await expect(page.getByText('Последние дни перед тестом: тренировки короче. Тренируйся утром и высыпайся.')).toBeVisible();
   await shot(page, 'home-taper');
+  // The test day itself: «Устный счёт» only.
+  await goTo(page, 'settings');
+  await page.getByLabel('Дата теста').fill(await pageDate(page, 0));
+  await goTo(page, 'home');
+  await expect(logic.locator('li b')).toHaveText(['Устный счёт']);
+  await expect(minutes(logic)).toHaveText('около 4 минут');
 
-  // A usual training day of the first weeks (frame 1б: the card expanded, its rows).
+  // A usual day of the first weeks (frame 1а): both cards to do, card 1 expanded, card 2 in one line.
   await goTo(page, 'settings');
   await page.getByRole('button', { name: 'Убрать дату' }).click();
   await goTo(page, 'home');
-  await expect(card.locator('.part-head span')).toHaveText('около 15 минут');
+  await expect(minutes(logic)).toHaveText('около 21 минуты');
+  await expect(minutes(card)).toHaveText('около 15 минут');
+  await expect(card.locator('.part p')).toHaveText(/^Разминка · Реакция с выбором · /);
+  await expect(card.locator('[data-action]')).toHaveAttribute('data-action', 'secondary');
   await shot(page, 'home-both-todo');
 
-  // Enter on the page starts the card: the click on «Сегодня» left no focus on the bar (ruling U-R31). Left at the rule of
+  // Enter starts card 1: its session in the paper world, the rule of its first set; left there, the card is still to do.
+  await enterUntilSession(page);
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'paper');
+  await playSession(page, { stopAt: 'instruction' });
+  await expect(page.locator('[data-screen="instruction"]')).toHaveAttribute('data-exercise', 'mental');
+  await endSession(page, 'home');
+  await expect(logic).toHaveAttribute('data-state', 'todo');
+
+  // Card 1 done today (seeded: yesterday «Задачи» 7 of 8, today 3 of 8): its line names the weaker one, card 2 is
+  // expanded and Enter starts it (frame 1б).
+  await restoreBundle(
+    page,
+    await setsBundle(page, [
+      { daysAgo: 1, sets: [{ exercise: 'problems', correct: 7 }] },
+      { daysAgo: 0, sets: [{ exercise: 'mental', correct: 18 }, { exercise: 'written', correct: 5 }, { exercise: 'words', correct: 13 }, { exercise: 'problems', correct: 3 }] },
+    ]),
+  );
+  await expect(logic).toHaveAttribute('data-state', 'done');
+  await expect(logic.locator('.done')).toHaveText('Сделано · слабее обычного: Задачи');
+  await expect(card.locator('li b').first()).toHaveText('Разминка');
+  await expect(card.locator('[data-action]')).toHaveAttribute('data-action', 'primary');
+  await shot(page, 'home-one-done');
+
+  // Enter on the page starts card 2: the click on «Сегодня» left no focus on the bar (ruling U-R31). Left at the rule of
   // its second exercise, the card is started: «Продолжить».
-  await page.keyboard.press('Enter');
+  await enterUntilSession(page);
   await untilInstruction(page, 'szmr');
   await endSession(page, 'home');
   await expect(card).toHaveAttribute('data-state', 'started');
   await expect(card.locator('[data-action]')).toHaveText(/^Продолжить/);
   await shot(page, 'home-started');
 
-  // The rest of the card to its end: done, the line of its results, nothing left today.
+  // The rest of the card to its end: both done, the lines of their results, nothing left today.
   await startCard(page);
   await playSession(page);
   await primary(page);
   await screenIs(page, 'home');
   await expect(card).toHaveAttribute('data-state', 'done');
+  await expect(logic).toHaveAttribute('data-state', 'done');
   await expect(page.getByText('На сегодня всё. До завтра.')).toBeVisible();
   await shot(page, 'home-all-done');
 });
@@ -670,7 +795,12 @@ test('screens: «Результаты» — the rows, the page of an exercise, �
   const results = page.locator('[data-screen="results"]');
   const row = (exercise: string) => results.locator(`button[data-exercise="${exercise}"]`);
   const cells = async (exercise: string): Promise<string[]> => (await row(exercise).locator('span').allInnerTexts()).map((t) => t.trim());
-  await expect(results.locator('button[data-exercise]')).toHaveCount(10);
+  // Section 2 before any set: its column heads, nine rows «ещё не тренировал» without a word (§7.11).
+  const sets = page.getByRole('region', { name: 'Счёт и логика' });
+  await expect(sets.locator('.row.is-head span')).toHaveText(['', 'обычно верно', 'сложность']);
+  await expect(sets.locator('button[data-exercise]')).toHaveCount(9);
+  for (const r of await sets.locator('button[data-exercise]').all()) expect((await r.locator('span').allInnerTexts()).slice(1).map((t) => t.trim())).toEqual(['ещё не тренировал', '']);
+  await expect(results.locator('button[data-exercise]')).toHaveCount(19);
   expect(await cells('szmr')).toEqual(['Реакция с выбором', '309\u00a0мс', '328\u00a0мс', 'лучше']);
   expect(await cells('pzmr')).toEqual(['Простая реакция', '235\u00a0мс', 'нет данных', '']);
   expect(await cells('stroop')).toEqual(['Цвет и слово', '612\u00a0мс', 'сравнить пока не с чем']);
@@ -679,15 +809,14 @@ test('screens: «Результаты» — the rows, the page of an exercise, �
   expect(await cells('memory')).toEqual(['Память', 'запоминаешь 84\u00a0%', '80\u00a0%', 'так же']);
   expect(await cells('gonogo')).toEqual(['Нажать или удержаться', 'ещё не тренировал', '', '']);
   await expectFitsWidth(page.locator('html'), 'the page');
-  await shot(page, 'results');
-  await shot(page, 'results-full', true);
 
-  // The keyboard: after the last item of the bar, Tab reaches the rows in order.
+  // The keyboard: after the last item of the bar, Tab reaches the rows in order, section 2 first.
   await page.locator('[data-nav="settings"]').focus();
   await page.keyboard.press('Tab');
-  await expect(row('pzmr')).toBeFocused();
+  await expect(row('mental')).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(row('szmr')).toBeFocused();
+  await expect(row('written')).toBeFocused();
+  await row('szmr').focus();
   await page.keyboard.press('Enter');
   await screenIs(page, 'results-exercise');
   const exercise = page.locator('[data-screen="results-exercise"]');
@@ -716,6 +845,51 @@ test('screens: «Результаты» — the rows, the page of an exercise, �
   await expectFitsWidth(page.locator('html'), 'the page with «Подробнее» open');
   await page.locator('[data-screen="results"] > details > summary').evaluate((el) => { el.scrollIntoView({ block: 'start' }); });
   await shot(page, 'results-details-open');
+
+  // A month of sets (mockup frame 8, section 2): «Устный счёт» on harder tasks for two weeks, «Задачи» on easier ones,
+  // «Слова» twice this week, «Пословицы» never.
+  const days = (list: readonly number[], set: (daysAgo: number) => SeededSet[]) => list.map((daysAgo) => ({ daysAgo, sets: set(daysAgo) }));
+  const month = [
+    ...days([30, 26, 22, 18, 13, 9, 5, 2], (n) => [{ exercise: 'mental', correct: 18, d: n >= 14 ? 900 : 1300 }]),
+    ...days([27, 20, 16, 12, 6, 3], (n) => [{ exercise: 'problems', correct: n >= 14 ? 6 : 4, d: n >= 14 ? 1100 : 700 }]),
+    ...days([25, 18, 11, 4], () => [{ exercise: 'written', correct: 4, d: 880 }]),
+    ...days([28, 21, 15, 10, 1], (n) => [{ exercise: 'percent', correct: 7, d: n >= 14 ? 900 : 1250 }]),
+    ...days([7, 1], () => [{ exercise: 'words', correct: 13 }]),
+  ];
+  await goTo(page, 'home');
+  await restoreBundle(page, await setsBundle(page, month));
+  await goTo(page, 'results');
+  expect(await cells('mental')).toEqual(['Устный счёт', '18 из 20', 'растёт']);
+  expect(await cells('problems')).toEqual(['Задачи', '5 из 8', 'снижается']);
+  expect((await cells('written')).slice(0, 2)).toEqual(['Счёт на бумаге', '4 из 6']);
+  expect((await cells('percent')).slice(0, 2)).toEqual(['Проценты и дроби', '7 из 10']);
+  for (const e of ['written', 'percent']) expect(['растёт', 'снижается', 'без изменений']).toContain((await cells(e))[2]);
+  expect(await cells('words')).toEqual(['Слова', '13 из 16', 'мало данных']);
+  expect(await cells('proverbs')).toEqual(['Пословицы', 'ещё не тренировал', '']);
+  await expect(row('mental')).toHaveAttribute('aria-label', 'Устный счёт: обычно верно 18 из 20, сложность растёт');
+  await expectFitsWidth(page.locator('html'), 'the page with sets');
+  await shot(page, 'results');
+  await shot(page, 'results-full', true);
+
+  // The page of «Устный счёт»: the rating after each set, a line without numbers, its caption, «Обычно верно»,
+  // «Лучший набор»; it fits 1280×720; Esc goes back to its row.
+  await row('mental').click();
+  await screenIs(page, 'results-exercise');
+  await expect(exercise.getByRole('heading', { level: 1 })).toHaveText('Устный счёт');
+  const chart = exercise.getByRole('img');
+  await expect(chart.locator('circle')).toHaveCount(8);
+  await expect(chart.locator('text')).toHaveText([/^\d{1,2} [а-я]+$/u, /^\d{1,2} [а-я]+$/u]);
+  await expect(exercise.getByText('Чем выше линия, тем сложнее задания, которые ты решаешь.')).toBeVisible();
+  await expect(exercise.getByText('Обычно верно: 18 из 20')).toBeVisible();
+  await expect(exercise.getByText(/^Лучший набор: 18 из 20 \(\d+ [а-я]+\)$/u)).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'paper');
+  await shot(page, 'results-exercise-paper');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight), 'the page of a set exercise fits 1280×720').toBe(true);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.keyboard.press('Escape');
+  await screenIs(page, 'results');
+  await expect(row('mental')).toBeFocused();
 });
 
 test('screens: a training session with pause, result cards and the end of the card; schulte', async ({ page }) => {
@@ -993,11 +1167,10 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await openApp(page, '/?e2e=1&scale=0.3');
   await installMarkInk(page);
   await restoreBundle(page, await historyBundle(page, { sessions: trainingHistory() }));
-  // No check in this history: put off, the card is a training; its first row is the long series (§8.2).
+  // No check in this history: put off, the card is a training; its first exercise is the long series (§8.2). Card 1,
+  // still to do, is the expanded one: card 2 names its exercises in one line.
   await postponeCheck(page);
-  const first = dayCard(page, 'reaction').locator('li').first();
-  await expect(first.locator('b')).toHaveText('Длинная серия: реакция с выбором');
-  await expect(first.locator('span')).toHaveText(/^\d+\sсигналов подряд$/);
+  await expect(dayCard(page, 'reaction').locator('.part p')).toHaveText(/^Длинная серия: реакция с выбором · /);
   await shot(page, 'home-test-format-day');
 
   // The run opens the session: its instruction (the long series a badge, §8.4), its block, its result against the one

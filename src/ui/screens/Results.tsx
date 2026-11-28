@@ -1,32 +1,53 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { RESULTS_TEXT, rowLabel } from '../../session/wording/results';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { logicRowLabel, RESULTS_TEXT, rowLabel } from '../../session/wording/results';
 import { useApp } from '../AppContext';
 import { logEvent } from '../errorLog';
-import { loadResultsModel, type ResultsExerciseId, type ResultsModel, type ResultsRow } from '../resultsModel';
+import { loadResultsModel, type LogicRow, type PageExerciseId, type ResultsModel, type ResultsRow } from '../resultsModel';
 import { dataAction, dataScreen } from '../screenIds';
 import Progress from './Progress';
 
 export interface ResultsProps {
-  /** A row of sections 3 and 4: the page of its exercise. */
-  onOpen: (exercise: ResultsExerciseId) => void;
+  /** A row of sections 2–4: the page of its exercise. */
+  onOpen: (exercise: PageExerciseId) => void;
   /** Back from the page of this exercise: its row takes the focus. */
-  focus?: ResultsExerciseId;
+  focus?: PageExerciseId;
 }
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** A cell with a number in the type of numbers; the empty cells («ещё не тренировал», «нет данных») in words. */
+const cell = (text: string | null): string | undefined => (text !== null && /\d/u.test(text) ? 'num' : undefined);
+
+/** The row a page was opened from takes the focus back. */
+function useFocused(focused: boolean): RefObject<HTMLButtonElement | null> {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (focused) ref.current?.focus();
+  }, [focused]);
+  return ref;
+}
+
+/**
+ * A row of «Счёт и логика»: name · обычно верно · сложность (§7.11). A button, as the rows of the other sections: Tab
+ * reaches it, Enter opens the page.
+ */
+function SetRow({ row, onOpen, focused }: { row: LogicRow; onOpen: () => void; focused: boolean }) {
+  const ref = useFocused(focused);
+  return (
+    <button ref={ref} type="button" className="row" data-exercise={row.exercise} aria-label={logicRowLabel(row)} onClick={onOpen}>
+      <span>{row.title}</span>
+      <span className={cell(row.usual)}>{row.usual}</span>
+      <span>{row.word}</span>
+    </button>
+  );
+}
 
 /**
  * A row of «Реакция и внимание» or «Память»: name · обычно сейчас · две недели назад · слово. It is a button: Tab reaches
  * it, Enter opens the page. A word without a number two weeks ago («сравнить пока не с чем») takes both last columns.
  */
 function Row({ row, onOpen, focused }: { row: ResultsRow; onOpen: () => void; focused: boolean }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (focused) ref.current?.focus();
-  }, [focused]);
+  const ref = useFocused(focused);
   const wide = row.then === null && row.word !== null;
-  // A cell with a number in the type of numbers; the empty cells («ещё не тренировал», «нет данных») in words.
-  const cell = (text: string | null): string | undefined => (text !== null && /\d/u.test(text) ? 'num' : undefined);
   return (
     <button ref={ref} type="button" className="row" data-exercise={row.exercise} aria-label={rowLabel(row)} onClick={onOpen}>
       <span>{row.title}</span>
@@ -54,10 +75,24 @@ function Head() {
   );
 }
 
+function SetHead() {
+  return (
+    <div className="row is-head" aria-hidden="true">
+      <span />
+      <span>{RESULTS_TEXT.usualRight}</span>
+      <span>{RESULTS_TEXT.difficulty}</span>
+    </div>
+  );
+}
+
+/** The heading of the checks inside the old «Прогресс» (Progress.tsx, the section «Контрольные диагностики»). */
+const CHECKS_HEADING = '#diagnostics-title';
+
 /**
- * «Результаты» (spec §7.11; mockup frame 8): «Реакция и внимание», «Память», «Проверки» and «Подробнее» — sections 1
- * and 2 come with tasks I5b and I3. «Подробнее» is folded; inside it the old «Прогресс», unchanged and loaded when it
- * is opened (ruling U-R38). A check opens it: the checks live there. Esc does nothing on a section (§8.1).
+ * «Результаты» (spec §7.11; mockup frame 8): «Счёт и логика», «Реакция и внимание», «Память», «Проверки» and
+ * «Подробнее» — section 1 comes with task I5b. «Подробнее» is folded; inside it the old «Прогресс», unchanged and
+ * loaded when it is opened (ruling U-R38). A check opens it scrolled to its checks, once they are drawn: the checks
+ * live there (the focus stays on «Подробнее», so Tab goes on from it). Esc does nothing on a section (§8.1).
  */
 export default function Results({ onOpen, focus }: ResultsProps) {
   const { repo } = useApp();
@@ -66,6 +101,15 @@ export default function Results({ onOpen, focus }: ResultsProps) {
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState(false);
   const more = useRef<HTMLDetailsElement>(null);
+  /** Waits for the checks of the old page to be drawn after a check row opened it. */
+  const watch = useRef<MutationObserver | null>(null);
+
+  useEffect(
+    () => () => {
+      watch.current?.disconnect();
+    },
+    [],
+  );
 
   useEffect(() => {
     let live = true;
@@ -90,9 +134,20 @@ export default function Results({ onOpen, focus }: ResultsProps) {
     if (details === null) return;
     details.open = true;
     setOpen(true);
-    const summary = details.querySelector('summary');
-    summary?.focus();
-    summary?.scrollIntoView({ block: 'start' });
+    details.querySelector('summary')?.focus({ preventScroll: true });
+    // The old page loads its data first: the view moves to its checks when their heading is there.
+    const toChecks = (): boolean => {
+      const heading = details.querySelector(CHECKS_HEADING);
+      (heading?.closest('section') ?? heading)?.scrollIntoView({ block: 'start' });
+      return heading !== null;
+    };
+    watch.current?.disconnect();
+    if (toChecks()) return;
+    const observer = new MutationObserver(() => {
+      if (toChecks()) observer.disconnect();
+    });
+    observer.observe(details, { childList: true, subtree: true });
+    watch.current = observer;
   };
 
   if (error !== null && model === null) {
@@ -114,6 +169,13 @@ export default function Results({ onOpen, focus }: ResultsProps) {
   const row = (r: ResultsRow) => <Row key={r.exercise} row={r} focused={r.exercise === focus} onOpen={() => { onOpen(r.exercise); }} />;
   return (
     <div className="results-page" {...dataScreen('results')}>
+      <section className="sec rows-sets" aria-labelledby="results-logic">
+        <h2 id="results-logic">{RESULTS_TEXT.logic}</h2>
+        <SetHead />
+        {model.logic.map((r) => (
+          <SetRow key={r.exercise} row={r} focused={r.exercise === focus} onOpen={() => { onOpen(r.exercise); }} />
+        ))}
+      </section>
       <section className="sec rows-2" aria-labelledby="results-reaction">
         <h2 id="results-reaction">{RESULTS_TEXT.reaction}</h2>
         <Head />

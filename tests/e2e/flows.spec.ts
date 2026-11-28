@@ -170,12 +170,16 @@ test('full training session at scale 0.02: one result per exercise, none for the
   const verdicts = results.map((r) => (r.verdict === 'none' ? 'Без оценки' : 'Первый результат'));
   // The name and the verdict stand in two columns (§7.9): read as their text, one space between them.
   expect((await rows.allTextContents()).slice(1)).toEqual(results.map((r, i) => `${r.title} ${verdicts[i] ?? ''}`));
+  // Card 1 was not done when this one started: the end says so (§7.9).
+  await expect(done.getByText('Ещё не сделано: „Счёт и логика“ — можно в любое время.')).toBeVisible();
   await primary(page);
   await screenIs(page, 'home');
-  // The card is done, with the line of its results; one day is no series yet (§8.2, §7.9).
+  // The card is done, with the line of its results; card 1 is still to do, expanded; one day is no series yet (§8.2, §7.9).
   await expect(dayCard(page, 'reaction')).toHaveAttribute('data-state', 'done');
   await expect(dayCard(page, 'reaction').locator('.done')).toHaveText(/^Сделано/);
-  await expect(page.getByText('На сегодня всё. До завтра.')).toBeVisible();
+  await expect(dayCard(page, 'logic')).toHaveAttribute('data-state', 'todo');
+  await expect(dayCard(page, 'logic').locator('[data-action="primary"]')).toBeVisible();
+  await expect(page.getByText('На сегодня всё. До завтра.')).toHaveCount(0);
   await expect(page.getByText(/^Тренируешься/)).toHaveCount(0);
 });
 
@@ -221,11 +225,10 @@ test('on day 21 the session starts with a long series; its result compares with 
     ],
   });
   await restoreBundle(page, text);
-  // No check in this history: put off, the card is a training, and its first row the long series (§8.2).
+  // No check in this history: put off, the card is a training, and its first exercise the long series (§8.2). Card 1,
+  // still to do, is the expanded one: card 2 names its exercises in one line.
   await postponeCheck(page);
-  const first = dayCard(page, 'reaction').locator('li').first();
-  await expect(first.locator('b')).toHaveText('Длинная серия: простая реакция');
-  await expect(first.locator('span')).toHaveText('50 сигналов подряд');
+  await expect(dayCard(page, 'reaction').locator('.part p')).toHaveText(/^Длинная серия: простая реакция · /);
   await startCard(page);
   // The session opens with the run: its instruction (the long series is a badge, §8.4), then its block and its result.
   await playSession(page, { stopAt: 'instruction' });
@@ -262,11 +265,12 @@ test('a check writes results, Home shows the card done; two weeks later the next
   await expect(page.getByText('Первая диагностика — сравнивать пока не с чем')).toBeVisible();
   await primary(page);
   await screenIs(page, 'home');
-  // The check made the card of the day done (§6.6); nothing is left today.
+  // The check made the card of the day done (§6.6); card 1 is left today.
   await expect(dayCard(page, 'reaction')).toHaveAttribute('data-state', 'done');
   await expect(dayCard(page, 'reaction')).toContainText('Проверка');
   await expect(dayCard(page, 'reaction').locator('.done')).toHaveText(/^Сделано/);
-  await expect(page.getByText('На сегодня всё. До завтра.')).toBeVisible();
+  await expect(dayCard(page, 'logic')).toHaveAttribute('data-state', 'todo');
+  await expect(page.getByText('На сегодня всё. До завтра.')).toHaveCount(0);
 
   // Fifteen days later (the same history, moved back, in a fresh page): the check is due again, and the second one is
   // compared with the first.
@@ -599,10 +603,12 @@ test('escape pauses and the pause menu resumes or ends the session', async ({ pa
   await pauseWithEscape(page);
   await action(page, 'exit');
   await screenIs(page, 'home');
-  // Left on the way, the card is started: «Продолжить», without the warm-up it played (Review Focus 4).
+  // Left on the way, the card is started: «Продолжить», without the warm-up it played (Review Focus 4). Card 1, still
+  // to do, is the expanded one: card 2 is its one line.
   await expect(dayCard(page, 'reaction')).toHaveAttribute('data-state', 'started');
   await expect(dayCard(page, 'reaction').locator('[data-action]')).toHaveText(/^Продолжить/);
-  await expect(dayCard(page, 'reaction').locator('li b').first()).not.toHaveText('Разминка');
+  await expect(dayCard(page, 'reaction').locator('.part p')).toHaveText(/^\S/);
+  await expect(dayCard(page, 'reaction').locator('.part p')).not.toHaveText(/Разминка/);
 
   // «Продолжить» plays the rest of the card; its end names the whole day, the warm-up and «Реакция с выбором» before the
   // break included (§7.9, U-R41). The warm-up counted as 0 has no hit to rate: «Без оценки».

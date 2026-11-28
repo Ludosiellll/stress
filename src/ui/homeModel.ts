@@ -1,13 +1,15 @@
+import { logicDeriveInput } from '../data/export';
 import type { Repository } from '../data/repository';
-import type { BlockLevelRow, SessionRow, Settings } from '../data/rows';
+import type { BlockLevelRow, LogicItemRow, SessionRow, Settings } from '../data/rows';
 import { localDayNumber } from '../engine/dates';
-import { planDay, type DayInput, type DayPart, type PartId, type PartMode } from '../engine/dayPlan';
+import { planDay, type DayInput, type DayPart, type LogicDayInput, type PartId, type PartMode } from '../engine/dayPlan';
 import { deriveModuleStates } from '../engine/derive';
+import { deriveExerciseStates } from '../engine/deriveLogic';
 import { trainingDayNumber } from '../engine/layouts';
 import { currentPhase, firstSessionAt, type PhaseInfo } from '../engine/phases';
 import { isDiagnosticDue, type ModuleState, type SessionPlan } from '../engine/planner';
 import { computeStreak } from '../engine/streak';
-import { BLOCK_MODULE_IDS, isLogicExerciseId, isReactionCardModule, type BlockModuleId, type ModuleId, type SessionKind } from '../engine/types';
+import { BLOCK_MODULE_IDS, isReactionCardModule, type BlockModuleId, type LogicExerciseId, type ModuleId, type SessionKind } from '../engine/types';
 import { sessionOutcomes, type ExerciseOutcome } from '../session/resultModel';
 import { ALL_DONE_LINE, TAPER_LINE, cardTexts, dateLine, streakLine, testText, type TestKind } from '../session/wording/home';
 
@@ -32,11 +34,11 @@ export interface DayCardModel {
   postponeLabel: string | null;
 }
 
-/** «Сегодня» (§8.2, §11.5). `cards.logic` is null until task I3 plans the card «Счёт и логика». */
+/** «Сегодня» (§8.2, §11.5). */
 export interface HomeModel {
   dateLine: string;
   test: { kind: TestKind; text: string };
-  cards: { logic: DayCardModel | null; reaction: DayCardModel };
+  cards: { logic: DayCardModel; reaction: DayCardModel };
   next: PartId | null;
   streakLine: string | null;
   taperLine: string | null;
@@ -69,13 +71,29 @@ const STREAK_KINDS: ReadonlySet<SessionKind> = new Set<SessionKind>(['logic', 't
 
 const byTime = (a: string, b: string): number => Date.parse(a) - Date.parse(b);
 
-/** The number of logic items stored with each of `blocks`; read only when one of them is a block of a logic exercise. */
-async function itemsOf(repo: Repository, blocks: readonly BlockLevelRow[]): Promise<Map<string, number>> {
+/** The number of logic items stored with each block. */
+function itemCounts(items: readonly LogicItemRow[]): Map<string, number> {
   const counts = new Map<string, number>();
-  if (!blocks.some((b) => isLogicExerciseId(b.module))) return counts;
-  const ids = new Set(blocks.map((b) => b.id));
-  for (const i of await repo.listLogicItems()) if (ids.has(i.blockId)) counts.set(i.blockId, (counts.get(i.blockId) ?? 0) + 1);
+  for (const i of items) counts.set(i.blockId, (counts.get(i.blockId) ?? 0) + 1);
   return counts;
+}
+
+/**
+ * What card 1 reads from the history (§6.2, §2.1): the exercise states by deriveExerciseStates over the sets of the
+ * counted sessions (the rule the cache is rebuilt by), and the duration of each of those sets — from the start of its
+ * block to the time its tasks were stored (the last of them) — in time order, per exercise.
+ */
+function logicDayInput(sessions: readonly SessionRow[], blocks: readonly BlockLevelRow[], items: readonly LogicItemRow[]): LogicDayInput {
+  const input = logicDeriveInput(sessions, blocks, items);
+  const storedAt = new Map<string, number>();
+  for (const i of input.items) storedAt.set(i.blockId, Math.max(storedAt.get(i.blockId) ?? Number.NEGATIVE_INFINITY, Date.parse(i.at)));
+  const setDurationsMs: Partial<Record<LogicExerciseId, number[]>> = {};
+  for (const set of input.sets) {
+    const end = storedAt.get(set.blockId);
+    if (end === undefined) continue;
+    (setDurationsMs[set.exercise] ??= []).push(end - Date.parse(set.startedAt));
+  }
+  return { states: deriveExerciseStates(input.items, input.sets), setDurationsMs };
 }
 
 /** What loadDayInput read, for the rest of the model. */
@@ -96,11 +114,12 @@ interface DayReading {
  * (decision 36). The light block rows (listBlockLevels) of every block module, never the full blocks.
  */
 async function readDay(repo: Repository, today: string): Promise<DayReading> {
-  const [sessions, diagnostics, settings, levels] = await Promise.all([
+  const [sessions, diagnostics, settings, levels, logicItems] = await Promise.all([
     repo.listSessions(),
     repo.listDiagnostics(),
     repo.getSettings(),
     Promise.all(BLOCK_MODULE_IDS.map((m) => repo.listBlockLevels(m))),
+    repo.listLogicItems(),
   ]);
   const blocks = levels.flat().sort((a, b) => byTime(a.startedAt, b.startedAt));
   const day = localDayNumber(today);
@@ -112,7 +131,7 @@ async function readDay(repo: Repository, today: string): Promise<DayReading> {
   const past = blocks.filter((b) => historyIds.has(b.sessionId));
   const todayBlocks = blocks.filter((b) => todayIds.has(b.sessionId));
   const moduleStates = deriveModuleStates(history, past);
-  const items = await itemsOf(repo, todayBlocks);
+  const items = itemCounts(logicItems);
   const input: DayInput = {
     today,
     phase: phaseOfDay(moduleStates, sessions, settings, today),
@@ -129,7 +148,7 @@ async function readDay(repo: Repository, today: string): Promise<DayReading> {
     layout: { primary: settings.layout, rotation: settings.layoutRotation, trainingDay: trainingDayNumber(sessions, today, card2Sessions(blocks)) },
     // The long series by their flag, whatever the session: the planner needs their dates and their number (F4).
     testFormatRuns: past.filter((b) => b.flags.includes('test_format')).map((b) => b.startedAt),
-    logic: null,
+    logic: logicDayInput(history, past, logicItems),
     mock: null,
   };
   return { input, sessions, today: todays, blocks, checks: input.diagnosticDates, settings };
@@ -145,25 +164,36 @@ function cardModel(part: DayPart, next: PartId | null, o: { firstCheck: boolean;
   return { part: part.part, mode: part.mode, state: part.state, expanded: part.part === next, plan: part.plan, ...cardTexts(part, o) };
 }
 
+/** The sessions of today that a done card of `mode` holds: its results are those of the line of §7.9. */
+const DONE_KINDS: Readonly<Partial<Record<PartMode, SessionKind>>> = { sets: 'logic', training: 'training' };
+
 /**
  * Everything «Сегодня» shows at the local date `today` (YYYY-MM-DD): the plan of the day (planDay) and its words; a check
- * offered while the last one is less than two weeks old is a rehearsal of the taper and says so (U-R40). A done
- * training card says how its results went, by the verdicts sessionOutcomes gives today's trainings — the ones their
- * result cards showed (Review Focus 2); only then are the full blocks read. The series of days counts the sessions of
- * both cards and the checks that finished or stored a block, on the day they started (§6.6).
+ * offered while the last one is less than two weeks old is a rehearsal of the taper and says so (U-R40). A done card of
+ * sets or of a training says how its results went, by the verdicts sessionOutcomes gives today's sessions of its kind —
+ * the ones their result cards and the end of the card showed (Review Focus 2); only then are the full blocks read. The
+ * series of days counts the sessions of both cards and the checks that finished or stored a block, on the day they
+ * started (§6.6).
  */
 export async function loadHomeModel(repo: Repository, today: string): Promise<HomeModel> {
   const day = await readDay(repo, today);
   const plan = planDay(day.input);
-  const r = plan.reaction;
-  const trainings = day.today.filter((s) => s.kind === 'training').map((s) => s.id);
-  const outcomes = r.state === 'done' && r.mode === 'training' ? sessionOutcomes(await repo.listBlocks(), day.sessions, trainings) : [];
+  const doneKind = (p: DayPart): SessionKind | null => (p.state === 'done' ? (DONE_KINDS[p.mode] ?? null) : null);
+  const logicKind = doneKind(plan.logic);
+  const reactionKind = doneKind(plan.reaction);
+  const blocks = logicKind !== null || reactionKind !== null ? await repo.listBlocks() : [];
+  const outcomesOf = (kind: SessionKind | null): ExerciseOutcome[] =>
+    kind === null ? [] : sessionOutcomes(blocks, day.sessions, day.today.filter((s) => s.kind === kind).map((s) => s.id));
+  const texts = { firstCheck: day.checks.length === 0, rehearsal: !isDiagnosticDue(day.checks.at(-1) ?? null, today) };
   const withBlocks = new Set(day.blocks.map((b) => b.sessionId));
   const trained = day.sessions.filter((s) => STREAK_KINDS.has(s.kind) && (s.endedAt !== null || withBlocks.has(s.id))).map((s) => s.startedAt);
   return {
     dateLine: dateLine(today),
     test: testText(day.settings.testDate, today),
-    cards: { logic: null, reaction: cardModel(r, plan.next, { firstCheck: day.checks.length === 0, rehearsal: !isDiagnosticDue(day.checks.at(-1) ?? null, today), outcomes }) },
+    cards: {
+      logic: cardModel(plan.logic, plan.next, { ...texts, outcomes: outcomesOf(logicKind) }),
+      reaction: cardModel(plan.reaction, plan.next, { ...texts, outcomes: outcomesOf(reactionKind) }),
+    },
     next: plan.next,
     streakLine: streakLine(computeStreak(trained, today)),
     taperLine: day.input.phase.phase === 'taper' ? TAPER_LINE : null,

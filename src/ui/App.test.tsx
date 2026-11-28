@@ -31,7 +31,7 @@ async function findCard(id: string): Promise<HTMLElement> {
   if (card === null) throw new Error(`no card ${id}`);
   return card;
 }
-/** The main button of Home: the card of the day Enter starts (on the first day, «Проверка»). */
+/** The main button of Home: the card of the day Enter starts, «Счёт и логика» first. */
 const HOME_START = 'Начать (Enter)';
 
 /** Escape on the pre-session check leaves the session (its key listener is attached a task after it mounts). */
@@ -270,7 +270,7 @@ describe('the world on display (spec §9.1, §9.2)', () => {
     // The first day's card is «Проверка»: put off, it is a training.
     fireEvent.click(screen.getByRole('button', { name: 'Не сегодня — обычная тренировка' }));
     await settleUntil(() => screen.queryByRole('region', { name: 'Реакция и внимание' }) !== null, 'the training card');
-    fireEvent.keyDown(document.body, { key: 'Enter' });
+    fireEvent.click(within(screen.getByRole('region', { name: 'Реакция и внимание' })).getByRole('button', { name: 'Начать' }));
     await screen.findByRole('region', { name: 'Сессия' });
     expect(world()).toEqual(['device', 'light']);
     // The session window holds its own .app-chrome, so the page around it has none: no new rule reaches a signal screen.
@@ -282,10 +282,17 @@ describe('the world on display (spec §9.1, §9.2)', () => {
 
   it('the check is the device', async () => {
     await renderApp();
-    fireEvent.click(screen.getByRole('button', { name: HOME_START }));
+    fireEvent.click(within(screen.getByRole('region', { name: 'Проверка' })).getByRole('button', { name: 'Начать' }));
     await screen.findByRole('region', { name: 'Сессия' });
     expect(world()).toEqual(['device', 'light']);
     await leaveSession();
+    expect(world()).toEqual(['paper', 'light']);
+  });
+
+  it('the sets of «Счёт и логика», which Enter starts first, are paper', async () => {
+    await renderApp();
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    await screen.findByRole('region', { name: 'Сессия' });
     expect(world()).toEqual(['paper', 'light']);
   });
 
@@ -417,7 +424,10 @@ describe('startup', () => {
 
   it('logs a failed rebuild and still opens Home', async () => {
     const repo = new MemoryRepository();
-    repo.listLogicItems = () => Promise.reject(new Error('база повреждена'));
+    // The rebuild at start reads the tasks first; Home reads them again for the plan of card 1, and then they load.
+    const list = repo.listLogicItems.bind(repo);
+    let reads = 0;
+    repo.listLogicItems = () => (reads++ === 0 ? Promise.reject(new Error('база повреждена')) : list());
     await renderApp({ repo });
     const log = await logOf(repo);
     expect(log.some((r) => r.level === 'error' && r.message.includes('база повреждена'))).toBe(true);

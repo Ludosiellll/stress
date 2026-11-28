@@ -6,15 +6,18 @@ import { exportBundle } from '../data/export';
 import { importBundle } from '../data/importBundle';
 import { MemoryRepository } from '../data/memoryRepository';
 import { block, item, session } from '../data/repository.contract';
-import type { BlockRow, SessionRow } from '../data/rows';
+import { logicDeriveInput } from '../data/export';
+import type { BlockRow, LogicItemRow, SessionRow } from '../data/rows';
 import { localDayIso } from '../engine/dates';
-import { planDay } from '../engine/dayPlan';
+import { planDay, planLogic } from '../engine/dayPlan';
 import { deriveModuleStates } from '../engine/derive';
+import { deriveExerciseStates } from '../engine/deriveLogic';
 import { EMPTY_RESULTS, diagnosticSegmentSeed, planDiagnostic } from '../engine/diagnostic';
 import { currentPhase, firstSessionAt } from '../engine/phases';
 import type { Segment } from '../engine/planner';
 import { deriveSeed } from '../engine/rng';
-import type { ModuleId } from '../engine/types';
+import { hashString } from '../engine/rng';
+import { PATTERN_IDS, type LogicExerciseId, type ModuleId } from '../engine/types';
 import { sessionOutcomes } from '../session/resultModel';
 import { cardRow, compactLine, doneLine } from '../session/wording/home';
 import { card2Sessions, loadDayInput, loadHomeModel, phaseOfDay } from './homeModel';
@@ -40,6 +43,17 @@ function reactionPart(id: string, sessionId: string, startedAt: string, module: 
     paramsJson: JSON.stringify({ windowMs: 500, trials: 20, layout: 'keyboard', band: 1, bandLabel: 'полоса 1' }),
     summaryJson: JSON.stringify({ n: 20, medianRt, meanRt: medianRt + 10, counts: COUNTS }),
   });
+}
+
+/**
+ * A set of `exercise` as the controller stores it (one block, its tasks, the count in summaryJson): `correct` of
+ * `total` right, its tasks stored `minutes` after its start.
+ */
+async function storedSet(repo: MemoryRepository, id: string, sessionId: string, startedAt: string, exercise: LogicExerciseId, correct: number, total: number, minutes = 4): Promise<void> {
+  const at = new Date(Date.parse(startedAt) + minutes * 60_000).toISOString();
+  const family = PATTERN_IDS[exercise][0];
+  const items: LogicItemRow[] = Array.from({ length: total }, (_, k) => item(`${id}-${String(k)}`, id, at, { family, correct: k < correct, answer: 0, given: null, dEff: 1000, timeLimitMs: 30_000, timeMs: 10_000 }));
+  await repo.addBlock(block(id, sessionId, startedAt, { module: exercise, lBefore: 0, lAfter: 0, summaryJson: JSON.stringify({ correct, total }) }), [], items);
 }
 
 /** A check `n` days ago: its session and its row. */
@@ -82,7 +96,8 @@ describe('loadDayInput: what the plan of the day reads (spec §6.6)', () => {
       { sessionId: 't', module: 'szmr', flags: ['warmup'], items: 0 },
       { sessionId: 't', module: 'rdo', flags: ['test_format'], items: 0 },
     ]);
-    expect(i).toMatchObject({ today: TODAY, logic: null, mock: null });
+    expect(i.logic).toEqual({ states: deriveExerciseStates([], []), setDurationsMs: {} });
+    expect(i).toMatchObject({ today: TODAY, mock: null });
   });
 
   it('midnight: a session started at 23:50 yesterday and finished at 00:10 today is yesterday’s, its blocks too', async () => {
@@ -168,20 +183,39 @@ describe('phaseOfDay (T-R59)', () => {
 });
 
 describe('loadHomeModel (spec §8.2, §11.5)', () => {
-  it('the first day: the date, the link to the test date, «Проверка» expanded with the line of the first check', async () => {
+  it('the first day: the date, the link to the test date, «Счёт и логика» expanded with its four sets; «Проверка» in one line', async () => {
     const repo = new MemoryRepository();
+    const phase = (await loadDayInput(repo, TODAY)).phase;
     expect(await loadHomeModel(repo, TODAY)).toEqual({
       dateLine: 'Пятница, 27 ноября',
       test: { kind: 'unset', text: 'Указать дату теста' },
       cards: {
-        logic: null,
+        logic: {
+          part: 'logic',
+          mode: 'sets',
+          state: 'todo',
+          title: 'Счёт и логика',
+          minutesText: `около 21${NB}минуты`,
+          expanded: true,
+          rows: [
+            { name: 'Устный счёт', line: 'быстрый счёт в уме' },
+            { name: 'Счёт на бумаге', line: 'умножение и деление в столбик' },
+            { name: 'Слова', line: 'близкие и противоположные по смыслу' },
+            { name: 'Проценты и дроби', line: 'скидки, доли, пропорции' },
+          ],
+          compactLine: 'Устный счёт · Счёт на бумаге · Слова · Проценты и дроби',
+          notes: [],
+          doneLine: null,
+          plan: planLogic({ states: deriveExerciseStates([], []), today: TODAY, seed: hashString(`${TODAY}:logic:0`), phase }),
+          postponeLabel: null,
+        },
         reaction: {
           part: 'reaction',
           mode: 'check',
           state: 'todo',
           title: 'Проверка',
           minutesText: `10${NB}упражнений, около 30${NB}минут`,
-          expanded: true,
+          expanded: false,
           rows: [],
           compactLine: 'Первый замер: с ним будем сравнивать следующие.',
           notes: ['Первый замер: с ним будем сравнивать следующие.'],
@@ -190,14 +224,14 @@ describe('loadHomeModel (spec §8.2, §11.5)', () => {
           postponeLabel: 'Не сегодня — обычная тренировка',
         },
       },
-      next: 'reaction',
+      next: 'logic',
       streakLine: null,
       taperLine: null,
       allDoneLine: null,
     });
   });
 
-  it('a usual day: «Реакция и внимание» expanded, its rows and names from the plan of the day', async () => {
+  it('a usual day: «Реакция и внимание» in one line, its rows and names from the plan of the day', async () => {
     const repo = await usualDay();
     const m = await loadHomeModel(repo, TODAY);
     const plan = planDay(await loadDayInput(repo, TODAY)).reaction.plan;
@@ -207,7 +241,7 @@ describe('loadHomeModel (spec §8.2, §11.5)', () => {
       state: 'todo',
       title: 'Реакция и внимание',
       minutesText: `около 15${NB}минут`,
-      expanded: true,
+      expanded: false,
       rows: plan.segments.map(cardRow),
       compactLine: compactLine(plan.segments),
       notes: [],
@@ -216,7 +250,8 @@ describe('loadHomeModel (spec §8.2, §11.5)', () => {
       postponeLabel: null,
     });
     expect(m.cards.reaction.rows.map((r) => r.name)).toEqual(['Разминка', 'Реакция с выбором', 'Нажать или удержаться', 'Память']);
-    expect(m.next).toBe('reaction');
+    expect(m.cards.reaction.compactLine).toBe('Разминка · Реакция с выбором · Нажать или удержаться · Память');
+    expect(m.next).toBe('logic');
   });
 
   it('the plan does not change after the first exercise: the rest of it, the card started', async () => {
@@ -233,7 +268,7 @@ describe('loadHomeModel (spec §8.2, §11.5)', () => {
     expect(later.cards.reaction.rows).toEqual(first.cards.reaction.rows.slice(2));
     expect(later.cards.reaction.minutesText).toBe(`около 8${NB}минут`);
     expect(later.cards.reaction.plan.seed).toBe(deriveSeed(first.cards.reaction.plan.seed, 'resume:1'));
-    expect(later.next).toBe('reaction');
+    expect(later.next).toBe('logic');
   });
 
   it('a long series stored today does not change the plan: today’s runs are not history', async () => {
@@ -266,7 +301,8 @@ describe('loadHomeModel (spec §8.2, §11.5)', () => {
     expect(outcomes.length).toBeGreaterThan(0);
     expect(m.cards.reaction.doneLine).toBe(doneLine(outcomes));
     expect(m.cards.reaction.doneLine).toMatch(/^Сделано/);
-    expect(m).toMatchObject({ next: null, allDoneLine: 'На сегодня всё. До завтра.' });
+    // Card 1 is still to do: Enter starts it, the day is not over.
+    expect(m).toMatchObject({ next: 'logic', allDoneLine: null });
   });
 
   it('the line of a done card takes its verdicts from sessionOutcomes (Review Focus 2)', async () => {
@@ -300,7 +336,7 @@ describe('loadHomeModel (spec §8.2, §11.5)', () => {
     await check(repo, 'c2', 0, 2);
     m = await loadHomeModel(repo, TODAY);
     expect(m.cards.reaction).toMatchObject({ mode: 'check', state: 'done', doneLine: 'Сделано', postponeLabel: null, expanded: false });
-    expect(m).toMatchObject({ next: null, allDoneLine: 'На сегодня всё. До завтра.' });
+    expect(m).toMatchObject({ next: 'logic', allDoneLine: null });
   });
 
   it('a rehearsal of the taper says it comes before the test; a check due after two weeks says why it is regular (U-R40)', async () => {
@@ -426,5 +462,123 @@ describe('loadHomeModel (spec §8.2, §11.5)', () => {
     const repo = new MemoryRepository();
     await repo.createSession(session('bad', 'вчера'));
     await expect(loadHomeModel(repo, TODAY)).rejects.toThrow(RangeError);
+  });
+});
+
+describe('the card «Счёт и логика» on «Сегодня» (spec §6.2, §6.6, §8.2)', () => {
+  const ended = (n: number, time: string): Partial<SessionRow> => ({ kind: 'logic', endedAt: at(n, time) });
+
+  it('loadDayInput: the exercise states and the durations of the sets before today; today’s sets are not history (decision 36)', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('y', at(1), ended(1, '10:30:00')));
+    await storedSet(repo, 'y1', 'y', at(1, '10:01:00'), 'mental', 15, 20, 4);
+    await storedSet(repo, 'y2', 'y', at(1, '10:06:00'), 'percent', 8, 10, 5);
+    // A free set counts; a test does not (it moves no rating, spec §5.6).
+    await repo.createSession(session('f', at(2), { kind: 'free', endedAt: at(2, '10:10:00') }));
+    await storedSet(repo, 'f1', 'f', at(2, '10:01:00'), 'mental', 18, 20, 3);
+    await repo.createSession(session('m', at(2, '12:00:00'), { kind: 'mock', endedAt: at(2, '12:20:00') }));
+    await repo.addBlock(block('m1', 'm', at(2, '12:01:00'), { module: 'mock' }), [], [item('m1-0', 'm1', at(2, '12:15:00'), { family: 'w_mul', answer: 0, given: null })]);
+    await repo.createSession(session('t', at(0), { kind: 'logic' }));
+    await storedSet(repo, 't1', 't', at(0, '10:01:00'), 'words', 10, 16, 3);
+
+    const i = await loadDayInput(repo, TODAY);
+    const history = (await repo.listSessions()).filter((s) => s.id !== 't');
+    const past = logicDeriveInput(history, (await repo.listBlocks()).filter((b) => b.sessionId !== 't'), await repo.listLogicItems());
+    expect(i.logic.states).toEqual(deriveExerciseStates(past.items, past.sets));
+    expect(i.logic.states.mental).toMatchObject({ sets: 2, lastTrainedAt: at(1, '10:01:00') });
+    expect(i.logic.states.words.sets).toBe(0);
+    expect(i.logic.states.written.sets).toBe(0);
+    // From the start of a set to the time its tasks were stored, in time order.
+    expect(i.logic.setDurationsMs).toEqual({ mental: [180_000, 240_000], percent: [300_000] });
+    expect(i.todayBlocks).toContainEqual({ sessionId: 't', module: 'words', flags: [], items: 16 });
+  });
+
+  it('expanded first: «{название} — {строка}» in the order of the plan, «около {N} минут»; card 2 in one line', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('y', at(1), ended(1, '10:30:00')));
+    await storedSet(repo, 'y1', 'y', at(1, '10:01:00'), 'written', 4, 6);
+    await storedSet(repo, 'y2', 'y', at(1, '10:08:00'), 'proverbs', 8, 12);
+    await storedSet(repo, 'y3', 'y', at(1, '10:14:00'), 'numseries', 7, 10);
+    const m = await loadHomeModel(repo, TODAY);
+    const plan = planDay(await loadDayInput(repo, TODAY)).logic.plan;
+    expect(m.cards.logic).toMatchObject({ part: 'logic', mode: 'sets', state: 'todo', title: 'Счёт и логика', expanded: true, minutesText: `около 21${NB}минуты`, plan });
+    // The example of §8.2: the two exercises of yesterday wait; the verbal set is the third.
+    expect(m.cards.logic.rows).toEqual([
+      { name: 'Устный счёт', line: 'быстрый счёт в уме' },
+      { name: 'Проценты и дроби', line: 'скидки, доли, пропорции' },
+      { name: 'Слова', line: 'близкие и противоположные по смыслу' },
+      { name: 'Задачи', line: 'скорость, работа, цена' },
+    ]);
+    expect(m.cards.logic.rows).toEqual(plan.segments.map(cardRow));
+    expect(m.cards.reaction.expanded).toBe(false);
+    expect(m.next).toBe('logic');
+  });
+
+  it('after an Esc in the middle of the card: started, the rest of the plan, the same exercises (Review Focus 4)', async () => {
+    const repo = await usualDay();
+    const first = await loadHomeModel(repo, TODAY);
+    await repo.createSession(session('l', at(0, '09:00:00'), { kind: 'logic' }));
+    await storedSet(repo, 'l1', 'l', at(0, '09:01:00'), 'mental', 20, 20);
+    await storedSet(repo, 'l2', 'l', at(0, '09:06:00'), 'written', 3, 3);
+    // The cache knows today's sets: a plan read from it would put other exercises first.
+    const cache = await repo.getExerciseStates();
+    await repo.saveExerciseStates({ ...cache, written: { ...cache.written, sets: 1, lastTrainedAt: at(0, '09:06:00') } });
+    const later = await loadHomeModel(repo, TODAY);
+    expect(later.cards.logic.state).toBe('started');
+    expect(later.cards.logic.plan.segments.map((s) => `${s.module}:${String(s.items)}`)).toEqual(['written:3', 'words:16', 'percent:10']);
+    expect(later.cards.logic.rows).toEqual(first.cards.logic.rows.slice(1));
+    expect(later.cards.logic.minutesText).toBe(`около 14${NB}минут`);
+    expect(later.cards.logic.plan.seed).toBe(deriveSeed(first.cards.logic.plan.seed, 'resume:1'));
+    expect(later.next).toBe('logic');
+  });
+
+  it('done: the line of its results by sessionOutcomes (Review Focus 2); Enter then starts card 2, expanded', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('y', at(1), ended(1, '10:30:00')));
+    await storedSet(repo, 'y1', 'y', at(1, '10:01:00'), 'mental', 19, 20);
+    await repo.createSession(session('t', at(0), ended(0, '10:40:00')));
+    await storedSet(repo, 't1', 't', at(0, '10:01:00'), 'mental', 12, 20);
+    await storedSet(repo, 't2', 't', at(0, '10:06:00'), 'written', 5, 6);
+    const m = await loadHomeModel(repo, TODAY);
+    const outcomes = sessionOutcomes(await repo.listBlocks(), await repo.listSessions(), ['t']);
+    expect(outcomes.map((o) => [o.exercise, o.verdict])).toEqual([
+      ['mental', 'worse'],
+      ['written', 'first'],
+    ]);
+    expect(m.cards.logic).toMatchObject({ state: 'done', expanded: false, doneLine: 'Сделано · слабее обычного: Устный счёт', minutesText: '', rows: [] });
+    expect(m.cards.logic.doneLine).toBe(doneLine(outcomes));
+    expect(m.cards.logic.plan.segments).toEqual([]);
+    expect(m.cards.reaction.expanded).toBe(true);
+    expect(m).toMatchObject({ next: 'reaction', allDoneLine: null });
+  });
+
+  it('a card continued after a break: the line counts the sets of every logic session of the day', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('a', at(0, '08:00:00'), { kind: 'logic' }));
+    await storedSet(repo, 'a1', 'a', at(0, '08:01:00'), 'mental', 18, 20);
+    await repo.createSession(session('b', at(0, '18:00:00'), ended(0, '18:30:00')));
+    await storedSet(repo, 'b1', 'b', at(0, '18:01:00'), 'written', 5, 6);
+    const m = await loadHomeModel(repo, TODAY);
+    expect(m.cards.logic).toMatchObject({ state: 'done', doneLine: 'Сделано · первые результаты записаны' });
+  });
+
+  it('both cards done: «На сегодня всё. До завтра.»; nothing for Enter', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('l', at(0, '08:00:00'), ended(0, '08:20:00')));
+    await storedSet(repo, 'l1', 'l', at(0, '08:01:00'), 'mental', 18, 20);
+    await repo.createSession(session('t', at(0, '09:00:00'), { endedAt: at(0, '09:20:00') }));
+    const m = await loadHomeModel(repo, TODAY);
+    expect(m.cards.logic.state).toBe('done');
+    expect(m.cards.reaction.state).toBe('done');
+    expect(m).toMatchObject({ next: null, allDoneLine: 'На сегодня всё. До завтра.' });
+  });
+
+  it('the taper: three sets; the test day: «Устный счёт» only, about 4 minutes', async () => {
+    const repo = await usualDay();
+    await repo.saveSettings({ testDate: dayOf(-5) });
+    expect((await loadHomeModel(repo, TODAY)).cards.logic.rows.map((r) => r.name)).toEqual(['Устный счёт', 'Счёт на бумаге', 'Слова']);
+    expect((await loadHomeModel(repo, TODAY)).cards.logic.minutesText).toBe(`около 15${NB}минут`);
+    await repo.saveSettings({ testDate: TODAY });
+    expect((await loadHomeModel(repo, TODAY)).cards.logic).toMatchObject({ rows: [{ name: 'Устный счёт', line: 'быстрый счёт в уме' }], minutesText: `около 4${NB}минут` });
   });
 });

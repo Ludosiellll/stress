@@ -2,22 +2,41 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   CHECK_MINUTES,
+  LOGIC_GOAL_RATING,
   MOCK_EVERY_DAYS,
   MOCK_FIRST_AFTER_LOGIC_DAYS,
+  MOCK_MINUTES,
+  SET_MINUTES,
   isMockDue,
+  logicPriority,
   planDay,
+  planLogic,
   planMock,
+  setMinutes,
   type DayBlock,
   type DayInput,
   type DayPart,
   type DaySession,
+  type LogicDayInput,
+  type MockDayInput,
 } from './dayPlan';
 import { defaultModuleState } from './derive';
+import { defaultExerciseState, type ExerciseState } from './deriveLogic';
 import { planDiagnostic } from './diagnostic';
 import type { PhaseId, PhaseInfo } from './phases';
 import { planTraining, type ModuleState, type Segment } from './planner';
 import { deriveSeed, hashString } from './rng';
-import { MODULE_IDS, type BlockFlag, type ModuleId, type SessionKind } from './types';
+import {
+  LOGIC_EXERCISE_IDS,
+  MODULE_IDS,
+  NUMERIC_EXERCISES,
+  SET_SIZE,
+  VERBAL_EXERCISES,
+  type BlockFlag,
+  type LogicExerciseId,
+  type ModuleId,
+  type SessionKind,
+} from './types';
 
 const TODAY = '2026-11-27';
 /** The local day `n` days before TODAY (after it for a negative `n`), YYYY-MM-DD. */
@@ -46,6 +65,13 @@ const LAYOUT = { primary: 'keyboard', rotation: true, trainingDay: 3 } as const;
 /** Two long series this week: none is due today. */
 const RECENT_RUNS = [daysAgo(5), daysAgo(2)];
 
+type Exercises = Record<LogicExerciseId, ExerciseState>;
+/** The nine exercises, each with its fields of `over` (no set yet: rating R0, never trained). */
+const exercises = (over: Partial<Record<LogicExerciseId, Partial<ExerciseState>>> = {}): Exercises =>
+  Object.fromEntries(LOGIC_EXERCISE_IDS.map((e) => [e, { ...defaultExerciseState(e), ...over[e] }])) as Exercises;
+/** No set of any exercise yet, no duration known: every estimate is the default of §2.1. */
+const LOGIC_FRESH: LogicDayInput = { states: exercises(), setDurationsMs: {} };
+
 /** A day without anything done yet; the last check a week ago (not due). */
 function input(over: Partial<DayInput> = {}): DayInput {
   return {
@@ -61,7 +87,7 @@ function input(over: Partial<DayInput> = {}): DayInput {
     checkPostponedOn: null,
     layout: LAYOUT,
     testFormatRuns: RECENT_RUNS,
-    logic: null,
+    logic: LOGIC_FRESH,
     mock: null,
     ...over,
   };
@@ -78,10 +104,9 @@ const part = (sessionId: string, module: DayBlock['module'], flags: BlockFlag[] 
 const purposes = (p: DayPart): string[] => p.plan.segments.map((s) => `${s.module}:${s.purpose}`);
 
 describe('planDay: the card «Реакция и внимание» on a usual day (spec §6.3, §6.6)', () => {
-  it('is planTraining over the states before today with the seed of the day; the card «Счёт и логика» comes with task I3', () => {
+  it('is planTraining over the states before today with the seed of the day; Enter starts «Счёт и логика» first', () => {
     const i = input();
     const day = planDay(i);
-    expect(day.logic).toBeNull();
     expect(day.reaction).toEqual({
       part: 'reaction',
       mode: 'training',
@@ -91,7 +116,7 @@ describe('planDay: the card «Реакция и внимание» on a usual da
       exercises: ['pzmr', 'szmr', 'gonogo', 'memory'],
     });
     expect(day.reaction.plan).toMatchObject({ kind: 'training', seed: hashString('2026-11-27:4'), phase: 'base', layout: 'keyboard' });
-    expect(day.next).toBe('reaction');
+    expect(day.next).toBe('logic');
   });
 
   it('the layout of the day and the phase come from the input', () => {
@@ -150,7 +175,7 @@ describe('planDay: «Проверка» (§6.5)', () => {
     const day = planDay(input({ diagnosticDates: [], diagnosticsStarted: 0 }));
     expect(day.reaction).toEqual({ part: 'reaction', mode: 'check', plan: planDiagnostic(1, 1), state: 'todo', minutes: CHECK_MINUTES, exercises: ['check'] });
     expect(CHECK_MINUTES).toBe(30);
-    expect(day.next).toBe('reaction');
+    expect(day.next).toBe('logic');
   });
 
   it('14 days after the last one; not after 13', () => {
@@ -211,7 +236,7 @@ describe('planDay: what was done today (§6.6)', () => {
     expect(purposes(day.reaction)).toEqual(['gonogo:reaction', 'memory:attention', 'rdo:finisher']);
     expect(day.reaction.exercises).toEqual(['gonogo', 'memory', 'rdo']);
     expect(day.reaction.minutes).toBe(5 + 3 + 2);
-    expect(day.next).toBe('reaction');
+    expect(day.next).toBe('logic');
   });
 
   it('a part of another purpose does not take the segment away', () => {
@@ -249,12 +274,12 @@ describe('planDay: what was done today (§6.6)', () => {
     expect({ ...day.reaction.plan, seed: 0, segments: [] }).toEqual({ ...base, seed: 0, segments: [] });
   });
 
-  it('done when nothing is left; the plan is empty, no minutes; next is null', () => {
+  it('done when nothing is left; the plan is empty, no minutes; Enter now starts card 1, still to do', () => {
     const blocks = [part('t', 'szmr', ['test_format']), part('t', 'pzmr', ['warmup']), part('t', 'gonogo'), part('t', 'memory'), part('t', 'rdo', ['overload'])];
     const day = planDay(input({ ...FULL, todaySessions: [training], todayBlocks: blocks }));
     expect(day.reaction).toMatchObject({ mode: 'training', state: 'done', minutes: 0, exercises: [] });
     expect(day.reaction.plan.segments).toEqual([]);
-    expect(day.next).toBeNull();
+    expect(day.next).toBe('logic');
   });
 
   it('done when a training finished today, whatever is left (a 0.3.0 training before the upgrade too)', () => {
@@ -263,7 +288,7 @@ describe('planDay: what was done today (§6.6)', () => {
     expect(day.reaction).toMatchObject({ mode: 'training', state: 'done', minutes: 0, exercises: [] });
     expect(day.reaction.plan.segments).toEqual([]);
     expect(day.reaction.plan).toMatchObject({ kind: 'training', phase: 'development' });
-    expect(day.next).toBeNull();
+    expect(day.next).toBe('logic');
   });
 
   it('done when a check finished today; the card is the check, even after a postponement', () => {
@@ -287,7 +312,7 @@ describe('planDay: what was done today (§6.6)', () => {
     const day = planDay(input({ todaySessions: [late], todayBlocks: [part('late', 'pzmr', ['warmup']), part('late', 'szmr')] }));
     expect(day.reaction.state).toBe('todo');
     expect(day.reaction.plan).toEqual(planDay(input()).reaction.plan);
-    expect(day.next).toBe('reaction');
+    expect(day.next).toBe('logic');
   });
 });
 
@@ -402,5 +427,295 @@ describe('«Как на тесте» once a week (spec §5.7; planDay with it is
     expect(planMock(5).seed).not.toBe(planMock(4).seed);
     expect(planMock(4)).not.toHaveProperty('phase');
     for (const n of [-1, 1.5, Number.NaN]) expect(() => planMock(n)).toThrow(RangeError);
+  });
+});
+
+/** A set segment of card 1 (§6.2): a fixed volume of `items` tasks. */
+const set = (module: LogicExerciseId, items: number = SET_SIZE[module]): Segment => ({ module, purpose: 'logic', budgetMs: 0, items });
+const setsOf = (p: DayPart): string[] => p.plan.segments.map((s) => `${s.module}:${String(s.items)}`);
+/** A set block stored today: `items` tasks of `module` in session `sessionId`. */
+const setBlock = (sessionId: string, module: LogicExerciseId, items: number): DayBlock => ({ sessionId, module, flags: [], items });
+
+describe('logicPriority (spec §6.2): staleness up to 8 days plus weakness', () => {
+  it('min(days since the last set, 8)/2 + clamp((1400 − R)/400, 0, 1); no set yet counts as 8 days', () => {
+    expect(LOGIC_GOAL_RATING).toBe(1400);
+    const p = (s: Partial<ExerciseState>): number => logicPriority({ ...defaultExerciseState('percent'), ...s }, TODAY);
+    expect(p({})).toBe(4 + 1);
+    expect(p({ lastTrainedAt: daysAgo(3), rating: 1200 })).toBe(1.5 + 0.5);
+    expect(p({ lastTrainedAt: daysAgo(2), rating: 1300 })).toBe(1 + 0.25);
+    // The staleness stops at 8 days; the weakness at 0 and 1.
+    expect(p({ lastTrainedAt: daysAgo(20), rating: 1400 })).toBe(4);
+    expect(p({ lastTrainedAt: daysAgo(10), rating: 1900 })).toBe(4);
+    expect(p({ lastTrainedAt: daysAgo(0), rating: 600 })).toBe(1);
+    // Calendar days: late yesterday is one day.
+    expect(p({ lastTrainedAt: `${shift(1)}T23:50:00`, rating: 1400 })).toBe(0.5);
+  });
+});
+
+describe('planLogic and the card «Счёт и логика» on a usual day (spec §6.2, §2.1)', () => {
+  it('a fresh start: «Устный счёт», then the numeric, verbal and numeric exercises first in their lists; about 21 minutes', () => {
+    const day = planDay(input());
+    const plan = { kind: 'logic', seed: hashString('2026-11-27:logic:4'), phase: 'base', segments: [set('mental'), set('written'), set('words'), set('percent')] };
+    expect(day.logic).toEqual({ part: 'logic', mode: 'sets', plan, state: 'todo', minutes: 3 + 6 + 3 + 5 + 4, exercises: ['mental', 'written', 'words', 'percent'] });
+    expect(planLogic({ states: LOGIC_FRESH.states, today: TODAY, seed: plan.seed, phase: BASE })).toEqual(plan);
+    expect(day.next).toBe('logic');
+  });
+
+  it('the order: «Устный счёт» → the first numeric → the verbal one → the second numeric, by priority; 21 minutes for the example of §6.1', () => {
+    const states = exercises({
+      written: { lastTrainedAt: daysAgo(1) },
+      percent: { lastTrainedAt: daysAgo(6) },
+      problems: { lastTrainedAt: daysAgo(5) },
+      numseries: { lastTrainedAt: daysAgo(2) },
+      words: { lastTrainedAt: daysAgo(4) },
+      proverbs: { lastTrainedAt: daysAgo(1) },
+      inference: { lastTrainedAt: daysAgo(2) },
+      details: { lastTrainedAt: daysAgo(3) },
+    });
+    const day = planDay(input({ logic: { states, setDurationsMs: {} } })).logic;
+    expect(day.exercises).toEqual(['mental', 'percent', 'words', 'problems']);
+    expect(day.minutes).toBe(21);
+    // The numeric and the verbal exercises come from their own lists only; «Устный счёт» from neither.
+    expect(NUMERIC_EXERCISES).toEqual(['written', 'percent', 'problems', 'numseries']);
+    expect(VERBAL_EXERCISES).toEqual(['words', 'proverbs', 'inference', 'details']);
+  });
+
+  it('a tie: the one not trained longer (days without the cap; never trained is the longest), then the order of the list', () => {
+    const strong = (n: number | null): Partial<ExerciseState> => ({ lastTrainedAt: n === null ? null : daysAgo(n), rating: 1400 });
+    // All three at priority 4: twelve days, ten days, nine days.
+    const capped = exercises({ written: strong(10), percent: strong(12), problems: strong(9), numseries: { lastTrainedAt: daysAgo(1) } });
+    expect(planDay(input({ logic: { states: capped, setDurationsMs: {} } })).logic.exercises).toEqual(['mental', 'percent', 'words', 'written']);
+    const never = exercises({ written: strong(30), percent: strong(30), problems: strong(null), numseries: strong(1) });
+    expect(planDay(input({ logic: { states: never, setDurationsMs: {} } })).logic.exercises).toEqual(['mental', 'problems', 'words', 'written']);
+  });
+
+  it('weakness moves an exercise forward by two days at most: a strong one two days staler wins the tie', () => {
+    const states = (strongDays: number): Exercises =>
+      exercises({
+        written: { lastTrainedAt: daysAgo(strongDays), rating: 1400 },
+        percent: { lastTrainedAt: daysAgo(2) },
+        problems: { lastTrainedAt: daysAgo(1) },
+        numseries: { lastTrainedAt: daysAgo(1) },
+        words: { lastTrainedAt: daysAgo(strongDays), rating: 1400 },
+        proverbs: { lastTrainedAt: daysAgo(2) },
+        inference: { lastTrainedAt: daysAgo(1) },
+        details: { lastTrainedAt: daysAgo(1) },
+      });
+    expect(planDay(input({ logic: { states: states(4), setDurationsMs: {} } })).logic.exercises).toEqual(['mental', 'written', 'words', 'percent']);
+    expect(planDay(input({ logic: { states: states(3), setDurationsMs: {} } })).logic.exercises).toEqual(['mental', 'percent', 'proverbs', 'written']);
+  });
+
+  it('the seed: hashString(today + ":logic:" + the sessions before today), not the seed of card 2', () => {
+    const day = planDay(input({ sessionsBefore: 9 }));
+    expect(day.logic.plan.seed).toBe(hashString('2026-11-27:logic:9'));
+    expect(day.logic.plan.seed).not.toBe(day.reaction.plan.seed);
+    expect(planDay(input({ sessionsBefore: 10 })).logic.plan.seed).not.toBe(day.logic.plan.seed);
+  });
+
+  it('the taper (9 days and fewer before the test): «Устный счёт», one numeric, one verbal; the test day: «Устный счёт» only', () => {
+    for (const daysToTest of [9, 5, 1]) {
+      const taper = planDay(input({ phase: phase('taper', { reason: 'taper', daysToTest }), testDate: shift(-daysToTest) })).logic;
+      expect(taper.exercises, String(daysToTest)).toEqual(['mental', 'written', 'words']);
+      expect(taper.minutes).toBe(3 + 6 + 3 + 3);
+      expect(taper.plan).toMatchObject({ kind: 'logic', phase: 'taper' });
+    }
+    const testDay = planDay(input({ phase: phase('taper', { reason: 'taper', daysToTest: 0 }), testDate: TODAY })).logic;
+    expect(testDay).toMatchObject({ mode: 'sets', state: 'todo', exercises: ['mental'], minutes: 3 + 1 });
+    expect(setsOf(testDay)).toEqual(['mental:20']);
+    // Ten days before the test is «Перегрузка»: the usual four.
+    expect(planDay(input({ phase: phase('overload', { reason: 'test_soon', daysToTest: 10 }) })).logic.exercises).toHaveLength(4);
+  });
+});
+
+describe('setMinutes and the minutes of card 1 (§2.1 «Минут (оценка)», §6.2)', () => {
+  it('the default of the table of §2.1 until two sets are behind', () => {
+    expect(SET_MINUTES).toEqual({ mental: 3, written: 6, percent: 5, problems: 6, numseries: 4, words: 3, proverbs: 4, inference: 4, details: 3 });
+    for (const e of LOGIC_EXERCISE_IDS) expect(setMinutes(e, []), e).toBe(SET_MINUTES[e]);
+    expect(setMinutes('percent', [60_000])).toBe(5);
+  });
+
+  it('from the third set on: the median of the last five durations at most, rounded up to a minute', () => {
+    expect(setMinutes('percent', [180_000, 250_000])).toBe(4);
+    expect(setMinutes('percent', [240_000, 240_000])).toBe(4);
+    expect(setMinutes('percent', [240_001, 240_001])).toBe(5);
+    // The two long sets of the start are older than the last five.
+    expect(setMinutes('written', [600_000, 600_000, 120_000, 130_000, 140_000, 150_000, 160_000])).toBe(3);
+    expect(setMinutes('written', [600_000, 120_000, 130_000, 140_000, 600_000])).toBe(3);
+  });
+
+  it('a duration that cannot be one (a clock moved back, a damaged date) is left out', () => {
+    expect(setMinutes('words', [Number.NaN, -5_000, 0, 300_000])).toBe(3);
+    expect(setMinutes('words', [Number.NaN, 300_000, Number.POSITIVE_INFINITY, 360_000])).toBe(6);
+  });
+
+  it('the card: the sum of the estimates plus a minute for each exercise (its rule and its result)', () => {
+    const logic: LogicDayInput = { states: exercises(), setDurationsMs: { mental: [240_000, 300_000, 200_000], written: [400_000, 410_000], details: [900_000, 900_000] } };
+    expect(planDay(input({ logic })).logic.minutes).toBe(4 + 7 + 3 + 5 + 4);
+  });
+});
+
+describe('the card «Счёт и логика»: what was done today (§6.6)', () => {
+  const logicSession = session('l', 'logic', `${TODAY}T09:00:00`);
+  const today = (blocks: DayBlock[], sessions: DaySession[] = [logicSession]): DayPart => planDay(input({ todaySessions: sessions, todayBlocks: blocks })).logic;
+
+  it('a set whose tasks are all stored in a logic session leaves the plan; fewer — the segment stays with the rest; the card is started', () => {
+    const day = today([setBlock('l', 'mental', 20), setBlock('l', 'written', 4)]);
+    expect(day.state).toBe('started');
+    expect(setsOf(day)).toEqual(['written:2', 'words:16', 'percent:10']);
+    expect(day.exercises).toEqual(['written', 'words', 'percent']);
+    // A part of a set counts its share of the estimate, and its minute.
+    expect(day.minutes).toBe(2 + 1 + (3 + 1) + (5 + 1));
+    const base = planDay(input()).logic.plan;
+    expect(day.plan.seed).toBe(deriveSeed(base.seed, 'resume:1'));
+    expect({ ...day.plan, seed: 0, segments: [] }).toEqual({ ...base, seed: 0, segments: [] });
+  });
+
+  it('a set played in two blocks (an Esc, then the rest) is done once its tasks add up', () => {
+    expect(setsOf(today([setBlock('l', 'mental', 12)]))[0]).toBe('mental:8');
+    expect(setsOf(today([setBlock('l', 'mental', 12), setBlock('l', 'mental', 8)]))[0]).toBe('written:6');
+  });
+
+  it('only the sets of a logic session count: a free set or a training today leaves the plan whole', () => {
+    const sessions = [session('f', 'free', `${TODAY}T08:00:00`, `${TODAY}T08:10:00`), session('t', 'training', `${TODAY}T09:00:00`)];
+    const day = today([setBlock('f', 'mental', 20), setBlock('t', 'percent', 10), setBlock('gone', 'words', 16)], sessions);
+    expect(day.state).toBe('todo');
+    expect(day.plan).toEqual(planDay(input()).logic.plan);
+  });
+
+  it('a block stored with no task yet makes the card started, its plan unchanged', () => {
+    const day = today([setBlock('l', 'mental', 0)]);
+    expect(day.state).toBe('started');
+    expect(setsOf(day)).toEqual(setsOf(planDay(input()).logic));
+  });
+
+  it('done when every set is stored: no plan left, no minutes; Enter then starts card 2', () => {
+    const day = planDay(input({ todaySessions: [logicSession], todayBlocks: [setBlock('l', 'mental', 20), setBlock('l', 'written', 6), setBlock('l', 'words', 16), setBlock('l', 'percent', 10)] }));
+    expect(day.logic).toMatchObject({ mode: 'sets', state: 'done', minutes: 0, exercises: [] });
+    expect(day.logic.plan).toMatchObject({ kind: 'logic', phase: 'base', segments: [] });
+    expect(day.next).toBe('reaction');
+  });
+
+  it('done when a logic session finished today, whatever is left; a training or a free session finished today does not do it', () => {
+    const finished = session('l', 'logic', `${TODAY}T09:00:00`, `${TODAY}T09:20:00`);
+    expect(today([setBlock('l', 'mental', 20)], [finished])).toMatchObject({ mode: 'sets', state: 'done', minutes: 0, exercises: [] });
+    for (const kind of ['training', 'free', 'diagnostic'] as const) {
+      expect(today([], [session('x', kind, `${TODAY}T07:00:00`, `${TODAY}T07:20:00`)]).state, kind).toBe('todo');
+    }
+  });
+
+  it('midnight: sets of a session started yesterday at 23:50 are yesterday’s — the card is to do', () => {
+    const late = session('late', 'logic', `${shift(1)}T23:50:00`, `${TODAY}T00:10:00`);
+    const day = today([setBlock('late', 'mental', 20)], [late]);
+    expect(day.state).toBe('todo');
+    expect(day.plan).toEqual(planDay(input()).logic.plan);
+  });
+});
+
+describe('planDay: the card Enter starts (§6.6)', () => {
+  const logicDone = session('l', 'logic', `${TODAY}T08:00:00`, `${TODAY}T08:20:00`);
+  const trainingDone = session('t', 'training', `${TODAY}T09:00:00`, `${TODAY}T09:20:00`);
+  const next = (sessions: DaySession[], blocks: DayBlock[] = []) => planDay(input({ todaySessions: sessions, todayBlocks: blocks })).next;
+
+  it('the first card not done, «Счёт и логика» first; null when both are done', () => {
+    expect(next([])).toBe('logic');
+    expect(next([session('l', 'logic', `${TODAY}T08:00:00`)], [setBlock('l', 'mental', 20)])).toBe('logic');
+    expect(next([logicDone])).toBe('reaction');
+    expect(next([trainingDone])).toBe('logic');
+    expect(next([logicDone, trainingDone])).toBeNull();
+  });
+});
+
+describe('planDay: «Как на тесте» as card 1 (§5.7, §6.5; moved from task I5a, ruling U-R43)', () => {
+  /** No test yet, two days with a finished card 1 behind: due today. */
+  const DUE: MockDayInput = { lastMockAt: null, logicDays: 2, postponedOn: null, startedMocks: 0 };
+
+  it('on the day it is due card 1 is «Как на тесте»: planMock, about 20 minutes, no sets', () => {
+    const day = planDay(input({ mock: DUE }));
+    expect(day.logic).toEqual({ part: 'logic', mode: 'mock', plan: planMock(0), state: 'todo', minutes: MOCK_MINUTES, exercises: ['mock'] });
+    expect(MOCK_MINUTES).toBe(20);
+    expect(day.logic.plan.segments.some((s) => s.purpose === 'logic')).toBe(false);
+    expect(day.next).toBe('logic');
+    expect(planDay(input({ mock: { ...DUE, startedMocks: 3 } })).logic.plan).toEqual(planMock(3));
+  });
+
+  it('put off today («Не сегодня»): the usual sets; not due yet: the usual sets', () => {
+    expect(planDay(input({ mock: { ...DUE, postponedOn: TODAY } })).logic).toEqual(planDay(input()).logic);
+    expect(planDay(input({ mock: { ...DUE, logicDays: 1 } })).logic.mode).toBe('sets');
+  });
+
+  it('never the day before the test date nor on it; two days before it is due', () => {
+    expect(planDay(input({ mock: DUE, testDate: shift(-1) })).logic.mode).toBe('sets');
+    expect(planDay(input({ mock: DUE, testDate: TODAY })).logic.mode).toBe('sets');
+    expect(planDay(input({ mock: DUE, testDate: shift(-2) })).logic.mode).toBe('mock');
+  });
+
+  it('done when a test finished today: its card, no plan left', () => {
+    const finished = session('m', 'mock', `${TODAY}T09:00:00`, `${TODAY}T09:20:00`);
+    const day = planDay(input({ mock: DUE, todaySessions: [finished], todayBlocks: [{ sessionId: 'm', module: 'mock', flags: [], items: 12 }] }));
+    expect(day.logic).toMatchObject({ mode: 'mock', state: 'done', minutes: 0, exercises: [] });
+    expect(day.logic.plan).toMatchObject({ kind: 'mock', segments: [] });
+    expect(day.next).toBe('reaction');
+  });
+
+  it('a test finished today does the card even when none was due (one from «Упражнения»), before task I5b too (mock: null)', () => {
+    const finished = session('m', 'mock', `${TODAY}T09:00:00`, `${TODAY}T09:20:00`);
+    for (const mock of [null, { ...DUE, logicDays: 0 }]) {
+      expect(planDay(input({ mock, todaySessions: [finished] })).logic, mock === null ? 'no input' : 'not due').toMatchObject({ mode: 'mock', state: 'done', plan: { kind: 'mock', segments: [] } });
+    }
+  });
+
+  it('an abandoned test leaves the card to do, with the seed of the next test; the sets finished on a day the test was due do the card', () => {
+    const abandoned = session('m', 'mock', `${TODAY}T09:00:00`);
+    expect(planDay(input({ mock: { ...DUE, startedMocks: 1 }, todaySessions: [abandoned] })).logic).toMatchObject({ mode: 'mock', state: 'todo', plan: planMock(1) });
+    const sets = session('l', 'logic', `${TODAY}T08:00:00`, `${TODAY}T08:20:00`);
+    expect(planDay(input({ mock: DUE, todaySessions: [sets] })).logic).toMatchObject({ mode: 'sets', state: 'done' });
+  });
+});
+
+describe('the card «Счёт и логика» recomputed after any stored tasks is the first one without them (property)', () => {
+  const stateArb = (e: LogicExerciseId): fc.Arbitrary<ExerciseState> =>
+    fc
+      .record({
+        rating: fc.integer({ min: 600, max: 2000 }),
+        lastTrainedAt: fc.option(fc.integer({ min: 1, max: 20 }).map((n) => daysAgo(n)), { nil: null }),
+      })
+      .map((r) => ({ ...defaultExerciseState(e), ...r }));
+  const statesArb = fc.record(Object.fromEntries(LOGIC_EXERCISE_IDS.map((e) => [e, stateArb(e)])) as { [K in LogicExerciseId]: fc.Arbitrary<ExerciseState> });
+  const phaseArb = fc.oneof(
+    fc.constant(BASE),
+    fc.constant(phase('development')),
+    fc.integer({ min: 0, max: 9 }).map((daysToTest) => phase('taper', { reason: 'taper', daysToTest })),
+  );
+  /** For each of at most four segments: the tasks stored today (0 — none) and whether they came in two blocks. */
+  const storedArb = fc.array(fc.record({ tasks: fc.integer({ min: 0, max: 22 }), split: fc.boolean() }), { minLength: 4, maxLength: 4 });
+
+  it('segments, items, minutes, exercises and state follow the tasks stored; nothing else changes', () => {
+    fc.assert(
+      fc.property(statesArb, phaseArb, storedArb, (states, ph, stored) => {
+        const base = input({ phase: ph, logic: { states, setDurationsMs: {} } });
+        const first = planDay(base).logic;
+        const segments = first.plan.segments;
+        const blocks = segments.flatMap((s, i) => {
+          const { tasks, split } = stored[i] ?? { tasks: 0, split: false };
+          if (tasks === 0) return [];
+          const one = split ? Math.floor(tasks / 2) : tasks;
+          return [setBlock('l', s.module as LogicExerciseId, one), ...(split ? [setBlock('l', s.module as LogicExerciseId, tasks - one)] : [])];
+        });
+        const again = planDay({ ...base, todaySessions: [session('l', 'logic', `${TODAY}T09:00:00`)], todayBlocks: blocks }).logic;
+        const left = segments.flatMap((s, i) => {
+          const rest = (s.items ?? 0) - (stored[i]?.tasks ?? 0);
+          return rest > 0 ? [{ ...s, items: rest }] : [];
+        });
+        expect(again.plan.segments).toEqual(left);
+        expect(again.exercises).toEqual(left.map((s) => s.module));
+        expect(again.minutes).toBeLessThanOrEqual(first.minutes);
+        if (blocks.length === 0) expect(again.minutes).toBe(first.minutes);
+        const state = left.length === 0 ? 'done' : blocks.length === 0 ? 'todo' : 'started';
+        expect(again.state).toBe(state);
+        expect(again.plan.seed).toBe(state === 'started' ? deriveSeed(first.plan.seed, 'resume:1') : first.plan.seed);
+        expect({ ...again.plan, seed: 0, segments: [] }).toEqual({ ...first.plan, seed: 0, segments: [] });
+      }),
+      { numRuns: 1000 },
+    );
   });
 });

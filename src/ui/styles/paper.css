@@ -1296,3 +1296,48 @@
     padding: 12px 48px 16px;
   }
 }
+
+/* ---------- «Результаты», section 2 «Счёт и логика» and the chart of its pages (§7.11; mockup frame 8) ---------- */
+
+/* «ещё не тренировал», «давно не тренировал» in the column of «обычно верно». */
+:where(.app-chrome) .results-page .rows-sets .row:not(.is-head) > :nth-child(2):not(.num) {
+  color: var(--text-soft);
+  font-size: 16px;
+}
+
+/* The rating after each set: a line in the pen's colour, its dots, the days of its ends; no axis, no number. */
+:where(.app-chrome) .results-exercise .rating-chart {
+  margin: 0;
+}
+
+:where(.app-chrome) .results-exercise .rating-chart svg {
+  display: block;
+  width: 100%;
+  max-width: 400px;
+  margin: 0 auto;
+}
+
+:where(.app-chrome) .results-exercise .rating-chart .ch-line {
+  fill: none;
+  stroke: var(--pen);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+:where(.app-chrome) .results-exercise .rating-chart .ch-dot {
+  fill: var(--pen);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+:where(.app-chrome) .results-exercise .rating-chart text {
+  font: 500 13px var(--font-mono);
+  fill: var(--text-soft);
+}
+
+:where(.app-chrome) .results-exercise .rating-chart figcaption {
+  margin: 8px 0 0;
+  color: var(--text-soft);
+  font-size: 16px;
+  text-align: center;
+}

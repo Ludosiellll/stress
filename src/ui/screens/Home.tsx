@@ -88,7 +88,7 @@ export default function Home({ onStart, onSettings }: HomeProps) {
     };
   }, [repo, today, attempt]);
 
-  const cards = model === null ? [] : [model.cards.logic, model.cards.reaction].filter((c) => c !== null);
+  const cards = model === null ? [] : [model.cards.logic, model.cards.reaction];
   const start = (card: DayCardModel): void => {
     const other = cards.find((c) => c.part !== card.part && c.state !== 'done');
     onStart(card.plan, other?.part ?? null);

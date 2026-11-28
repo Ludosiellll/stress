@@ -1,23 +1,35 @@
+import { logicDeriveInput } from '../data/export';
 import type { Repository } from '../data/repository';
-import type { BlockRow, DiagnosticRow, SessionRow } from '../data/rows';
+import type { BlockRow, DiagnosticRow, LogicItemRow, SessionRow } from '../data/rows';
+import { applySet, defaultExerciseState, type LogicDeriveItem } from '../engine/deriveLogic';
 import { parseResults } from '../engine/diagnostic';
+import type { Rating } from '../engine/elo';
 import { trainingDayNumber } from '../engine/layouts';
-import { planFree, type SessionPlan } from '../engine/planner';
+import { planFree, planFreeSet, type SessionPlan } from '../engine/planner';
 import { hashString } from '../engine/rng';
-import { higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf } from '../engine/verdict';
+import { isLogicExerciseId, LOGIC_EXERCISE_IDS, SET_SIZE, type LogicExerciseId, type SeriesRatingKey } from '../engine/types';
+import { higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf, whole } from '../engine/verdict';
 import { EXERCISES } from '../modules/registry';
 import { buildResultHistory, kindOf, type ResultHistory } from '../session/resultModel';
 import {
   bestLine,
+  bestSetLine,
   CHART_Y_LABELS,
+  chartDay,
   chartEmptyLine,
   checkTitle,
+  difficultyWord,
   keyText,
+  RATING_CHART_NOTE,
+  ratingChartLabel,
   RESULTS_EMPTY,
   spanLine,
   thenText,
   trendWord,
   usualLine,
+  usualSetLine,
+  usualSetText,
+  type DifficultyWord,
   type RowKind,
 } from '../session/wording/results';
 import type { ChartDomain, ChartSeries } from './charts/LineChart';
@@ -25,10 +37,11 @@ import { localDate } from './format';
 import { card2Sessions, phaseOfDay } from './homeModel';
 
 /**
- * The model of «Результаты» (spec §7.11): sections 3 «Реакция и внимание», 4 «Память» and 5 «Проверки», and the page of
- * an exercise. The numbers come from the result model of the card (buildResultHistory, usualOf, shownValue, verdictOf):
- * «обычно сейчас» is the number after «обычно» on a card built now (§7.12, rule 6). The words are src/session/wording.
- * Sections 1 «Как на тесте» and 2 «Счёт и логика» are null until tasks I5b and I3.
+ * The model of «Результаты» (spec §7.11): sections 2 «Счёт и логика», 3 «Реакция и внимание», 4 «Память» and 5
+ * «Проверки», and the page of an exercise. The numbers come from the result model of the card (buildResultHistory,
+ * usualOf, shownValue, verdictOf): «обычно сейчас» is the number after «обычно» on a card built now (§7.12, rule 6); the
+ * words about the difficulty of a set come from the rating, by the rule the cache is rebuilt by (applySet in the order of
+ * deriveExerciseStates). The words are src/session/wording. Section 1 «Как на тесте» is null until task I5b.
  */
 
 /** Section 3, in the order of §7.11. */
@@ -39,6 +52,19 @@ export type ResultsExerciseId = (typeof REACTION_ROWS)[number] | 'memory';
 const RESULTS_EXERCISES: ReadonlySet<string> = new Set<string>([...REACTION_ROWS, 'memory']);
 export function isResultsExercise(x: string): x is ResultsExerciseId {
   return RESULTS_EXERCISES.has(x);
+}
+
+/** An exercise with a page of its own: a row of sections 2–4 opens it. */
+export type PageExerciseId = ResultsExerciseId | LogicExerciseId;
+
+/** A row of section 2: «упражнение · обычно верно · сложность». */
+export interface LogicRow {
+  exercise: LogicExerciseId;
+  title: string;
+  /** «18 из 20», «ещё не тренировал», «давно не тренировал». */
+  usual: string;
+  /** «растёт», «снижается», «без изменений», «мало данных»; null without a set. */
+  word: string | null;
 }
 
 export interface ResultsRow {
@@ -58,8 +84,8 @@ export interface CheckRow {
 export interface ResultsModel {
   /** Section 1, task I5b. */
   mock: null;
-  /** Section 2, task I3. */
-  logic: null;
+  /** Section 2, in the order of the catalogue. */
+  logic: readonly LogicRow[];
   reaction: readonly ResultsRow[];
   memory: { row: ResultsRow; spanLine: string | null };
   /** The newest first; a row opens the old «Прогресс» in «Подробнее» (ruling U-R38). */
@@ -75,12 +101,28 @@ export interface PageChart {
   whole: boolean;
 }
 
+/**
+ * The chart of an exercise of «Счёт и логика»: the rating after each set over USUAL_DAYS, drawn as a line without any
+ * number (a rating is never shown as one, U-R37), the days of its two ends under it.
+ */
+export interface RatingChart {
+  /** The rating after each set, in time order. */
+  points: readonly number[];
+  from: string;
+  to: string;
+  caption: string;
+  /** What a screen reader says for it. */
+  label: string;
+}
+
 export interface ExercisePageModel {
-  exercise: ResultsExerciseId;
+  exercise: PageExerciseId;
   title: string;
   alias: string;
-  /** null — fewer than two points. */
+  /** Sections 3 and 4: the numbers of the results; null — fewer than two points, or an exercise of section 2. */
   chart: PageChart | null;
+  /** Section 2: the rating after each set; null — fewer than two sets, or an exercise of sections 3 and 4. */
+  ratingChart: RatingChart | null;
   /** In place of the chart: «График появится после двух тренировок.» */
   chartNote: string | null;
   usualLine: string | null;
@@ -150,12 +192,94 @@ function lastSpan(diagnostics: readonly DiagnosticRow[]): string | null {
   return span === null ? null : spanLine(span);
 }
 
-/** The model of the page from the stored rows (one read of blocks and sessions; diagnostics by `at`). */
-export function resultsModel(blocks: readonly BlockRow[], sessions: readonly SessionRow[], diagnostics: readonly DiagnosticRow[], now: Date): ResultsModel {
+// ---------- «Счёт и логика» ----------
+
+/** The rating of an exercise after one of its sets, started at `iso` (`at` as an instant). */
+interface RatingPoint {
+  iso: string;
+  at: number;
+  rating: number;
+}
+
+/** Chronological order of ISO strings by instant; text order if either does not parse (as deriveExerciseStates orders). */
+function compareTime(a: string, b: string): number {
+  const d = Date.parse(a) - Date.parse(b);
+  return Number.isNaN(d) ? Number(a > b) - Number(a < b) : d;
+}
+
+/**
+ * The rating of each exercise after each of its sets: applySet over the sets of the counted sessions in time order, as
+ * deriveExerciseStates folds them (the last point is the rating of the cache rebuilt from the same rows).
+ */
+function ratingTimelines(sessions: readonly SessionRow[], blocks: readonly BlockRow[], items: readonly LogicItemRow[]): Map<LogicExerciseId, RatingPoint[]> {
+  const input = logicDeriveInput(sessions, blocks, items);
+  const byBlock = new Map<string, LogicDeriveItem[]>();
+  for (const it of input.items) byBlock.set(it.blockId, [...(byBlock.get(it.blockId) ?? []), it]);
+  const states = new Map(LOGIC_EXERCISE_IDS.map((e) => [e, defaultExerciseState(e)]));
+  let series: ReadonlyMap<SeriesRatingKey, Rating> = new Map();
+  const lines = new Map<LogicExerciseId, RatingPoint[]>(LOGIC_EXERCISE_IDS.map((e) => [e, []]));
+  for (const set of [...input.sets].sort((a, b) => compareTime(a.startedAt, b.startedAt))) {
+    const next = applySet(states.get(set.exercise) ?? defaultExerciseState(set.exercise), series, set, byBlock.get(set.blockId) ?? []);
+    states.set(set.exercise, next.state);
+    series = next.seriesRatings;
+    lines.get(set.exercise)?.push({ iso: set.startedAt, at: Date.parse(set.startedAt), rating: next.state.rating });
+  }
+  return lines;
+}
+
+/** Fewer sets than this, or a first set newer than NEW_DAYS: «мало данных» (§7.11). */
+const FEW_SETS = 4;
+const NEW_DAYS = 7;
+/** A change of the rating by this much or more is «растёт» or «снижается». */
+const RATING_STEP = 40;
+
+/**
+ * The word about the difficulty (§7.11): R_now − R_then, R_then the rating after the sets started by two weeks ago, or
+ * after the first set when the exercise is younger; null without a set.
+ */
+function difficultyOf(line: readonly RatingPoint[], now: Date): DifficultyWord | null {
+  const first = line[0];
+  const last = line.at(-1);
+  if (first === undefined || last === undefined) return null;
+  if (line.length < FEW_SETS || now.getTime() - first.at < NEW_DAYS * DAY_MS) return 'few';
+  const thenAt = now.getTime() - THEN_DAYS * DAY_MS;
+  const then = line.filter((p) => p.at <= thenAt).at(-1) ?? first;
+  const diff = last.rating - then.rating;
+  return diff >= RATING_STEP ? 'up' : diff <= -RATING_STEP ? 'down' : 'same';
+}
+
+/** The sets of an exercise in the result history (one variant), with their share of right tasks. */
+function setEntries(history: ResultHistory, exercise: LogicExerciseId): { at: string; share: number; right: number; of: number }[] {
+  return (history.get(`${exercise}|set|all`) ?? []).flatMap((e) => (e.value === null || e.of === null || e.of <= 0 ? [] : [{ at: e.at, share: e.value / e.of, right: e.value, of: e.of }]));
+}
+
+/** «Обычно» of the sets now (§7.2): round(median share · n), n the tasks of a set of the exercise; null — none in 60 days. */
+function usualSet(history: ResultHistory, exercise: LogicExerciseId, now: Date): number | null {
+  const share = usualOf(setEntries(history, exercise).map((e) => ({ at: e.at, value: e.share })), now.toISOString());
+  return share === null ? null : whole(share * SET_SIZE[exercise]);
+}
+
+function logicRowOf(exercise: LogicExerciseId, history: ResultHistory, line: readonly RatingPoint[], now: Date): LogicRow {
+  const base = { exercise, title: EXERCISES[exercise].title };
+  if (setEntries(history, exercise).length === 0) return { ...base, usual: RESULTS_EMPTY.never, word: null };
+  const usual = usualSet(history, exercise, now);
+  const word = difficultyOf(line, now);
+  return { ...base, usual: usual === null ? RESULTS_EMPTY.long : usualSetText(usual, SET_SIZE[exercise]), word: word === null ? null : difficultyWord(word) };
+}
+
+/** The model of the page from the stored rows (one read of blocks, sessions and logic items; diagnostics by `at`). */
+export function resultsModel(
+  blocks: readonly BlockRow[],
+  sessions: readonly SessionRow[],
+  diagnostics: readonly DiagnosticRow[],
+  now: Date,
+  items: readonly LogicItemRow[],
+): ResultsModel {
   const history = buildResultHistory(blocks, sessions);
+  const lines = ratingTimelines(sessions, blocks, items);
   return {
     mock: null,
-    logic: null,
+    logic: LOGIC_EXERCISE_IDS.map((e) => logicRowOf(e, history, lines.get(e) ?? [], now)),
     reaction: REACTION_ROWS.map((e) => rowOf(e, history, now)),
     memory: { row: rowOf('memory', history, now), spanLine: lastSpan(diagnostics) },
     checks: [...diagnostics].reverse().map((d) => ({ diagnosticId: d.id, title: checkTitle(d.number, d.at, now) })),
@@ -163,8 +287,8 @@ export function resultsModel(blocks: readonly BlockRow[], sessions: readonly Ses
 }
 
 export async function loadResultsModel(repo: Repository, now: Date): Promise<ResultsModel> {
-  const [blocks, sessions, diagnostics] = await Promise.all([repo.listBlocks(), repo.listSessions(), repo.listDiagnostics()]);
-  return resultsModel(blocks, sessions, diagnostics, now);
+  const [blocks, sessions, diagnostics, items] = await Promise.all([repo.listBlocks(), repo.listSessions(), repo.listDiagnostics(), repo.listLogicItems()]);
+  return resultsModel(blocks, sessions, diagnostics, now, items);
 }
 
 const two = (n: number): string => String(n).padStart(2, '0');
@@ -213,19 +337,59 @@ export function exercisePage(exercise: ResultsExerciseId, blocks: readonly Block
     title,
     alias: EXERCISES[exercise].alias,
     chart,
+    ratingChart: null,
     chartNote: chart === null ? chartEmptyLine : null,
     usualLine: usual === null ? null : usualLine(kind, usual),
     bestLine: best === null ? null : bestLine(kind, best.value, best.at, now),
   };
 }
 
+/** The chart of the rating from its points; null for fewer than two. */
+function ratingChartOf(points: readonly RatingPoint[], now: Date): RatingChart | null {
+  const first = points[0];
+  const last = points.at(-1);
+  if (first === undefined || last === undefined || points.length < 2) return null;
+  const from = chartDay(first.iso, now);
+  const to = chartDay(last.iso, now);
+  return { points: points.map((p) => p.rating), from, to, caption: RATING_CHART_NOTE, label: ratingChartLabel(points.length, from, to) };
+}
+
+/**
+ * The page of an exercise of «Счёт и логика» from the stored rows (§7.11): the rating after each set over USUAL_DAYS,
+ * «Обычно верно» as on the row, «Лучший набор» — the best share ever, the earliest of equal ones.
+ */
+export function logicPage(exercise: LogicExerciseId, blocks: readonly BlockRow[], sessions: readonly SessionRow[], items: readonly LogicItemRow[], now: Date): ExercisePageModel {
+  const history = buildResultHistory(blocks, sessions);
+  const from = now.getTime() - USUAL_DAYS * DAY_MS;
+  const points = (ratingTimelines(sessions, blocks, items).get(exercise) ?? []).filter((p) => p.at >= from && p.at <= now.getTime());
+  const ratingChart = ratingChartOf(points, now);
+  const usual = usualSet(history, exercise, now);
+  const best = setEntries(history, exercise).reduce<{ share: number; right: number; of: number; at: string } | null>((b, e) => (b === null || e.share > b.share ? e : b), null);
+  return {
+    exercise,
+    title: EXERCISES[exercise].title,
+    alias: EXERCISES[exercise].alias,
+    chart: null,
+    ratingChart,
+    chartNote: ratingChart === null ? chartEmptyLine : null,
+    usualLine: usual === null ? null : usualSetLine(usual, SET_SIZE[exercise]),
+    bestLine: best === null ? null : bestSetLine(best.right, best.of, best.at, now),
+  };
+}
+
 /**
  * The page and the plan of «Тренировать отдельно»: the free plan of the exercise as «Упражнения» makes it (the seed
- * from the day, the exercise and the sessions so far; the phase and the layout of the day, F15, F9).
+ * from the day, the exercise and the sessions so far; the phase and the layout of the day, F15, F9); an exercise of
+ * «Счёт и логика» plays one free set.
  */
-export async function loadExercisePage(repo: Repository, exercise: ResultsExerciseId, now: Date): Promise<ExercisePageModel & { plan: SessionPlan }> {
-  const [blocks, sessions, states, settings] = await Promise.all([repo.listBlocks(), repo.listSessions(), repo.getModuleStates(), repo.getSettings()]);
+export async function loadExercisePage(repo: Repository, exercise: PageExerciseId, now: Date): Promise<ExercisePageModel & { plan: SessionPlan }> {
   const today = localDate(now);
+  if (isLogicExerciseId(exercise)) {
+    const [blocks, sessions, items] = await Promise.all([repo.listBlocks(), repo.listSessions(), repo.listLogicItems()]);
+    const plan = planFreeSet(exercise, hashString(`free:${today}:${exercise}:${String(sessions.length)}`));
+    return { ...logicPage(exercise, blocks, sessions, items, now), plan };
+  }
+  const [blocks, sessions, states, settings] = await Promise.all([repo.listBlocks(), repo.listSessions(), repo.getModuleStates(), repo.getSettings()]);
   const phase = phaseOfDay(states, sessions, settings, today);
   const trainingDay = trainingDayNumber(sessions, today, card2Sessions(blocks));
   const layout = { primary: settings.layout, rotation: settings.layoutRotation, trainingDay };

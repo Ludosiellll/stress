@@ -1,13 +1,14 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryRepository } from '../../data/memoryRepository';
-import { block, session } from '../../data/repository.contract';
+import { block, item, session } from '../../data/repository.contract';
 import { EMPTY_RESULTS } from '../../engine/diagnostic';
 import type { SessionPlan } from '../../engine/planner';
+import { LOGIC_EXERCISE_IDS, PATTERN_IDS, SET_SIZE, type LogicExerciseId } from '../../engine/types';
 import { findForbidden } from '../../session/wording/glossary';
 import { settleUntil } from '../../testing/domFakes';
 import { createFakePlatform } from '../../testing/fakePlatform';
-import type { ResultsExerciseId } from '../resultsModel';
+import type { PageExerciseId } from '../resultsModel';
 import { renderWithApp } from '../testUtils';
 import Results from './Results';
 import ResultsExercise from './ResultsExercise';
@@ -38,22 +39,35 @@ async function played(repo: MemoryRepository, days: readonly number[], ms = 240)
   }
 }
 
-async function renderResults(repo = new MemoryRepository(), focus?: ResultsExerciseId) {
-  const onOpen = vi.fn<(e: ResultsExerciseId) => void>();
+/** Sets of `exercise` on the given days (logic sessions), `correct` right of a whole set, every task at D_eff `d`. */
+async function setsPlayed(repo: MemoryRepository, exercise: LogicExerciseId, days: readonly number[], correct: number, d = 1000): Promise<void> {
+  for (const [i, n] of days.entries()) {
+    const id = `${exercise}-${String(i)}`;
+    const total = SET_SIZE[exercise];
+    await repo.createSession(session(id, ago(n), { kind: 'logic' }));
+    const items = Array.from({ length: total }, (_, k) =>
+      item(`${id}-${String(k)}`, `${id}-b`, ago(n - 0.002), { family: PATTERN_IDS[exercise][0], correct: k < correct, answer: 0, given: null, dEff: d, timeLimitMs: 30_000, timeMs: 9_000 }),
+    );
+    await repo.addBlock(block(`${id}-b`, id, ago(n), { module: exercise, summaryJson: JSON.stringify({ correct, total }) }), [], items);
+  }
+}
+
+async function renderResults(repo = new MemoryRepository(), focus?: PageExerciseId) {
+  const onOpen = vi.fn<(e: PageExerciseId) => void>();
   renderWithApp(<Results onOpen={onOpen} {...(focus === undefined ? {} : { focus })} />, createFakePlatform({ repo }), repo);
   await settleUntil(() => shownScreen() === 'results', 'Results');
   return { repo, onOpen };
 }
 
 describe('Results (spec §7.11; mockup frame 8)', () => {
-  it('sections 3–5 and the folded «Подробнее»; the words pass the glossary lint', async () => {
+  it('sections 2–5 and the folded «Подробнее»; the words pass the glossary lint', async () => {
     const repo = new MemoryRepository();
     await played(repo, [3, 1]);
     await repo.createSession(session('c1', ago(10), { kind: 'diagnostic' }));
     await repo.addDiagnostic({ id: 'd1', sessionId: 'c1', number: 1, at: ago(10), resultsJson: JSON.stringify({ ...EMPTY_RESULTS, memorySpan: 7 }) });
     await renderResults(repo);
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
-    expect(headings).toEqual(['Реакция и внимание', 'Память', 'Проверки']);
+    expect(headings).toEqual(['Счёт и логика', 'Реакция и внимание', 'Память', 'Проверки']);
     const reaction = screen.getByRole('region', { name: 'Реакция и внимание' });
     const rows = within(reaction).getAllByRole('button');
     expect(rows).toHaveLength(9);
@@ -74,7 +88,37 @@ describe('Results (spec §7.11; mockup frame 8)', () => {
   it('no check yet: no section «Проверки»', async () => {
     await renderResults();
     expect(screen.queryByRole('region', { name: 'Проверки' })).toBeNull();
-    expect(screen.getAllByRole('button', { name: /ещё не тренировал/u })).toHaveLength(10);
+    expect(screen.getAllByRole('button', { name: /ещё не тренировал/u })).toHaveLength(19);
+  });
+
+  it('«Счёт и логика»: nine rows «упражнение · обычно верно · сложность» under their column heads (mockup frame 8)', async () => {
+    const repo = new MemoryRepository();
+    await setsPlayed(repo, 'mental', [12, 9, 5, 2], 18);
+    await setsPlayed(repo, 'words', [3], 12);
+    await renderResults(repo);
+    const logic = screen.getByRole('region', { name: 'Счёт и логика' });
+    expect([...logic.querySelectorAll('.row.is-head span')].map((el) => el.textContent)).toEqual(['', 'обычно верно', 'сложность']);
+    const rows = within(logic).getAllByRole('button');
+    expect(rows.map((r) => r.getAttribute('data-exercise'))).toEqual([...LOGIC_EXERCISE_IDS]);
+    const cells = (r: HTMLElement): string[] => [...r.querySelectorAll('span')].map((el) => el.textContent);
+    expect(cells(rows[0] as HTMLElement)).toEqual(['Устный счёт', '18 из 20', 'растёт']);
+    expect(rows[0]?.querySelector('.num')?.textContent).toBe('18 из 20');
+    expect(rows[0]?.getAttribute('aria-label')).toBe('Устный счёт: обычно верно 18 из 20, сложность растёт');
+    expect(cells(rows[5] as HTMLElement)).toEqual(['Слова', '12 из 16', 'мало данных']);
+    expect(cells(rows[1] as HTMLElement)).toEqual(['Счёт на бумаге', 'ещё не тренировал', '']);
+    expect(rows[1]?.getAttribute('aria-label')).toBe('Счёт на бумаге: ещё не тренировал');
+    expect(findForbidden(logic.textContent)).toEqual([]);
+  });
+
+  it('a row of «Счёт и логика» opens its page; back from it, the focus is on that row', async () => {
+    const { onOpen } = await renderResults();
+    fireEvent.click(screen.getByRole('button', { name: 'Проценты и дроби: ещё не тренировал' }));
+    expect(onOpen).toHaveBeenCalledWith('percent');
+  });
+
+  it('back from the page of an exercise of «Счёт и логика», the focus is on its row', async () => {
+    await renderResults(new MemoryRepository(), 'details');
+    expect(document.activeElement?.getAttribute('data-exercise')).toBe('details');
   });
 
   it('a row opens the page of its exercise (a click, or Enter on the focused row, which is a button)', async () => {
@@ -104,19 +148,44 @@ describe('Results (spec §7.11; mockup frame 8)', () => {
     expect(document.querySelectorAll('[data-screen]')).toHaveLength(1);
   });
 
-  it('a check opens «Подробнее», where the old «Прогресс» shows the checks', async () => {
+  it('a check opens «Подробнее» scrolled to the checks of the old «Прогресс», once they are drawn; the focus on «Подробнее»', async () => {
     const repo = new MemoryRepository();
     await repo.createSession(session('c1', ago(10), { kind: 'diagnostic' }));
     await repo.addDiagnostic({ id: 'd1', sessionId: 'c1', number: 1, at: ago(10), resultsJson: JSON.stringify(EMPTY_RESULTS) });
     await renderResults(repo);
-    // jsdom has no scrolling.
-    const scroll = vi.fn();
+    // jsdom has no scrolling: the element scrolled into view is recorded.
+    const scrolled: Element[] = [];
+    const scroll = vi.fn(function (this: Element) {
+      scrolled.push(this);
+    });
     Element.prototype.scrollIntoView = scroll;
     fireEvent.click(within(screen.getByRole('region', { name: 'Проверки' })).getByRole('button'));
     expect((document.querySelector('details') as HTMLDetailsElement).open).toBe(true);
+    expect(document.activeElement?.tagName).toBe('SUMMARY');
+    // The old page loads first: nothing scrolls to its top in the meantime.
+    expect(scroll).not.toHaveBeenCalled();
+    const checks = await screen.findByRole('region', { name: 'Контрольные диагностики' });
+    await settleUntil(() => scroll.mock.calls.length > 0, 'the scroll to the checks');
+    expect(scrolled).toEqual([checks]);
     expect(scroll).toHaveBeenCalledWith({ block: 'start' });
     expect(document.activeElement?.tagName).toBe('SUMMARY');
-    expect(await screen.findByRole('region', { name: 'Прогресс' })).toBeTruthy();
+  });
+
+  it('a second check row, with the old page already drawn, scrolls to its checks at once', async () => {
+    const repo = new MemoryRepository();
+    for (const n of [1, 2]) {
+      await repo.createSession(session(`c${String(n)}`, ago(30 - 14 * n), { kind: 'diagnostic' }));
+      await repo.addDiagnostic({ id: `d${String(n)}`, sessionId: `c${String(n)}`, number: n, at: ago(30 - 14 * n), resultsJson: JSON.stringify(EMPTY_RESULTS) });
+    }
+    await renderResults(repo);
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const [second, first] = within(screen.getByRole('region', { name: 'Проверки' })).getAllByRole('button');
+    fireEvent.click(second as HTMLElement);
+    await screen.findByRole('region', { name: 'Контрольные диагностики' });
+    await settleUntil(() => scroll.mock.calls.length > 0, 'the first scroll');
+    fireEvent.click(first as HTMLElement);
+    expect(scroll).toHaveBeenCalledTimes(2);
   });
 
   it('Escape on the section does nothing', async () => {
@@ -128,7 +197,7 @@ describe('Results (spec §7.11; mockup frame 8)', () => {
 });
 
 describe('ResultsExercise (spec §7.11, «Страница упражнения»; §8.1 Esc)', () => {
-  async function renderPage(repo: MemoryRepository, exercise: ResultsExerciseId = 'pzmr') {
+  async function renderPage(repo: MemoryRepository, exercise: PageExerciseId = 'pzmr') {
     const handlers = { onBack: vi.fn<() => void>(), onStart: vi.fn<(plan: SessionPlan) => void>() };
     renderWithApp(<ResultsExercise exercise={exercise} {...handlers} />, createFakePlatform({ repo }), repo);
     await settleUntil(() => shownScreen() === 'results-exercise', 'the exercise page');
@@ -148,6 +217,34 @@ describe('ResultsExercise (spec §7.11, «Страница упражнения�
     expect(screen.getByText(exact(new RegExp(`^Лучший: 240${NB}мс \\(\\d+ [а-я]+\\)$`, 'u')))).toBeTruthy();
     const train = screen.getByRole('button', { name: 'Тренировать отдельно (Enter)' });
     expect(train.getAttribute('data-action')).toBe('primary');
+  });
+
+  it('an exercise of «Счёт и логика»: the rating after each set as a line without numbers, its caption, «Обычно верно», «Лучший набор»', async () => {
+    const repo = new MemoryRepository();
+    await setsPlayed(repo, 'percent', [20, 12, 6, 2], 8, 1200);
+    const handlers = await renderPage(repo, 'percent');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Проценты и дроби');
+    const chart = screen.getByRole('img');
+    expect(chart.getAttribute('aria-label')).toMatch(new RegExp(`^Сложность заданий после каждого из 4${NB}наборов, с \\d+ [а-я]+ по \\d+ [а-я]+\\.$`, 'u'));
+    expect(chart.querySelectorAll('circle')).toHaveLength(4);
+    // A rating is never a number on screen: the only texts of the chart are the days of its two ends.
+    const texts = [...chart.querySelectorAll('text')].map((t) => t.textContent);
+    expect(texts).toHaveLength(2);
+    for (const t of texts) expect(t).toMatch(/^\d{1,2} [а-я]+$/u);
+    expect(chart.querySelector('title')).toBeNull();
+    expect(screen.getByText('Чем выше линия, тем сложнее задания, которые ты решаешь.')).toBeTruthy();
+    expect(screen.getByText('Обычно верно: 8 из 10')).toBeTruthy();
+    expect(screen.getByText(/^Лучший набор: 8 из 10 \(\d+ [а-я]+\)$/u)).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(handlers.onStart.mock.calls[0]?.[0]).toMatchObject({ kind: 'free', segments: [{ module: 'percent', purpose: 'logic', items: 10 }] });
+  });
+
+  it('an exercise of «Счёт и логика» with one set: the line instead of the chart', async () => {
+    const repo = new MemoryRepository();
+    await setsPlayed(repo, 'words', [2], 13);
+    await renderPage(repo, 'words');
+    expect(screen.getByText('График появится после двух тренировок.')).toBeTruthy();
+    expect(document.querySelector('svg[role="img"]')).toBeNull();
   });
 
   it('fewer than two points: the line instead of the chart', async () => {

@@ -3,12 +3,12 @@ import type { KeyKind, VerdictId } from '../../engine/verdict';
 import { dated, dayMonth, timeText } from './result';
 
 /**
- * The words of «Результаты» (spec §7.11): the rows of «Реакция и внимание» and «Память», the exercise page, the rows of
- * the checks. The numbers come rounded as the card shows them (resultsModel takes them from the same functions); this
- * file only writes them. A number keeps its unit on its line (noBreakUnits).
+ * The words of «Результаты» (spec §7.11): the rows of «Счёт и логика», «Реакция и внимание» and «Память», the exercise
+ * page, the rows of the checks. The numbers come rounded as the card shows them (resultsModel takes them from the same
+ * functions); this file only writes them. A number keeps its unit on its line (noBreakUnits).
  */
 
-/** The kinds of the rows of sections 3 and 4; the sets of «Счёт и логика» come with task I3. */
+/** The kinds of the rows of sections 3 and 4; the sets of section 2 have their own words below. */
 export type RowKind = Exclude<KeyKind, 'set_correct'>;
 
 const ms = (n: number): string => `${ruInt(n)} мс`;
@@ -66,6 +66,9 @@ export const RESULTS_EMPTY = {
 
 /** The fixed words of the page and of the exercise page. */
 export const RESULTS_TEXT = {
+  logic: 'Счёт и логика',
+  usualRight: 'обычно верно',
+  difficulty: 'сложность',
   reaction: 'Реакция и внимание',
   memory: 'Память',
   checks: 'Проверки',
@@ -93,6 +96,53 @@ export function usualLine(kind: RowKind, value: number): string {
 /** «Лучший: 218 мс (12 ноября)»; «(сегодня)» on the day of `today`, the year of another year. */
 export function bestLine(kind: RowKind, value: number, at: string, today: Date): string {
   return noBreakUnits(`Лучший: ${PAGE_TEXT[kind](value)}${dated(at, today)}`);
+}
+
+// ---------- «Счёт и логика» (section 2 and its page) ----------
+
+/** «18 из 20»: «обычно» of the sets now (§7.2) out of the tasks of a set. */
+export function usualSetText(right: number, of: number): string {
+  return `${ruInt(right)} из ${ruInt(of)}`;
+}
+
+/** The word about the difficulty of a row (§7.11): by the rating now against two weeks ago. */
+export type DifficultyWord = 'few' | 'up' | 'down' | 'same';
+const DIFFICULTY_WORDS: Readonly<Record<DifficultyWord, string>> = { few: 'мало данных', up: 'растёт', down: 'снижается', same: 'без изменений' };
+
+export function difficultyWord(w: DifficultyWord): string {
+  return DIFFICULTY_WORDS[w];
+}
+
+/** Under the chart of the rating: what its height means — the rating itself is never a number on screen (U-R37). */
+export const RATING_CHART_NOTE = 'Чем выше линия, тем сложнее задания, которые ты решаешь.';
+
+/** What a screen reader says for the chart of the rating: «Сложность заданий после каждого из 9 наборов, с 9 октября по 27 ноября.» */
+export function ratingChartLabel(sets: number, from: string, to: string): string {
+  return `Сложность заданий после каждого из ${ruInt(sets)}${NBSP}${plural(sets, 'набора', 'наборов', 'наборов')}, с ${from} по ${to}.`;
+}
+
+/** The day of a point of the chart: «27 ноября», with the year when it is another one than `today`'s. */
+export function chartDay(iso: string, today: Date): string {
+  const d = new Date(iso);
+  const year = d.getFullYear() === today.getFullYear() ? '' : ` ${String(d.getFullYear())}`;
+  return `${dayMonth(d)}${year}`;
+}
+
+/** «Обычно верно: 18 из 20». */
+export function usualSetLine(right: number, of: number): string {
+  return `Обычно верно: ${usualSetText(right, of)}`;
+}
+
+/** «Лучший набор: 20 из 20 (19 октября)»; «(сегодня)» on the day of `today`, the year of another year. */
+export function bestSetLine(right: number, of: number, at: string, today: Date): string {
+  return `Лучший набор: ${usualSetText(right, of)}${dated(at, today)}`;
+}
+
+/** The name a screen reader says for a row of section 2: «Устный счёт: обычно верно 18 из 20, сложность растёт». */
+export function logicRowLabel(r: { title: string; usual: string; word: string | null }): string {
+  if (r.word === null) return `${r.title}: ${r.usual}`;
+  const usual = /\d/u.test(r.usual) ? `${RESULTS_TEXT.usualRight} ${r.usual}` : r.usual;
+  return `${r.title}: ${usual}, ${RESULTS_TEXT.difficulty} ${r.word}`;
 }
 
 /** «Проверка 2 · 13 ноября»; the number alone when the date cannot be read. */

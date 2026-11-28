@@ -6,11 +6,11 @@ import { useApp } from '../AppContext';
 import LineChart from '../charts/LineChart';
 import { logEvent } from '../errorLog';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
-import { loadExercisePage, type ExercisePageModel, type ResultsExerciseId } from '../resultsModel';
+import { loadExercisePage, type ExercisePageModel, type PageExerciseId, type RatingChart } from '../resultsModel';
 import { dataAction, dataScreen } from '../screenIds';
 
 export interface ResultsExerciseProps {
-  exercise: ResultsExerciseId;
+  exercise: PageExerciseId;
   /** «Назад» and Esc: back to «Результаты» (§8.1). */
   onBack: () => void;
   /** «Тренировать отдельно»: the free training of the exercise. */
@@ -20,6 +20,44 @@ export interface ResultsExerciseProps {
 type Page = ExercisePageModel & { plan: SessionPlan };
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The drawing of the rating chart, in its viewBox (mockup frame 8, the chart of «Как на тесте»: 300 × 132). */
+const RW = 400;
+const RH = 132;
+const PAD_X = 16;
+const PAD_TOP = 14;
+const PAD_BOTTOM = 34;
+
+/**
+ * The rating after each set (spec §7.11): a line with a dot per set and the days of its two ends, without an axis or a
+ * number — a rating is never shown as one (U-R37). The lowest point sits at the bottom of the plot, the highest at the
+ * top; a flat line runs through its middle. The caption under it says what the height means.
+ */
+function RatingLine({ chart }: { chart: RatingChart }) {
+  const lo = Math.min(...chart.points);
+  const hi = Math.max(...chart.points);
+  const plotH = RH - PAD_TOP - PAD_BOTTOM;
+  const x = (i: number): number => PAD_X + (i * (RW - 2 * PAD_X)) / (chart.points.length - 1);
+  const y = (v: number): number => (hi === lo ? PAD_TOP + plotH / 2 : PAD_TOP + ((hi - v) / (hi - lo)) * plotH);
+  const dots = chart.points.map((v, i) => ({ cx: x(i), cy: y(v) }));
+  return (
+    <figure className="rating-chart">
+      <svg viewBox={`0 0 ${String(RW)} ${String(RH)}`} role="img" aria-label={chart.label}>
+        <polyline className="ch-line" points={dots.map((d) => `${d.cx.toFixed(1)},${d.cy.toFixed(1)}`).join(' ')} />
+        {dots.map((d, i) => (
+          <circle key={i} className="ch-dot" cx={d.cx} cy={d.cy} r={5} />
+        ))}
+        <text x={PAD_X - 8} y={RH - 6}>
+          {chart.from}
+        </text>
+        <text x={RW - PAD_X + 8} y={RH - 6} textAnchor="end">
+          {chart.to}
+        </text>
+      </svg>
+      <figcaption>{chart.caption}</figcaption>
+    </figure>
+  );
+}
 
 /**
  * The page of an exercise (spec §7.11, «Страница упражнения»; `data-screen="results-exercise"`): the name, «На отборе
@@ -85,7 +123,7 @@ export default function ResultsExercise({ exercise, onBack, onStart }: ResultsEx
   }
   if (page === null) return <p {...dataScreen('loading')}>{RESULTS_TEXT.loading}</p>;
 
-  const { chart } = page;
+  const { chart, ratingChart } = page;
   return (
     <div className="results-page results-exercise" data-exercise={exercise} {...dataScreen('results-exercise')}>
       {back}
@@ -94,7 +132,9 @@ export default function ResultsExercise({ exercise, onBack, onStart }: ResultsEx
         {aliasLine(page.alias)}
       </p>
       <div className="card ex-chart">
-        {chart === null ? (
+        {ratingChart !== null ? (
+          <RatingLine chart={ratingChart} />
+        ) : chart === null ? (
           <p className="chart-note">{page.chartNote}</p>
         ) : (
           <LineChart series={chart.series} yLabel={chart.yLabel} lowerIsBetter={chart.lowerIsBetter} domain={chart.domain} whole={chart.whole} />

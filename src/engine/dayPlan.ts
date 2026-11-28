@@ -1,4 +1,4 @@
-import { daysBetween, localDayNumber } from './dates';
+import { daysBetween, localDayNumber, signedDaysBetween } from './dates';
 import type { ExerciseState } from './deriveLogic';
 import { planDiagnostic } from './diagnostic';
 import type { PhaseId, PhaseInfo } from './phases';
@@ -14,7 +14,19 @@ import {
   type SessionPlan,
 } from './planner';
 import { deriveSeed, hashString } from './rng';
-import type { BlockFlag, BlockModuleId, ExerciseId, LayoutId, LogicExerciseId, ModuleId, SessionKind } from './types';
+import { median } from './stats';
+import {
+  NUMERIC_EXERCISES,
+  SET_SIZE,
+  VERBAL_EXERCISES,
+  type BlockFlag,
+  type BlockModuleId,
+  type ExerciseId,
+  type LayoutId,
+  type LogicExerciseId,
+  type ModuleId,
+  type SessionKind,
+} from './types';
 
 /**
  * The plan of the day (spec §6.1, §6.6): the two cards of «Сегодня», each planned from the history before today, minus
@@ -33,9 +45,8 @@ export interface DayPart {
   /** Что перечислить на карточке, по порядку. */
   exercises: ReadonlyArray<ExerciseId | 'mock' | 'check'>;
 }
-/** `logic` is null until task I3 plans the card «Счёт и логика». */
 export interface DayPlan {
-  logic: DayPart | null;
+  logic: DayPart;
   reaction: DayPart;
   /** Какую карточку запускает Enter; null — обе сделаны. */
   next: PartId | null;
@@ -55,7 +66,9 @@ export interface DayBlock {
   items: number;
 }
 export interface LogicDayInput {
+  /** By the history before today. */
   states: Record<LogicExerciseId, ExerciseState>;
+  /** The durations of the sets before today, in time order, per exercise (setMinutes). */
   setDurationsMs: Readonly<Partial<Record<LogicExerciseId, readonly number[]>>>;
 }
 export interface MockDayInput {
@@ -88,9 +101,8 @@ export interface DayInput {
   layout: { primary: LayoutId; rotation: boolean; trainingDay: number };
   /** startedAt of the long series stored in the sessions before today, in time order. */
   testFormatRuns: readonly string[];
-  /** null until task I3. */
-  logic: LogicDayInput | null;
-  /** null until task I5b. */
+  logic: LogicDayInput;
+  /** null until task I5b: no «Как на тесте» is due. */
   mock: MockDayInput | null;
 }
 
@@ -204,13 +216,152 @@ export function planMock(startedMocks: number): SessionPlan {
   return { kind: 'mock', seed: hashString(`mock:${String(startedMocks + 1)}`), segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0 }] };
 }
 
-/** The first card not done, «Счёт и логика» first; null when every card is done. */
-function nextOf(parts: readonly (DayPart | null)[]): PartId | null {
-  return parts.find((p) => p !== null && p.state !== 'done')?.part ?? null;
+/** «Как на тесте» on the card: «около 20 минут» (§6.5, §8.2). */
+export const MOCK_MINUTES = 20;
+
+/** The rating the exercises of «Счёт и логика» aim at (§6.2): below it an exercise is weak. */
+export const LOGIC_GOAL_RATING = 1400;
+/** The staleness of logicPriority stops at this many days; an exercise without a set counts as this stale. */
+const STALE_DAYS = 8;
+/** The weakness is (LOGIC_GOAL_RATING − R) / WEAKNESS_SPAN, between 0 and 1. */
+const WEAKNESS_SPAN = 400;
+
+/** min(дней с последнего набора, 8)/2 + clamp((1400 − R)/400, 0, 1); упражнение без наборов считается не тренированным 8 дней. */
+export function logicPriority(s: ExerciseState, todayIso: string): number {
+  const days = s.lastTrainedAt === null ? STALE_DAYS : Math.min(daysBetween(s.lastTrainedAt, todayIso), STALE_DAYS);
+  const weakness = Math.min(1, Math.max(0, (LOGIC_GOAL_RATING - s.rating) / WEAKNESS_SPAN));
+  return days / 2 + weakness;
 }
 
-/** The two cards of the day and the one Enter starts (§6.6). Until task I3 the card «Счёт и логика» is null. */
+/** Calendar days since the last set, without the cap of logicPriority: the tie-break of §6.2; no set — the longest. */
+function sinceLast(s: ExerciseState, todayIso: string): number {
+  return s.lastTrainedAt === null ? Number.POSITIVE_INFINITY : daysBetween(s.lastTrainedAt, todayIso);
+}
+
+/**
+ * The first `n` exercises of `pool` by logicPriority; on a tie the one not trained longer, then the order of the list
+ * (§6.2). Two exercises without a set are equally long untrained (Infinity − Infinity is NaN: the next key decides).
+ */
+function pick(pool: readonly LogicExerciseId[], states: Record<LogicExerciseId, ExerciseState>, todayIso: string, n: number): LogicExerciseId[] {
+  return pool
+    .map((e, order) => ({ e, order, priority: logicPriority(states[e], todayIso), since: sinceLast(states[e], todayIso) }))
+    .sort((a, b) => b.priority - a.priority || b.since - a.since || a.order - b.order)
+    .slice(0, n)
+    .map((x) => x.e);
+}
+
+/** A set segment of «Счёт и логика» (§6.2): `items` tasks of one exercise, a fixed volume, no time budget. */
+type SetSegment = Segment & { module: LogicExerciseId; items: number };
+
+const setSegment = (exercise: LogicExerciseId, items: number): SetSegment => ({ module: exercise, purpose: 'logic', budgetMs: 0, items });
+
+/**
+ * The sets of the card (§6.2): «Устный счёт» → the first numeric exercise → the verbal one → the second numeric one; in
+ * the taper one numeric exercise; on the test day «Устный счёт» only. Each with SET_SIZE of its exercise.
+ */
+function cardSets(states: Record<LogicExerciseId, ExerciseState>, todayIso: string, phase: PhaseInfo): SetSegment[] {
+  if (phase.daysToTest === 0) return [setSegment('mental', SET_SIZE.mental)];
+  const numeric = pick(NUMERIC_EXERCISES, states, todayIso, phase.phase === 'taper' ? 1 : 2);
+  const verbal = pick(VERBAL_EXERCISES, states, todayIso, 1);
+  return ['mental' as const, ...numeric.slice(0, 1), ...verbal, ...numeric.slice(1)].map((e) => setSegment(e, SET_SIZE[e]));
+}
+
+const logicPlan = (seed: number, phase: PhaseInfo, segments: Segment[]): SessionPlan => ({ kind: 'logic', seed, phase: phase.phase, segments });
+
+/**
+ * The plan of the card «Счёт и логика» (§6.2): a pure function of the exercise states before today (so the card does
+ * not change during the day), the day, the seed of the day and its phase. A `logic` session that stores its phase.
+ */
+export function planLogic(i: { states: Record<LogicExerciseId, ExerciseState>; today: string; seed: number; phase: PhaseInfo }): SessionPlan {
+  return logicPlan(i.seed, i.phase, cardSets(i.states, i.today, i.phase));
+}
+
+/** «Минут (оценка)» of a set (§2.1): the default until the user's own durations say more. */
+export const SET_MINUTES: Readonly<Record<LogicExerciseId, number>> = {
+  mental: 3,
+  written: 6,
+  percent: 5,
+  problems: 6,
+  numseries: 4,
+  words: 3,
+  proverbs: 4,
+  inference: 4,
+  details: 3,
+};
+/** From the third set of an exercise on, its estimate is from history (§2.1): two durations are behind. */
+const OWN_ESTIMATE_FROM = 2;
+/** The median of at most this many last durations. */
+const OWN_ESTIMATE_OF = 5;
+
+/**
+ * The minutes of a set of `exercise` (§2.1): SET_MINUTES until two sets are behind; then the median of the last five
+ * durations at most (from the block's start to the time its tasks were stored, in time order), rounded up to a minute.
+ * A duration that cannot be one (not a number, zero or negative: a clock moved back) is left out.
+ */
+export function setMinutes(exercise: LogicExerciseId, durationsMs: readonly number[]): number {
+  const known = durationsMs.filter((d) => Number.isFinite(d) && d > 0);
+  if (known.length < OWN_ESTIMATE_FROM) return SET_MINUTES[exercise];
+  return Math.ceil(median(known.slice(-OWN_ESTIMATE_OF)) / MS_PER_MIN);
+}
+
+/**
+ * The minutes of the card (§6.2): each set its estimate plus a minute (its rule and its result), rounded to whole
+ * minutes; a set with part of its tasks left its share of the estimate.
+ */
+function setsMinutes(segments: readonly SetSegment[], durations: LogicDayInput['setDurationsMs']): number {
+  const total = segments.reduce((sum, s) => sum + (setMinutes(s.module, durations[s.module] ?? []) * s.items) / SET_SIZE[s.module] + 1, 0);
+  return Math.round(total);
+}
+
+/**
+ * The card «Счёт и логика» (§6.2, §5.7, §6.6). A set session or a test finished today does it, and the card is what was
+ * done. Otherwise it is «Как на тесте» when the test is due (isMockDue; never without its input, until task I5b) — the
+ * plan of the next test started (an abandoned one is never played again, and a test has no «started»: it starts again) —
+ * and the sets if not: planLogic over the exercise states before today with the seed of the day, minus what a `logic`
+ * session stored today (a set with all its tasks leaves the plan, one with fewer stays with the rest). Nothing left:
+ * done; a block stored: started, and the rest gets the seed of a continued card.
+ */
+function planLogicCard(i: DayInput): DayPart {
+  const today = localDayNumber(i.today);
+  const sessions = i.todaySessions.filter((s) => localDayNumber(s.startedAt) === today);
+  const finished = sessions.filter((s) => s.endedAt !== null && (s.kind === 'logic' || s.kind === 'mock')).at(-1);
+  const daysToTest = i.testDate === null ? null : signedDaysBetween(i.today, i.testDate);
+  const due = i.mock !== null && isMockDue({ today: i.today, lastMockAt: i.mock.lastMockAt, logicDays: i.mock.logicDays, daysToTest, postponedOn: i.mock.postponedOn });
+  if (finished === undefined ? due : finished.kind === 'mock') {
+    const card: DayPart = { part: 'logic', mode: 'mock', plan: planMock(i.mock?.startedMocks ?? 0), state: 'todo', minutes: MOCK_MINUTES, exercises: ['mock'] };
+    return finished === undefined ? card : done(card);
+  }
+
+  const logic = new Set(sessions.filter((s) => s.kind === 'logic').map((s) => s.id));
+  const blocks = i.todayBlocks.filter((b) => logic.has(b.sessionId));
+  const stored = (e: LogicExerciseId): number => blocks.reduce((n, b) => (b.module === e ? n + b.items : n), 0);
+  const sets = cardSets(i.logic.states, i.today, i.phase);
+  const left = sets.flatMap((s) => {
+    const rest = s.items - stored(s.module);
+    return rest > 0 ? [setSegment(s.module, rest)] : [];
+  });
+  const isDone = finished !== undefined || left.length === 0;
+  const started = !isDone && blocks.length > 0;
+  const seed = hashString(`${i.today}:logic:${String(i.sessionsBefore)}`);
+  const card: DayPart = {
+    part: 'logic',
+    mode: 'sets',
+    plan: logicPlan(started ? deriveSeed(seed, `resume:${String(sessions.length)}`) : seed, i.phase, left),
+    state: started ? 'started' : 'todo',
+    minutes: setsMinutes(left, i.logic.setDurationsMs),
+    exercises: left.map((s) => s.module),
+  };
+  return isDone ? done(card) : card;
+}
+
+/** The first card not done, «Счёт и логика» first; null when both are done. */
+function nextOf(parts: readonly DayPart[]): PartId | null {
+  return parts.find((p) => p.state !== 'done')?.part ?? null;
+}
+
+/** The two cards of the day and the one Enter starts (§6.6). */
 export function planDay(i: DayInput): DayPlan {
+  const logic = planLogicCard(i);
   const reaction = planReaction(i);
-  return { logic: null, reaction, next: nextOf([null, reaction]) };
+  return { logic, reaction, next: nextOf([logic, reaction]) };
 }

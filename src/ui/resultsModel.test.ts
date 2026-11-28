@@ -1,15 +1,17 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { logicDeriveInput } from '../data/export';
 import { MemoryRepository } from '../data/memoryRepository';
-import { block, session } from '../data/repository.contract';
-import type { BlockRow, DiagnosticRow, SessionRow } from '../data/rows';
+import { block, item, session } from '../data/repository.contract';
+import type { BlockRow, DiagnosticRow, LogicItemRow, SessionRow } from '../data/rows';
+import { deriveExerciseStates } from '../engine/deriveLogic';
 import { EMPTY_RESULTS } from '../engine/diagnostic';
-import type { BlockFlag, ModuleId, SessionKind } from '../engine/types';
+import { LOGIC_EXERCISE_IDS, PATTERN_IDS, SET_SIZE, type BlockFlag, type LogicExerciseId, type ModuleId, type SessionKind } from '../engine/types';
 import { shownValue, type KeyKind } from '../engine/verdict';
 import { EXERCISES } from '../modules/registry';
 import { buildResultHistory, exerciseOutcome } from '../session/resultModel';
 import { resultCard } from '../session/wording/result';
-import { loadExercisePage, loadResultsModel, REACTION_ROWS, resultsModel, exercisePage, type ResultsExerciseId, type ResultsRow } from './resultsModel';
+import { loadExercisePage, loadResultsModel, logicPage, REACTION_ROWS, resultsModel, exercisePage, type LogicRow, type ResultsExerciseId, type ResultsRow } from './resultsModel';
 
 const NB = ' ';
 const DAY_MS = 86_400_000;
@@ -74,7 +76,7 @@ const line = (r: ResultsRow): string => [r.title, r.now, r.then, r.word].filter(
 
 const model = (plays: readonly Play[], diagnostics: DiagnosticRow[] = []): ReturnType<typeof resultsModel> => {
   const h = history(plays);
-  return resultsModel(h.blocks, h.sessions, diagnostics, NOW);
+  return resultsModel(h.blocks, h.sessions, diagnostics, NOW, []);
 };
 
 describe('«Реакция и внимание» and «Память» (spec §7.11, sections 3 and 4)', () => {
@@ -85,7 +87,7 @@ describe('«Реакция и внимание» and «Память» (spec §7.
     expect(m.reaction.map((r) => r.title)).toEqual(REACTION_ROWS.map((e) => EXERCISES[e].title));
     for (const r of [...m.reaction, m.memory.row]) expect(r).toMatchObject({ now: 'ещё не тренировал', then: null, word: null });
     expect(m.memory.row.title).toBe('Память');
-    expect(m).toMatchObject({ mock: null, logic: null, checks: [] });
+    expect(m).toMatchObject({ mock: null, checks: [] });
     expect(m.memory.spanLine).toBeNull();
   });
 
@@ -170,7 +172,7 @@ describe('Review Focus 2: «обычно сейчас» is the number after «о
   it('for every exercise, after a month of results', () => {
     const plays: Play[] = exercises.flatMap((e) => Array.from({ length: 12 }, (_, i) => [1 + i * 3, e, value(e, i)] as const));
     const h = history(plays);
-    const m = resultsModel(h.blocks, h.sessions, [], NOW);
+    const m = resultsModel(h.blocks, h.sessions, [], NOW, []);
     const past = buildResultHistory(h.blocks, h.sessions);
     for (const e of exercises) {
       // The card of the same exercise played now, in the variant of its last result.
@@ -207,7 +209,7 @@ describe('a long history: 180 days of two sessions', () => {
       }
     }
     const started = performance.now();
-    const m = resultsModel(blocks, sessions, [], NOW);
+    const m = resultsModel(blocks, sessions, [], NOW, []);
     expect(performance.now() - started).toBeLessThan(3000);
     const usualAt = (e: ResultsExerciseId, at: number): number => {
       const xs = (values.get(e) ?? []).filter((x) => x.at < at && x.at >= at - 60 * DAY_MS).slice(-8).map((x) => x.v).sort((a, b) => a - b);
@@ -267,7 +269,7 @@ describe('the exercise page (spec §7.11, «Страница упражнени�
   it('«Обычно» is the number of the row of «Результаты»', () => {
     const h = history([...recent('memory', 85), [20, 'memory', 80]]);
     expect(exercisePage('memory', h.blocks, h.sessions, NOW).usualLine).toBe(`Обычно: 85${NB}%`);
-    expect(rowOf(resultsModel(h.blocks, h.sessions, [], NOW), 'memory').now).toBe(`запоминаешь 85${NB}%`);
+    expect(rowOf(resultsModel(h.blocks, h.sessions, [], NOW, []), 'memory').now).toBe(`запоминаешь 85${NB}%`);
   });
 
   it('fewer than two points: no chart, «График появится после двух тренировок.»; nothing played: no lines', () => {
@@ -308,5 +310,203 @@ describe('the loaders read the repository', () => {
     expect(p.title).toBe('Поиск чисел');
     expect(p.plan.kind).toBe('free');
     expect(p.plan.segments.map((s) => s.module)).toEqual<ModuleId[]>(['schulte']);
+  });
+});
+
+interface SetPlay {
+  days: number;
+  exercise: LogicExerciseId;
+  correct: number;
+  /** The tasks of the set; SET_SIZE of the exercise without it. */
+  total?: number;
+  /** D_eff of every task (the rating moves against it). */
+  d?: number;
+  kind?: SessionKind;
+}
+
+/** One session per set, as the controller stores a set: one block, its tasks a few minutes after its start. */
+function setHistory(plays: readonly SetPlay[]): { blocks: BlockRow[]; sessions: SessionRow[]; items: LogicItemRow[] } {
+  const blocks: BlockRow[] = [];
+  const sessions: SessionRow[] = [];
+  const items: LogicItemRow[] = [];
+  plays.forEach((p, i) => {
+    const id = `L${String(i)}-${p.exercise}`;
+    const total = p.total ?? SET_SIZE[p.exercise];
+    sessions.push(session(id, ago(p.days, i), { kind: p.kind ?? 'logic' }));
+    blocks.push(block(`${id}-b`, id, ago(p.days, i), { module: p.exercise, lBefore: 0, lAfter: 0, summaryJson: JSON.stringify({ correct: p.correct, total }) }));
+    for (let k = 0; k < total; k++) {
+      items.push(
+        item(`${id}-${String(k)}`, `${id}-b`, ago(p.days, i + 3), {
+          family: PATTERN_IDS[p.exercise][0],
+          correct: k < p.correct,
+          answer: 0,
+          given: null,
+          dEff: p.d ?? 1000,
+          timeLimitMs: 30_000,
+          timeMs: 10_000,
+        }),
+      );
+    }
+  });
+  return { blocks, sessions, items };
+}
+
+const logicModel = (plays: readonly SetPlay[]): ReturnType<typeof resultsModel> => {
+  const h = setHistory(plays);
+  return resultsModel(h.blocks, h.sessions, [], NOW, h.items);
+};
+const logicRow = (m: ReturnType<typeof resultsModel>, e: LogicExerciseId): LogicRow => m.logic.find((r) => r.exercise === e) as LogicRow;
+const logicLine = (r: LogicRow): string => [r.title, r.usual, r.word].filter((x) => x !== null).join(' · ');
+
+/** The rating of `exercise` after the sets of `h` started at or before `until` (deriveExerciseStates, the cache's rule). */
+function ratingUntil(h: ReturnType<typeof setHistory>, exercise: LogicExerciseId, until: number): number {
+  const blocks = h.blocks.filter((b) => Date.parse(b.startedAt) <= until);
+  const input = logicDeriveInput(h.sessions, blocks, h.items);
+  return deriveExerciseStates(input.items, input.sets)[exercise].rating;
+}
+
+describe('«Счёт и логика» (spec §7.11, section 2; mockup frame 8)', () => {
+  it('nine rows in the order of the catalogue; no set yet: «ещё не тренировал», no word', () => {
+    const m = logicModel([]);
+    expect(m.logic.map((r) => r.exercise)).toEqual([...LOGIC_EXERCISE_IDS]);
+    expect(m.logic.map((r) => r.title)).toEqual(LOGIC_EXERCISE_IDS.map((e) => EXERCISES[e].title));
+    for (const r of m.logic) expect(r).toMatchObject({ usual: 'ещё не тренировал', word: null });
+  });
+
+  it('the example of §7.11: «Устный счёт · 18 из 20 · растёт»', () => {
+    // Four sets before two weeks ago at an easier D, four since at a harder one: the tasks got harder, 18 of 20 right.
+    const plays = [30, 26, 22, 18, 13, 9, 5, 2].map((days): SetPlay => ({ days, exercise: 'mental', correct: 18, d: days >= 14 ? 900 : 1300 }));
+    expect(logicLine(logicRow(logicModel(plays), 'mental'))).toBe('Устный счёт · 18 из 20 · растёт');
+  });
+
+  it('easier tasks now: «снижается»; «обычно верно» is the median share of the last sets times the size of a set', () => {
+    const plays = [25, 20, 16].map((days): SetPlay => ({ days, exercise: 'words', correct: 12, d: 1000 }));
+    plays.push(...[12, 6, 3].map((days): SetPlay => ({ days, exercise: 'words', correct: 4, d: 600 })));
+    expect(logicLine(logicRow(logicModel(plays), 'words'))).toBe('Слова · 8 из 16 · снижается');
+  });
+
+  it('tasks as hard as before: «без изменений»; a set of fewer tasks (an Esc) counts by its share', () => {
+    const plays = [28, 21, 15, 10, 5].map((days, i): SetPlay => ({ days, exercise: 'percent', correct: i % 2 === 0 ? 7 : 8, d: 809 }));
+    plays.push({ days: 1, exercise: 'percent', correct: 3, total: 4, d: 809 });
+    const h = setHistory(plays);
+    const diff = ratingUntil(h, 'percent', NOW.getTime()) - ratingUntil(h, 'percent', NOW.getTime() - 14 * DAY_MS);
+    expect(Math.abs(diff)).toBeLessThan(40);
+    expect(logicLine(logicRow(logicModel(plays), 'percent'))).toBe('Проценты и дроби · 7 из 10 · без изменений');
+  });
+
+  it('«мало данных»: fewer than four sets, or the first one less than seven days ago', () => {
+    const three = [20, 12, 4].map((days): SetPlay => ({ days, exercise: 'proverbs', correct: 12, d: 1500 }));
+    expect(logicRow(logicModel(three), 'proverbs')).toMatchObject({ usual: '12 из 12', word: 'мало данных' });
+    const young = [6, 5, 3, 2, 1].map((days): SetPlay => ({ days, exercise: 'inference', correct: 12, d: 1500 }));
+    expect(logicRow(logicModel(young), 'inference').word).toBe('мало данных');
+    // Seven days ago, four sets: enough.
+    const week = [7, 5, 3, 1].map((days): SetPlay => ({ days, exercise: 'inference', correct: 12, d: 1500 }));
+    expect(logicRow(logicModel(week), 'inference').word).toBe('растёт');
+  });
+
+  it('an exercise younger than two weeks compares with the rating after its first set', () => {
+    const plays = [10, 7, 4, 1].map((days): SetPlay => ({ days, exercise: 'details', correct: 8, d: 1300 }));
+    const h = setHistory(plays);
+    const first = Date.parse(h.blocks[0]?.startedAt ?? '');
+    expect(ratingUntil(h, 'details', NOW.getTime()) - ratingUntil(h, 'details', first)).toBeGreaterThanOrEqual(40);
+    // Two weeks ago there was no set yet: that rating (R0) would say more than the first set does.
+    expect(logicRow(logicModel(plays), 'details').word).toBe('растёт');
+  });
+
+  it('sets only longer ago than the 60 days of «обычно»: «давно не тренировал»; the word still by the table', () => {
+    const plays = [90, 85, 80, 75].map((days): SetPlay => ({ days, exercise: 'written', correct: 5 }));
+    expect(logicRow(logicModel(plays), 'written')).toEqual({ exercise: 'written', title: 'Счёт на бумаге', usual: 'давно не тренировал', word: 'без изменений' });
+  });
+
+  it('number series of a 0.3.0 training are its history; a test («Как на тесте») is none', () => {
+    const plays: SetPlay[] = [{ days: 3, exercise: 'numseries', correct: 7, kind: 'training' }, { days: 2, exercise: 'problems', correct: 6, kind: 'mock' }];
+    const m = logicModel(plays);
+    expect(logicRow(m, 'numseries').usual).toBe('7 из 10');
+    expect(logicRow(m, 'problems').usual).toBe('ещё не тренировал');
+  });
+
+  it('the word follows the rating now against two weeks ago (or after the first set), by the table (property)', () => {
+    const playArb = fc.record({ days: fc.integer({ min: 1, max: 70 }), correct: fc.integer({ min: 0, max: 8 }), d: fc.integer({ min: 600, max: 1600 }) });
+    fc.assert(
+      fc.property(fc.array(playArb, { maxLength: 9 }), (raw) => {
+        const plays = [...raw].sort((a, b) => b.days - a.days).map((p): SetPlay => ({ ...p, exercise: 'problems' }));
+        const h = setHistory(plays);
+        const word = logicRow(resultsModel(h.blocks, h.sessions, [], NOW, h.items), 'problems').word;
+        const first = Math.min(...h.blocks.map((b) => Date.parse(b.startedAt)));
+        const then = Math.max(NOW.getTime() - 14 * DAY_MS, first);
+        const diff = ratingUntil(h, 'problems', NOW.getTime()) - ratingUntil(h, 'problems', then);
+        const expected =
+          plays.length === 0
+            ? null
+            : plays.length < 4 || NOW.getTime() - first < 7 * DAY_MS
+              ? 'мало данных'
+              : diff >= 40
+                ? 'растёт'
+                : diff <= -40
+                  ? 'снижается'
+                  : 'без изменений';
+        expect(word).toBe(expected);
+      }),
+      { numRuns: 1000 },
+    );
+  });
+
+  it('Review Focus 2: «обычно верно» is the number after «обычно» on the card of a set built now', () => {
+    for (const exercise of LOGIC_EXERCISE_IDS) {
+      const n = SET_SIZE[exercise];
+      const plays = [9, 6, 4, 2, 1].map((days, i): SetPlay => ({ days, exercise, correct: Math.max(0, n - 1 - (i % 3)) }));
+      const h = setHistory(plays);
+      const now = block(`now-${exercise}`, `now-${exercise}`, NOW.toISOString(), { module: exercise, summaryJson: JSON.stringify({ correct: Math.floor(n / 2), total: n }) });
+      const card = resultCard(exerciseOutcome({ blocks: [now], items: [], history: buildResultHistory(h.blocks, h.sessions), now: NOW }), NOW);
+      const usual = /· обычно (\d+)$/u.exec(card.keyLine ?? '')?.[1];
+      expect(usual, exercise).toBeDefined();
+      expect(logicRow(resultsModel(h.blocks, h.sessions, [], NOW, h.items), exercise).usual, exercise).toBe(`${String(usual)} из ${String(n)}`);
+    }
+  });
+});
+
+describe('the page of an exercise of «Счёт и логика» (spec §7.11)', () => {
+  /** Ten sets of «Устный счёт», the first one 70 days ago (out of the chart, in the rating). */
+  const TEN = [70, 50, 40, 30, 22, 15, 10, 6, 3, 1].map((days, i): SetPlay => ({ days, exercise: 'mental', correct: [12, 16, 20, 17, 18, 20, 18, 19, 18, 18][i] ?? 0, d: 900 + 40 * i }));
+
+  it('the rating after each set over 60 days, no numbers; its caption; «Обычно верно», «Лучший набор»', () => {
+    const h = setHistory(TEN);
+    const p = logicPage('mental', h.blocks, h.sessions, h.items, NOW);
+    expect(p).toMatchObject({ exercise: 'mental', title: 'Устный счёт', alias: EXERCISES.mental.alias, chart: null, chartNote: null });
+    const starts = h.blocks.map((b) => Date.parse(b.startedAt));
+    expect(p.ratingChart?.points).toEqual(starts.slice(1).map((t) => ratingUntil(h, 'mental', t)));
+    expect(p.ratingChart).toMatchObject({ caption: 'Чем выше линия, тем сложнее задания, которые ты решаешь.', from: '9 октября', to: '27 ноября' });
+    expect(p.ratingChart?.label).toBe(`Сложность заданий после каждого из 9${NB}наборов, с 9 октября по 27 ноября.`);
+    expect(p.usualLine).toBe('Обычно верно: 18 из 20');
+    // The best share ever, the earliest of equal ones.
+    expect(p.bestLine).toBe('Лучший набор: 20 из 20 (19 октября)');
+  });
+
+  it('fewer than two sets in 60 days: no chart, «График появится после двух тренировок.»; nothing played: no lines', () => {
+    const h = setHistory([{ days: 80, exercise: 'words', correct: 10 }, { days: 2, exercise: 'words', correct: 13 }]);
+    expect(logicPage('words', h.blocks, h.sessions, h.items, NOW)).toMatchObject({
+      ratingChart: null,
+      chartNote: 'График появится после двух тренировок.',
+      usualLine: 'Обычно верно: 13 из 16',
+      bestLine: 'Лучший набор: 13 из 16 (26 ноября)',
+    });
+    expect(logicPage('details', [], [], [], NOW)).toMatchObject({ chart: null, ratingChart: null, chartNote: 'График появится после двух тренировок.', usualLine: null, bestLine: null });
+  });
+
+  it('the page of a reaction exercise has no rating chart', () => {
+    const h = history([[3, 'pzmr', 240], [1, 'pzmr', 250]]);
+    expect(exercisePage('pzmr', h.blocks, h.sessions, NOW).ratingChart).toBeNull();
+  });
+
+  it('loadExercisePage: the free set of the exercise for «Тренировать отдельно»', async () => {
+    const repo = new MemoryRepository();
+    const h = setHistory([{ days: 3, exercise: 'percent', correct: 7 }, { days: 1, exercise: 'percent', correct: 8 }]);
+    for (const s of h.sessions) await repo.createSession(s);
+    for (const b of h.blocks) await repo.addBlock(b, [], h.items.filter((i) => i.blockId === b.id));
+    const p = await loadExercisePage(repo, 'percent', NOW);
+    expect(p).toMatchObject({ title: 'Проценты и дроби', usualLine: 'Обычно верно: 8 из 10' });
+    expect(p.ratingChart?.points).toHaveLength(2);
+    expect(p.plan).toMatchObject({ kind: 'free', segments: [{ module: 'percent', purpose: 'logic', budgetMs: 0, items: 10 }] });
+    expect((await loadResultsModel(repo, NOW)).logic.find((r) => r.exercise === 'percent')?.usual).toBe('8 из 10');
   });
 });

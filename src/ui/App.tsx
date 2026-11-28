@@ -11,7 +11,7 @@ import Exercises from './screens/Exercises';
 import Home from './screens/Home';
 import Results from './screens/Results';
 import ResultsExercise from './screens/ResultsExercise';
-import type { ResultsExerciseId } from './resultsModel';
+import type { PageExerciseId } from './resultsModel';
 import Session from './screens/Session';
 import Settings, { type Theme } from './screens/Settings';
 import TopBar, { type Section } from './TopBar';
@@ -22,8 +22,8 @@ import TopBar, { type Section } from './TopBar';
  */
 type Route =
   | { screen: 'home' }
-  | { screen: 'results'; focus?: ResultsExerciseId }
-  | { screen: 'results-exercise'; exercise: ResultsExerciseId }
+  | { screen: 'results'; focus?: PageExerciseId }
+  | { screen: 'results-exercise'; exercise: PageExerciseId }
   | { screen: 'exercises' }
   | { screen: 'settings' }
   | { screen: 'session'; plan: SessionPlan; from: 'home' | 'exercises'; otherCard?: PartId | null };
