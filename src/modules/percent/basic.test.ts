@@ -117,14 +117,23 @@ const OF_P: readonly (readonly string[])[] = [
   ['120', '125', '150', '250'],
 ];
 
-/** L-R42: 25 %, 50 %, 75 % and stage 3 go through the share. */
+/** L-R42: 25 %, 50 %, 75 % and stage 3 go through the share; above 100 % a rest of 25, 50 or 75 % too. */
 const OF_SHARE = ['25', '50', '75'];
+
+/** The terms of a chain «{head}{v} + {v × k} − … = …» must all be named values; `mustUse` must be among them. */
+function namedTerms(chain: string, head: string, named: ReadonlySet<string>, mustUse: string | undefined): void {
+  need(chain.startsWith(head), () => `the chain «${chain}» does not start with «${head}»`);
+  const used = (chain.slice(head.length).split(' = ')[0] ?? '').split(/ [+−] /).map((term) => /^(\S+)(?: × \d+)?$/.exec(term)?.[1]);
+  need(used.every((v) => v !== undefined && named.has(v)), () => `a part of «${chain}» is named on no line above it`);
+  need(mustUse === undefined || used.includes(mustUse), () => `the line of ${String(mustUse)} is not used by «${chain}»`);
+}
 
 /**
  * L-R42 (I1): the solution names every part its chain uses. Through the share: one line «{p} % — это {дробь} числа:
  * …». Otherwise «10 % — десятая часть: …» first; 10 % alone stops there; a lone 5 % or 1 % comes from 10 % in its chain;
  * else at most one line «5 % — половина от 10 %: …» or «1 % — десятая часть от 10 %: …», used by the chain, and every
- * term of the chain («v» or «v × k») is N, 10 % or the part of that line.
+ * term of the chain («v» or «v × k») is N, 10 % or the part of that line. Above 100 % a rest of 25, 50 or 75 % has its
+ * share line instead, and the chain is N (or N × k) plus that part.
  */
 function namesEveryPart(item: TaskItem, stage: number, percent: string, N: number): void {
   const lines = item.solution.slice(0, -1);
@@ -136,10 +145,20 @@ function namesEveryPart(item: TaskItem, stage: number, percent: string, N: numbe
     need(lines.length === 1 && lineAt(0) === want, () => `not through the share: «${lines.join(' / ')}», not «${want}»`);
     return;
   }
+  const head = `${percent} % от ${ru(N)} = `;
+  // Above 100 %: a rest of 25, 50 or 75 % is named on a share line, and the chain adds it to the whole N or k · N.
+  const rest = String(Number(percent) % 100);
+  if (Number(percent) > 100 && OF_SHARE.includes(rest)) {
+    const f = share(rest);
+    const part = ruDec(fMul(f, frac(N)));
+    const want = `${rest} % — это ${String(f.n)}/${String(f.d)} числа: ${ru(N)} : ${String(f.d)}${f.n === 1n ? '' : ` × ${String(f.n)}`} = ${part}.`;
+    need(lines.length === 2 && lineAt(0) === want, () => `the rest above 100 % not through the share: «${lines.join(' / ')}», not «${want}»`);
+    namedTerms(lineAt(1), head, new Set([ru(N), part]), part);
+    return;
+  }
   const x = fDiv(frac(N), frac(10));
   const first = `10 % — десятая часть: ${ru(N)} : 10 = ${ruDec(x)}.`;
   need(lineAt(0) === first, () => `the first line «${lineAt(0)}», not «${first}»`);
-  const head = `${percent} % от ${ru(N)} = `;
   if (percent === '10') {
     need(lines.length === 1, () => `10 % has more lines: «${lines.join(' / ')}»`);
     return;
@@ -156,12 +175,7 @@ function namesEveryPart(item: TaskItem, stage: number, percent: string, N: numbe
   const middle = lines.slice(1, -1);
   need(middle.length <= 1 && middle.every((l) => parts.has(l)), () => `the lines between «${lines.join(' / ')}»`);
   const part = middle.length === 1 ? parts.get(lineAt(1)) : undefined;
-  const chain = lineAt(lines.length - 1);
-  need(chain.startsWith(head), () => `the chain «${chain}» does not start with «${head}»`);
-  const used = (chain.slice(head.length).split(' = ')[0] ?? '').split(/ [+−] /).map((term) => /^(\S+)(?: × \d+)?$/.exec(term)?.[1]);
-  const named = new Set([ru(N), ruDec(x), ...(part === undefined ? [] : [part])]);
-  need(used.every((v) => v !== undefined && named.has(v)), () => `a part of «${chain}» is named on no line above it`);
-  need(part === undefined || used.includes(part), () => `the line of ${String(part)} is not used by «${chain}»`);
+  namedTerms(lineAt(lines.length - 1), head, new Set([ru(N), ruDec(x), ...(part === undefined ? [] : [part])]), part);
 }
 
 /** The N of stage and p by the table: N = unit · m. */
@@ -496,8 +510,9 @@ const PINS: readonly Pin[] = [
   pin('p_of', 3, 1150, 4, 1150, 40, 'Найди 13 % от 250.', '32,5', ['10 % — десятая часть: 250 : 10 = 25.', '1 % — десятая часть от 10 %: 25 : 10 = 2,5.', '13 % от 250 = 25 + 2,5 × 3 = 25 + 7,5 = 32,5.', 'Ответ: 32,5.']),
   pin('p_of', 2, 1150, 4, 1150, 40, 'Найди 18 % от 400.', '72', ['10 % — десятая часть: 400 : 10 = 40.', '1 % — десятая часть от 10 %: 40 : 10 = 4.', '18 % от 400 = 40 × 2 − 4 × 2 = 80 − 8 = 72.', 'Ответ: 72.']),
   pin('p_of', 5, 1100, 5, 1100, 30, 'Найди 120 % от 740.', '888', ['10 % — десятая часть: 740 : 10 = 74.', '120 % от 740 = 740 + 74 × 2 = 740 + 148 = 888.', 'Ответ: 888.']),
-  pin('p_of', 15, 1100, 5, 1100, 30, 'Найди 125 % от 180.', '225', ['10 % — десятая часть: 180 : 10 = 18.', '5 % — половина от 10 %: 18 : 2 = 9.', '125 % от 180 = 180 + 18 × 2 + 9 = 180 + 36 + 9 = 225.', 'Ответ: 225.']),
-  pin('p_of', 2, 1100, 5, 1100, 30, 'Найди 250 % от 340.', '850', ['10 % — десятая часть: 340 : 10 = 34.', '250 % от 340 = 340 × 2 + 34 × 5 = 680 + 170 = 850.', 'Ответ: 850.']),
+  pin('p_of', 15, 1100, 5, 1100, 30, 'Найди 125 % от 180.', '225', ['25 % — это 1/4 числа: 180 : 4 = 45.', '125 % от 180 = 180 + 45 = 225.', 'Ответ: 225.']),
+  pin('p_of', 9, 1100, 5, 1100, 30, 'Найди 150 % от 220.', '330', ['50 % — это 1/2 числа: 220 : 2 = 110.', '150 % от 220 = 220 + 110 = 330.', 'Ответ: 330.']),
+  pin('p_of', 2, 1100, 5, 1100, 30, 'Найди 250 % от 340.', '850', ['50 % — это 1/2 числа: 340 : 2 = 170.', '250 % от 340 = 340 × 2 + 170 = 680 + 170 = 850.', 'Ответ: 850.']),
 
   pin('p_whole', 3, 1100, 0, 1100, 30, 'Найди число, 25 % которого равны 125.', '500', ['25 % — это 1/4 числа.', 'Если 1/4 числа — 125, то всё число — 125 × 4 = 500.', 'Ответ: 500.']),
   pin('p_whole', 3, 1200, 1, 1200, 40, 'Найди число, 40 % которого равны 104.', '260', ['40 % — это 2/5 числа.', 'Если 2/5 числа — 104, то всё число — 104 × 5 : 2 = 260.', 'Ответ: 260.']),

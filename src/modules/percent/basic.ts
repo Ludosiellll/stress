@@ -150,31 +150,8 @@ function partsOf(p: number, N: Rational, stage: number): Part[] {
 const joined = (parts: readonly Part[], text: (part: Part) => string): string =>
   parts.map((part, i) => (i === 0 ? text(part) : `${part.minus ? '−' : '+'} ${text(part)}`)).join(' ');
 
-/**
- * «10 % — десятая часть: 340 : 10 = 34.», then «{p} % от {N} = {разложение} = {ответ}.» (L-R34: the chain starts
- * with «p % от N», so that it is an equality). L-R42: every part the chain uses is named above it — 10 % on the first
- * line, 5 % or 1 % on a line of its own (stage 4 uses 1 %, a p ending in 5 uses 5 %; never both); a lone 5 % or 1 %
- * shows how it comes from 10 % in the chain itself («34 : 2»); 10 % needs no second line.
- */
-function decomposition(p: number, N: number, answer: Rational, stage: number): string[] {
-  const x = ratDiv(rat(N), rat(10));
-  const first = `10 % — десятая часть: ${show(N)} : 10 = ${show(x)}.`;
-  if (p === 10) return [first];
-  const head = `${String(p)} % от ${show(N)} = `;
-  if (p === 5 || p === 1) return [first, `${head}${show(x)} : ${p === 5 ? '2' : '10'} = ${show(answer)}.`];
-  const part =
-    stage === STAGE_ONES
-      ? [`1 % — десятая часть от 10 %: ${show(x)} : 10 = ${show(ratDiv(x, rat(10)))}.`]
-      : p % 10 === 5
-        ? [`5 % — половина от 10 %: ${show(x)} : 2 = ${show(ratDiv(x, rat(2)))}.`]
-        : [];
-  const parts = partsOf(p, rat(N), stage);
-  const expression = joined(parts, (part) => part.text);
-  const values = joined(parts, (part) => show(part.value));
-  // A single product, or a sum of bare parts, needs no line of values.
-  const middle = parts.length === 1 || values === expression ? '' : ` = ${values}`;
-  return [first, ...part, `${head}${expression}${middle} = ${show(answer)}.`];
-}
+/** A half, a quarter and three quarters are found as a share, not from 10 % (L-R42), also beyond the whole. */
+const SHARE_PERCENTS: readonly string[] = ['25', '50', '75'];
 
 /** Stage 3, and 25 %, 50 %, 75 % (L-R42): «50 % — это 1/2 числа: 40 : 2 = 20.», «37,5 % — это 3/8 числа: 240 : 8 × 3 = 90.» */
 function throughShare(p: Rational, N: number, answer: Rational): string {
@@ -183,8 +160,41 @@ function throughShare(p: Rational, N: number, answer: Rational): string {
   return `${show(p)} % — это ${fraction(f)} числа: ${show(N)} : ${String(f.d)}${by} = ${show(answer)}.`;
 }
 
-/** A half, a quarter and three quarters are found as a share, not from 10 % (L-R42). */
-const SHARE_PERCENTS: readonly string[] = ['25', '50', '75'];
+/** «{p} % от {N} = {разложение} = {ответ}.»: a single product or a sum of bare parts needs no line of values. */
+function chain(head: string, parts: readonly Part[], answer: Rational): string {
+  const expression = joined(parts, (part) => part.text);
+  const values = joined(parts, (part) => show(part.value));
+  const middle = parts.length === 1 || values === expression ? '' : ` = ${values}`;
+  return `${head}${expression}${middle} = ${show(answer)}.`;
+}
+
+/**
+ * «10 % — десятая часть: 340 : 10 = 34.», then «{p} % от {N} = {разложение} = {ответ}.» (L-R34: the chain starts
+ * with «p % от N», so that it is an equality). L-R42: every part the chain uses is named above it — 10 % on the first
+ * line, 5 % or 1 % on a line of its own (stage 4 uses 1 %, a p ending in 5 uses 5 %; never both); a lone 5 % or 1 %
+ * shows how it comes from 10 % in the chain itself («34 : 2»); 10 % needs no second line. Above 100 % a rest of 25, 50
+ * or 75 % goes through the share instead: «50 % — это 1/2 числа: 220 : 2 = 110.», «150 % от 220 = 220 + 110 = 330.»
+ */
+function decomposition(p: number, N: number, answer: Rational, stage: number): string[] {
+  const head = `${String(p)} % от ${show(N)} = `;
+  const rest = p % 100;
+  if (p > 100 && SHARE_PERCENTS.includes(String(rest))) {
+    const part = percentOf(rat(rest), rat(N));
+    const parts = [times(rat(N), Math.floor(p / 100)), times(part, 1)];
+    return [throughShare(rat(rest), N, part), chain(head, parts, answer)];
+  }
+  const x = ratDiv(rat(N), rat(10));
+  const first = `10 % — десятая часть: ${show(N)} : 10 = ${show(x)}.`;
+  if (p === 10) return [first];
+  if (p === 5 || p === 1) return [first, `${head}${show(x)} : ${p === 5 ? '2' : '10'} = ${show(answer)}.`];
+  const part =
+    stage === STAGE_ONES
+      ? [`1 % — десятая часть от 10 %: ${show(x)} : 10 = ${show(ratDiv(x, rat(10)))}.`]
+      : p % 10 === 5
+        ? [`5 % — половина от 10 %: ${show(x)} : 2 = ${show(ratDiv(x, rat(2)))}.`]
+        : [];
+  return [first, ...part, chain(head, partsOf(p, rat(N), stage), answer)];
+}
 
 function ofBuild(rng: Rng, targetD: number): TaskDraft {
   const row = pickStage(OF_ROWS, targetD, rng);
