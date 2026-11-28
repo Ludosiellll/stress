@@ -127,6 +127,37 @@ function twoText(p: Params): string {
   }
 }
 
+/** A sentence ends with one mark, also after «руб.». */
+const dot = (s: string): string => (s.endsWith('.') ? s : `${s}.`);
+
+/**
+ * The solution of §2.10 as L-R49 words it, read back from params: all of the smaller kind, the subtraction, one swap,
+ * and the last division named by what it counts. The kit skips the first two lines (words inside a side).
+ */
+function twoSolution(p: Params, x: number): string[] {
+  const [stage, wrap, n, a, b] = [num(p, 'stage'), num(p, 'wrap'), num(p, 'n'), num(p, 'a'), num(p, 'b')];
+  const total = stage === 0 ? num(p, 'S') : num(p, 'W');
+  const rub = (v: number): string => `${ru(v)} руб.`;
+  const words: Readonly<Record<string, readonly [string, (v: number) => string, string]>> = {
+    '0:0': [`по ${rub(a)}`, rub, 'Пятирублёвых монет'],
+    '0:1': [`по ${ru(a)} кг`, (v) => `${ru(v)} кг`, `Пакетов по ${ru(b)} кг`],
+    '0:2': [`по ${ru(a)} л`, (v) => `${ru(v)} л`, 'Пятилитровых бутылок'],
+    '1:0': ['малыми', (v) => cnt(v, CAN), 'Больших ящиков'],
+    '1:1': [`по ${rub(a)}`, rub, 'Дорогих билетов'],
+    '1:2': ['двухместными', (v) => cnt(v, PLACE), 'Четырёхместных лодок'],
+  };
+  const w = words[`${String(stage)}:${String(wrap)}`];
+  if (w === undefined) throw new Error(`stage ${String(stage)}, wrap ${String(wrap)}`);
+  const [all, amount, what] = w;
+  const missing = total - a * n;
+  return [
+    `Если бы все ${ru(n)} были ${all}, вышло бы ${dot(amount(a * n))}`,
+    `Не хватает ${ru(total)} − ${ru(a * n)} = ${dot(amount(missing))} Каждая замена добавляет ${dot(amount(b - a))}`,
+    `${what}: ${ru(missing)} : ${ru(b - a)} = ${ru(x)}.`,
+    `Ответ: ${ru(x)}.`,
+  ];
+}
+
 /** The number of the bigger kind when n things of two kinds, a and b each, make the total. */
 const bigger = (total: number) => (p: Params): Frac => fDiv(fSub(frac(total), fMul(frac(num(p, 'a')), frac(num(p, 'n')))), frac(num(p, 'b') - num(p, 'a')));
 
@@ -158,6 +189,8 @@ const TWOCOND: PatternChecks = {
     let splits = 0;
     for (let y = 0; y <= n; y++) if (a * (n - y) + b * y === total) splits += 1;
     need(splits === 1, () => `${String(splits)} splits give the total`);
+    const want = twoSolution(p, x);
+    need(item.solution.length === want.length && item.solution.every((line, i) => line === want[i]), () => `solution «${item.solution.join(' / ')}», not «${want.join(' / ')}»`);
     countedAnswer(item);
     text(item, twoText(p));
   },
@@ -173,6 +206,7 @@ const TWOCOND: PatternChecks = {
     'stage 1, two of the bigger kind': (item) => item.params['stage'] === 1 && intAnswer(item) === 2,
     'stage 1, all but two of the bigger kind': (item) => item.params['stage'] === 1 && intAnswer(item) === num(item.params, 'n') - 2,
     'stage 1, n = 40': (item) => item.params['stage'] === 1 && item.params['n'] === 40,
+    'a count ending in 1 («31 ящик», «21 лодка»)': (item) => item.params['stage'] === 1 && num(item.params, 'n') % 10 === 1,
   },
 };
 
@@ -216,6 +250,27 @@ function pieceText(p: Params): string {
 /** The whole part of a positive fraction. */
 const floorOf = (f: Frac): Frac => frac(f.n / f.d);
 const fLess = (a: Frac, b: Frac): boolean => a.n * b.d < b.n * a.d;
+const PIECE: Noun = { one: 'кусок', few: 'куска', many: 'кусков' };
+
+/**
+ * The solution of stage 2 (L-R49), read back from params: the task's L divided, the quotient a mixed number in lowest
+ * terms, then the q pieces and the remainder derived from it. The kit skips the third line (words inside a side).
+ */
+function wholeSolution(p: Params, q: number): string[] {
+  const [wrap, L, w, k, n] = [num(p, 'wrap'), num(p, 'L'), num(p, 'w'), num(p, 'k'), num(p, 'n')];
+  const top = w * n + k;
+  const used = (q * top) / n;
+  const r = L - used;
+  const g = gcd(r * n, top);
+  const juice = wrap === 1;
+  const [into, noun, unit, less] = juice ? ['В', BOTTLE, 'л', 'меньше бутылки'] : ['На', PIECE, 'м', 'меньше куска'];
+  return [
+    `${String(w)} ${String(k)}/${String(n)} = ${String(top)}/${String(n)}.`,
+    `${ru(L)} : ${String(top)}/${String(n)} = ${ru(L)} × ${String(n)}/${String(top)} = ${String(q)} ${String((r * n) / g)}/${String(top / g)}.`,
+    `${into} ${cnt(q, noun)} уходит ${String(q)} × ${String(top)}/${String(n)} = ${ru(used)} ${unit}, остаток ${ru(L)} − ${ru(used)} = ${String(r)} ${unit} — ${less}.`,
+    `Ответ: ${String(q)}.`,
+  ];
+}
 
 const PERITEM: PatternChecks = {
   stages: PIECE_D.map((target, stage) => ({ stage, target })),
@@ -247,14 +302,22 @@ const PERITEM: PatternChecks = {
       const r = L - whole;
       if (stage === 1) need(r === 0, () => `stage 1: L ${String(L)} is not ${String(whole)}`);
       else need(r > 0 && fLess(frac(r), mixedOf(p)), () => `stage 2: the remainder ${String(r)} is not in (0; m)`);
+      // L-R49: juice is bottled by 1,5 and 2,5 l only.
+      need(wrap !== 1 || (n === 2 && k === 1 && (w === 1 || w === 2)), () => `juice in bottles of ${String(w)} ${String(k)}/${String(n)} l`);
+      if (stage === 2) {
+        const want = wholeSolution(p, q);
+        need(item.solution.length === want.length && item.solution.every((line, i) => line === want[i]), () => `solution «${item.solution.join(' / ')}», not «${want.join(' / ')}»`);
+      }
     }
     countedAnswer(item);
     text(item, pieceText(p));
   },
   difficulty: (p) => row(PIECE_D, num(p, 'stage')),
   limitMs: (p) => row(PIECE_T, num(p, 'stage')) * SECOND,
-  // Bars from a board, bottles of juice, pieces of braid (§2.10).
+  // A cable, bottles of juice, a roll of braid (§2.10, L-R43).
   wraps: 3,
+  // «На 64 куска», «В 10 бутылок» in the remainder line of stage 2.
+  nouns: [PIECE, BOTTLE],
   mustSee: {
     'stage 0, m = 0,4': (item) => item.params['m'] === 0.4,
     'stage 0, m = 2,5': (item) => item.params['m'] === 2.5,
@@ -264,6 +327,9 @@ const PERITEM: PatternChecks = {
     'stage 2, w = 4': (item) => item.params['stage'] === 2 && item.params['w'] === 4,
     'a cable longer than 100 m (the braid stops there)': (item) => item.params['wrap'] === 0 && num(item.params, 'L') > 100,
     'a roll of braid of 90 m or more': (item) => item.params['wrap'] === 2 && num(item.params, 'L') >= 90,
+    'the longest cable, 390 m or more': (item) => num(item.params, 'L') >= 390,
+    'juice in bottles of 2 1/2 l at stage 2': (item) => item.params['stage'] === 2 && item.params['wrap'] === 1 && item.params['w'] === 2,
+    'juice in bottles of 1 1/2 l at stage 1': (item) => item.params['stage'] === 1 && item.params['wrap'] === 1 && item.params['w'] === 1,
   },
 };
 
@@ -341,21 +407,21 @@ const pin = (id: TaskPatternId, seed: number, target: number, stage: number, wra
 ];
 
 const PINS: readonly Pin[] = [
-  pin('t_twocond', 5, 1400, 0, 0, 1400, 90, 'В копилке 14 монет по 2 и по 5 руб. на сумму 58 руб. Сколько в ней пятирублёвых монет?', '10', ['Если бы все 14 были по 2 руб., вышло бы 28 руб.', 'Не хватает 30 руб. Каждая замена добавляет 3 руб.', '30 : 3 = 10.', 'Ответ: 10.']),
-  pin('t_twocond', 1, 1400, 0, 1, 1400, 90, 'На полке в магазине 6 пакетов муки по 2 и по 5 кг, всего 18 кг. Сколько там пакетов по 5 кг?', '2', ['Если бы все 6 были по 2 кг, вышло бы 12 кг.', 'Не хватает 6 кг. Каждая замена добавляет 3 кг.', '6 : 3 = 2.', 'Ответ: 2.']),
-  pin('t_twocond', 2, 1400, 0, 2, 1400, 90, 'В лагерь привезли 9 бутылок воды по 2 и по 5 л, всего 27 л. Сколько привезли пятилитровых бутылок?', '3', ['Если бы все 9 были по 2 л, вышло бы 18 л.', 'Не хватает 9 л. Каждая замена добавляет 3 л.', '9 : 3 = 3.', 'Ответ: 3.']),
-  pin('t_twocond', 5, 1500, 1, 0, 1500, 120, 'На складе 31 ящик двух видов: в малый помещается 15 банок, в большой — 24. Всего в ящиках 654 банки. Сколько на складе больших ящиков?', '21', ['Если бы все 31 были малыми, вышло бы 465 банок.', 'Не хватает 189 банок. Каждая замена добавляет 9 банок.', '189 : 9 = 21.', 'Ответ: 21.']),
-  pin('t_twocond', 1, 1500, 1, 1, 1500, 120, 'Продали 16 билетов по 50 и по 80 руб. на 1100 руб. Сколько продали дорогих билетов?', '10', ['Если бы все 16 были по 50 руб., вышло бы 800 руб.', 'Не хватает 300 руб. Каждая замена добавляет 30 руб.', '300 : 30 = 10.', 'Ответ: 10.']),
-  pin('t_twocond', 2, 1500, 1, 2, 1500, 120, 'У причала 19 лодок: двухместные и четырёхместные, всего 66 мест. Сколько четырёхместных лодок?', '14', ['Если бы все 19 были двухместными, вышло бы 38 мест.', 'Не хватает 28 мест. Каждая замена добавляет 2 места.', '28 : 2 = 14.', 'Ответ: 14.']),
+  pin('t_twocond', 5, 1400, 0, 0, 1400, 90, 'В копилке 14 монет по 2 и по 5 руб. на сумму 58 руб. Сколько в ней пятирублёвых монет?', '10', ['Если бы все 14 были по 2 руб., вышло бы 28 руб.', 'Не хватает 58 − 28 = 30 руб. Каждая замена добавляет 3 руб.', 'Пятирублёвых монет: 30 : 3 = 10.', 'Ответ: 10.']),
+  pin('t_twocond', 1, 1400, 0, 1, 1400, 90, 'На полке в магазине 6 пакетов муки по 2 и по 5 кг, всего 18 кг. Сколько там пакетов по 5 кг?', '2', ['Если бы все 6 были по 2 кг, вышло бы 12 кг.', 'Не хватает 18 − 12 = 6 кг. Каждая замена добавляет 3 кг.', 'Пакетов по 5 кг: 6 : 3 = 2.', 'Ответ: 2.']),
+  pin('t_twocond', 2, 1400, 0, 2, 1400, 90, 'В лагерь привезли 9 бутылок воды по 2 и по 5 л, всего 27 л. Сколько привезли пятилитровых бутылок?', '3', ['Если бы все 9 были по 2 л, вышло бы 18 л.', 'Не хватает 27 − 18 = 9 л. Каждая замена добавляет 3 л.', 'Пятилитровых бутылок: 9 : 3 = 3.', 'Ответ: 3.']),
+  pin('t_twocond', 5, 1500, 1, 0, 1500, 120, 'На складе 31 ящик двух видов: в малый помещается 15 банок, в большой — 24. Всего в ящиках 654 банки. Сколько на складе больших ящиков?', '21', ['Если бы все 31 были малыми, вышло бы 465 банок.', 'Не хватает 654 − 465 = 189 банок. Каждая замена добавляет 9 банок.', 'Больших ящиков: 189 : 9 = 21.', 'Ответ: 21.']),
+  pin('t_twocond', 1, 1500, 1, 1, 1500, 120, 'Продали 16 билетов по 50 и по 80 руб. на 1100 руб. Сколько продали дорогих билетов?', '10', ['Если бы все 16 были по 50 руб., вышло бы 800 руб.', 'Не хватает 1100 − 800 = 300 руб. Каждая замена добавляет 30 руб.', 'Дорогих билетов: 300 : 30 = 10.', 'Ответ: 10.']),
+  pin('t_twocond', 2, 1500, 1, 2, 1500, 120, 'У причала 19 лодок: двухместные и четырёхместные, всего 66 мест. Сколько четырёхместных лодок?', '14', ['Если бы все 19 были двухместными, вышло бы 38 мест.', 'Не хватает 66 − 38 = 28 мест. Каждая замена добавляет 2 места.', 'Четырёхместных лодок: 28 : 2 = 14.', 'Ответ: 14.']),
   pin('t_peritem', 5, 1180, 0, 0, 1180, 60, 'Кабель длиной 75 м разрезали на одинаковые куски по 2,5 м. Сколько кусков получилось?', '30', ['2,5 = 5/2.', '75 : 5/2 = 75 × 2/5 = 30.', 'Ответ: 30.']),
   pin('t_peritem', 4, 1180, 0, 1, 1180, 60, 'В бутылки по 1,5 л разлили 54 л сока. Сколько бутылок наполнили?', '36', ['1,5 = 3/2.', '54 : 3/2 = 54 × 2/3 = 36.', 'Ответ: 36.']),
   pin('t_peritem', 1, 1180, 0, 2, 1180, 60, 'От мотка тесьмы длиной 12 м отрезают куски по 0,4 м. Сколько кусков получится?', '30', ['0,4 = 2/5.', '12 : 2/5 = 12 × 5/2 = 30.', 'Ответ: 30.']),
   pin('t_peritem', 5, 1250, 1, 0, 1250, 75, 'Кабель длиной 232 м разрезали на одинаковые куски по 3 5/8 м. Сколько кусков получилось?', '64', ['3 5/8 = 29/8.', '232 : 29/8 = 232 × 8/29 = 64.', 'Ответ: 64.']),
-  pin('t_peritem', 1, 1250, 1, 1, 1250, 75, 'В бутылки по 3 1/2 л разлили 7 л сока. Сколько бутылок наполнили?', '2', ['3 1/2 = 7/2.', '7 : 7/2 = 7 × 2/7 = 2.', 'Ответ: 2.']),
+  pin('t_peritem', 1, 1250, 1, 1, 1250, 75, 'В бутылки по 1 1/2 л разлили 9 л сока. Сколько бутылок наполнили?', '6', ['1 1/2 = 3/2.', '9 : 3/2 = 9 × 2/3 = 6.', 'Ответ: 6.']),
   pin('t_peritem', 2, 1250, 1, 2, 1250, 75, 'От мотка тесьмы длиной 51 м отрезают куски по 4 1/4 м. Сколько кусков получится?', '12', ['4 1/4 = 17/4.', '51 : 17/4 = 51 × 4/17 = 12.', 'Ответ: 12.']),
-  pin('t_peritem', 5, 1330, 2, 0, 1330, 75, 'Сколько целых кусков по 3 5/8 м выйдет из кабеля длиной 233 м?', '64', ['3 5/8 = 29/8.', '232 : 29/8 = 232 × 8/29 = 64.', 'Остаток 1 м меньше одного куска — он не считается.', 'Ответ: 64.']),
-  pin('t_peritem', 1, 1330, 2, 1, 1330, 75, 'Сколько полных бутылок по 3 1/2 л можно наполнить из 9 л сока?', '2', ['3 1/2 = 7/2.', '7 : 7/2 = 7 × 2/7 = 2.', 'Остаток 2 л меньше одной бутылки — он не считается.', 'Ответ: 2.']),
-  pin('t_peritem', 2, 1330, 2, 2, 1330, 75, 'Сколько целых кусков по 4 1/4 м можно отрезать от мотка тесьмы длиной 52 м?', '12', ['4 1/4 = 17/4.', '51 : 17/4 = 51 × 4/17 = 12.', 'Остаток 1 м меньше одного куска — он не считается.', 'Ответ: 12.']),
+  pin('t_peritem', 5, 1330, 2, 0, 1330, 75, 'Сколько целых кусков по 3 5/8 м выйдет из кабеля длиной 233 м?', '64', ['3 5/8 = 29/8.', '233 : 29/8 = 233 × 8/29 = 64 8/29.', 'На 64 куска уходит 64 × 29/8 = 232 м, остаток 233 − 232 = 1 м — меньше куска.', 'Ответ: 64.']),
+  pin('t_peritem', 1, 1330, 2, 1, 1330, 75, 'Сколько полных бутылок по 1 1/2 л можно наполнить из 10 л сока?', '6', ['1 1/2 = 3/2.', '10 : 3/2 = 10 × 2/3 = 6 2/3.', 'В 6 бутылок уходит 6 × 3/2 = 9 л, остаток 10 − 9 = 1 л — меньше бутылки.', 'Ответ: 6.']),
+  pin('t_peritem', 2, 1330, 2, 2, 1330, 75, 'Сколько целых кусков по 4 1/4 м можно отрезать от мотка тесьмы длиной 52 м?', '12', ['4 1/4 = 17/4.', '52 : 17/4 = 52 × 4/17 = 12 4/17.', 'На 12 кусков уходит 12 × 17/4 = 51 м, остаток 52 − 51 = 1 м — меньше куска.', 'Ответ: 12.']),
 ];
 
 describe('pinned examples: the prompt, the answer and every solution line', () => {
@@ -376,6 +442,17 @@ describe('pinned examples: the prompt, the answer and every solution line', () =
 
 const SEEDS = Array.from({ length: 400 }, (_, i) => i + 1);
 const tasksAt = (id: TaskPatternId, target: number): TaskItem[] => SEEDS.map((seed) => generateTask(id, seed, target));
+
+describe('t_peritem: the wordings of stages 1 and 2 in comparable shares (juice by two bottle sizes, braid up to 100 m)', () => {
+  it.each([1250, 1330])('each wording in 20–45 %% of 400 tasks at targetD %i', (target) => {
+    const wraps = tasksAt('t_peritem', target).map((t) => num(t.params, 'wrap'));
+    for (const wrap of [0, 1, 2]) {
+      const share = wraps.filter((w) => w === wrap).length / wraps.length;
+      expect(share, `wrap ${String(wrap)}`).toBeGreaterThan(0.2);
+      expect(share, `wrap ${String(wrap)}`).toBeLessThan(0.45);
+    }
+  });
+});
 
 describe('every value of a finite table comes up (Р10)', () => {
   it('t_twocond: every pair (a; b) of every wording of stage 1', () => {

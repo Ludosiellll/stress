@@ -179,20 +179,24 @@ const COPRIME_PAIRS: readonly (readonly [number, number])[] = ONE_TO_SEVEN.flatM
   ONE_TO_SEVEN.filter((b) => b !== a && gcd(a, b) === 1).map((b) => [a, b] as const),
 );
 
-const TWO_WORDINGS: readonly ((a: number, b: number, M: number) => string)[] = [
-  (a, b, M) => `В смеси на ${count(a, PART)} песка приходится ${count(b, PART)} цемента. Сколько килограммов цемента в ${show(M)} кг смеси?`,
+/** Stage 2: the text and the label of the last step («Цемента: 4 × 5 = 20 кг.»). */
+const TWO_WORDINGS: readonly { text: (a: number, b: number, M: number) => string; label: string }[] = [
+  { text: (a, b, M) => `В смеси на ${count(a, PART)} песка приходится ${count(b, PART)} цемента. Сколько килограммов цемента в ${show(M)} кг смеси?`, label: 'Цемента' },
   // Mixtures of 12…520 kg (L-R43): feed and an alloy, heavy by nature.
-  (a, b, M) => `Корм для кур готовят так: на ${count(a, PART)} зерна — ${count(b, PART)} отрубей. Сколько килограммов отрубей в ${show(M)} кг такого корма?`,
-  (a, b, M) => `Для сплава берут ${count(a, PART)} меди на ${count(b, PART)} олова. Сколько килограммов олова в ${show(M)} кг сплава?`,
+  {
+    text: (a, b, M) => `Корм для кур готовят так: на ${count(a, PART)} зерна — ${count(b, PART)} отрубей. Сколько килограммов отрубей в ${show(M)} кг такого корма?`,
+    label: 'Отрубей',
+  },
+  { text: (a, b, M) => `Для сплава берут ${count(a, PART)} меди на ${count(b, PART)} олова. Сколько килограммов олова в ${show(M)} кг сплава?`, label: 'Олова' },
 ];
 
 /**
- * Stages 2 and 4: «Всего частей: 7. Одна часть — 84 : 7 = 12 кг.», «12 × 2 = 24 кг.» When the asked share is one part,
- * the first line already gives the answer: no «12 × 1 = 12 кг».
+ * Stages 2 and 4: «Всего частей: 7. Одна часть — 84 : 7 = 12 кг.», then the labelled last step «Цемента: 12 × 2 = 24 кг.»
+ * When the asked share is one part, the first line already gives the answer: no «12 × 1 = 12 кг».
  */
-function byParts(M: number, parts: number, m: number, asked: number, unit: string | null): string[] {
+function byParts(M: number, parts: number, m: number, asked: number, unit: string | null, label: string): string[] {
   const first = `Всего частей: ${String(parts)}. Одна часть — ${show(M)} : ${String(parts)} = ${end(m, unit)}`;
-  return asked === 1 ? [first] : [first, `${show(m)} × ${String(asked)} = ${end(asked * m, unit)}`];
+  return asked === 1 ? [first] : [first, `${label}: ${show(m)} × ${String(asked)} = ${end(asked * m, unit)}`];
 }
 
 /** Stage 2: a parts and b parts in M = (a + b) · m; the second has b · m. */
@@ -201,8 +205,8 @@ function two(rng: Rng): Built {
   const m = rng.int(4, 40);
   const M = (a + b) * m;
   const wrap = rng.int(0, WRAPS - 1);
-  const text = (TWO_WORDINGS[wrap] as (typeof TWO_WORDINGS)[number])(a, b, M);
-  return { text, value: b * m, unit: 'кг', steps: byParts(M, a + b, m, b, 'кг'), params: { kind: 'two', a, b, M, wrap } };
+  const w = TWO_WORDINGS[wrap] as (typeof TWO_WORDINGS)[number];
+  return { text: w.text(a, b, M), value: b * m, unit: 'кг', steps: byParts(M, a + b, m, b, 'кг', w.label), params: { kind: 'two', a, b, M, wrap } };
 }
 
 /** Stage 3: the first has k/n of what the second has. */
@@ -251,36 +255,66 @@ function share(rng: Rng): Built {
   return { text: w.text(L, `${String(k)}/${String(n)}`), value: x * n, unit: w.unit, steps, params: { kind: 'share', k, n, L, wrap } };
 }
 
-/** Stage 4: a < b < c of U[1..6] — the 20 triples, each equally likely. */
+/**
+ * Stage 4: a < b < c of U[1..6] in lowest terms — the 19 triples, each equally likely (L-R49: 2 : 4 : 6 is not drawn;
+ * a ratio in a text is in lowest terms, as at stage 2).
+ */
 const TRIPLES: readonly (readonly [number, number, number])[] = [1, 2, 3, 4, 5, 6].flatMap((a) =>
-  [1, 2, 3, 4, 5, 6].flatMap((b) => [1, 2, 3, 4, 5, 6].filter((c) => a < b && b < c).map((c) => [a, b, c] as const)),
+  [1, 2, 3, 4, 5, 6].flatMap((b) => [1, 2, 3, 4, 5, 6].filter((c) => a < b && b < c && gcd(gcd(a, b), c) === 1).map((c) => [a, b, c] as const)),
 );
 
 /**
  * L-R17: §2.10 «{M} кг {яблок} разложили в три ящика …» starts with a number; L-R43: a box of apples does not hold up to
- * 180 kg, a barrel of honey does. Sums of 12…450 руб. shared by three read as absurd: nuts.
+ * 180 kg, a barrel of honey does — from m = 5 on, so that the lightest barrel holds at least 5 kg (L-R49). Sums of
+ * 12…450 руб. shared by three read as absurd: nuts. The text, the unit, the least m, the labels of the last step.
  */
-const THREE_WORDINGS: readonly { text: (M: number, ratio: string, big: boolean) => string; unit: string | null }[] = [
-  { text: (M, r, big) => `В три бочки разлили ${show(M)} кг мёда в отношении ${r}. Сколько килограммов мёда в самой ${big ? 'тяжёлой' : 'лёгкой'} бочке?`, unit: 'кг' },
-  { text: (M, r, big) => `Проволоку длиной ${show(M)} м разрезали на три куска в отношении ${r}. Сколько метров в самом ${big ? 'длинном' : 'коротком'} куске?`, unit: 'м' },
-  { text: (M, r, big) => `Трое разделили ${count(M, NUT)} в отношении ${r}. Сколько орехов получил тот, кому досталось ${big ? 'больше' : 'меньше'} всех?`, unit: null },
+interface ThreeWording {
+  text: (M: number, ratio: string, big: boolean) => string;
+  unit: string | null;
+  least: number;
+  big: string;
+  small: string;
+}
+
+const THREE_WORDINGS: readonly ThreeWording[] = [
+  {
+    text: (M, r, big) => `В три бочки разлили ${show(M)} кг мёда в отношении ${r}. Сколько килограммов мёда в самой ${big ? 'тяжёлой' : 'лёгкой'} бочке?`,
+    unit: 'кг',
+    least: 5,
+    big: 'В самой тяжёлой бочке',
+    small: 'В самой лёгкой бочке',
+  },
+  {
+    text: (M, r, big) => `Проволоку длиной ${show(M)} м разрезали на три куска в отношении ${r}. Сколько метров в самом ${big ? 'длинном' : 'коротком'} куске?`,
+    unit: 'м',
+    least: 2,
+    big: 'В самом длинном куске',
+    small: 'В самом коротком куске',
+  },
+  {
+    text: (M, r, big) => `Трое разделили ${count(M, NUT)} в отношении ${r}. Сколько орехов получил тот, кому досталось ${big ? 'больше' : 'меньше'} всех?`,
+    unit: null,
+    least: 2,
+    big: 'Больше всех',
+    small: 'Меньше всех',
+  },
 ];
 
-/** Stage 4: M = (a + b + c) · m; the biggest part is c · m, the smallest a · m. */
+/** Stage 4: M = (a + b + c) · m, m of U[2..30] (honey U[5..30]); the biggest part is c · m, the smallest a · m. */
 function three(rng: Rng): Built {
   const [a, b, c] = rng.pick(TRIPLES);
-  const m = rng.int(2, 30);
+  const wrap = rng.int(0, WRAPS - 1);
+  const w = THREE_WORDINGS[wrap] as ThreeWording;
+  const m = rng.int(w.least, 30);
   const parts = a + b + c;
   const M = parts * m;
   const big = rng.int(0, 1) === 1;
-  const wrap = rng.int(0, WRAPS - 1);
-  const w = THREE_WORDINGS[wrap] as (typeof THREE_WORDINGS)[number];
   const asked = big ? c : a;
   return {
     text: w.text(M, `${String(a)} : ${String(b)} : ${String(c)}`, big),
     value: asked * m,
     unit: w.unit,
-    steps: byParts(M, parts, m, asked, w.unit),
+    steps: byParts(M, parts, m, asked, w.unit, big ? w.big : w.small),
     params: { kind: 'three', a, b, c, M, ask: big ? 'big' : 'small', wrap },
   };
 }
