@@ -250,6 +250,9 @@ function cardStrings(c: ResultCardView): string[] {
   return [c.title, c.verdictText, c.keyLine, c.tip, c.difficulty, c.flag, ...c.details.flatMap((p) => [p.label, p.value])].filter((s): s is string => s !== null);
 }
 
+const TODAY = new Date('2026-11-20T12:00:00.000Z');
+const card = (o: ExerciseOutcome): ResultCardView => resultCard(o, TODAY);
+
 /** Cards that between them show every tip, flag, row, verdict, difficulty, identity and key line. */
 function sweepCards(): ResultCardView[] {
   const base: ExerciseOutcome = {
@@ -272,24 +275,24 @@ function sweepCards(): ResultCardView[] {
     { id, nums: [0], text: DETAIL_TEXT[id], at: '2026-11-12T12:00:00.000Z' },
   ]);
   const cards: ResultCardView[] = [];
-  for (const id of TIP_IDS) cards.push(resultCard({ ...base, tip: { id, n: 2, ms: 130, pattern: 'arith' } }));
+  for (const id of TIP_IDS) cards.push(card({ ...base, tip: { id, n: 2, ms: 130, pattern: 'arith' } }));
   for (const id of FLAG_IDS) {
-    for (const n of [1, 2]) cards.push(resultCard({ ...base, flags: [{ id, n }, { id, n }] }));
-    cards.push(resultCard({ ...base, flags: [{ id }, { id }] }));
+    for (const n of [1, 2]) cards.push(card({ ...base, flags: [{ id, n }, { id, n }] }));
+    cards.push(card({ ...base, flags: [{ id }, { id }] }));
   }
   for (const exercise of ['stroop', 'rdo', 'gorbov', 'schulte', 'memory', 'numseries'] as const) {
     for (const identity of ['main', 'warmup', 'long_run', 'boosted', 'set'] as const) {
       for (const unit of UNITS) {
         for (const verdict of ['better', 'usual', 'worse', 'first', null] as const) {
           const usual = verdict === 'first' || verdict === null ? null : 7;
-          cards.push(resultCard({ ...base, exercise, identity, verdict, usual, key: { value: 8, unit, of: 10 }, details: rows }));
-          cards.push(resultCard({ ...base, exercise, identity, verdict, usual, key: null, unfinished: true }));
+          cards.push(card({ ...base, exercise, identity, verdict, usual, key: { value: 8, unit, of: 10 }, details: rows }));
+          cards.push(card({ ...base, exercise, identity, verdict, usual, key: null, unfinished: true }));
         }
       }
     }
   }
   for (const change of ['harder', 'same', 'easier'] as const) {
-    for (const reason of ['errors', 'interrupted', 'accurate', 'uneven', null] as const) cards.push(resultCard({ ...base, difficulty: { change, reason } }));
+    for (const reason of ['errors', 'interrupted', 'accurate', 'uneven', null] as const) cards.push(card({ ...base, difficulty: { change, reason } }));
   }
   return cards;
 }

@@ -817,12 +817,19 @@ function biasDetail(blocks: readonly Read[]): DetailRef[] {
   return bias === null ? [] : [row('rdo_bias', [Math.abs(bias) < BIAS_MS ? 0 : bias])];
 }
 
+/**
+ * «Попал точно», «Рано», «Поздно» of «Поймай момент», on its main card and its long run alike (U-R24). «Рано» is every
+ * press before the mark, early presses included (ruling U-R10): the three are the signals without the misses (no press
+ * at all); tip d_early names the early presses only, never more than this row.
+ */
+function rdoCountRows(c: Counts): DetailRef[] {
+  return [row('rdo_hits', [c.hit, c.n]), row('rdo_early', [c.early + c.false_start]), row('rdo_late', [c.timing_late])];
+}
+
 function rdoDetails(s: Selection): DetailRef[] {
   const out: DetailRef[] = [];
   const c = countsOf(s.counted);
-  // «Рано» is every press before the mark, early presses included (ruling U-R10): «Попал точно» + «Рано» + «Поздно» are the
-  // signals without the misses (no press at all); tip d_early names the early presses only, never more than this row.
-  if (c !== null) out.push(row('rdo_hits', [c.hit, c.n]), row('rdo_early', [c.early + c.false_start]), row('rdo_late', [c.timing_late]));
+  if (c !== null) out.push(...rdoCountRows(c));
   out.push(...biasDetail(s.counted));
   const tolerance = num(s.counted.at(-1)?.params ?? null, 'toleranceMs');
   if (tolerance !== null) out.push(row('rdo_tolerance', [whole(tolerance)]));
@@ -888,22 +895,27 @@ function setDetails(s: Selection): DetailRef[] {
   return out;
 }
 
+/**
+ * A long run: its signals and the thirds; a reaction long run its errors and early presses from `testFormat`. «Поймай
+ * момент» shows the rows of its main card instead — «Попал точно», «Рано», «Поздно» from the practice-free counts, no
+ * «Ошибок» (U-R24) — and «Перекос», which its tips speak of (U-R23).
+ */
 function runDetails(s: Selection): DetailRef[] {
   const out: DetailRef[] = [];
   const c = countsOf(s.counted);
-  if (c !== null) out.push(row('run_signals', [c.n]));
+  const rdo = s.exercise === 'rdo';
+  if (c !== null) out.push(row('run_signals', [c.n]), ...(rdo ? rdoCountRows(c) : []));
   const runs = s.counted.flatMap((r) => {
     const m = readTestFormat(r.row.summaryJson);
     return m === null ? [] : [m];
   });
   const [first] = runs;
   if (first !== undefined) {
-    out.push(row('run_errors', [sum(runs.map((m) => m.errors))]), row('run_early', [sum(runs.map((m) => m.falseStarts))]));
+    if (!rdo) out.push(row('run_errors', [sum(runs.map((m) => m.errors))]), row('run_early', [sum(runs.map((m) => m.falseStarts))]));
     const [a, b, c3] = first.thirds;
     if (a !== null && b !== null && c3 !== null) out.push(row('run_thirds', [whole(a), whole(b), whole(c3)]));
   }
-  // «Поймай момент»: its tips speak of the bias, so its long run shows «Перекос» too (ruling U-R23).
-  return s.exercise === 'rdo' ? [...out, ...biasDetail(s.counted)] : out;
+  return rdo ? [...out, ...biasDetail(s.counted)] : out;
 }
 
 /** The rows of the exercise itself: none when nothing was counted (no rows of zeros on a card without a number). */

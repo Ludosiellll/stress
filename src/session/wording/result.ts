@@ -362,8 +362,7 @@ const DETAILS: Readonly<Record<DetailId, DetailText>> = {
   set_limit: one('Времени на задание', (a) => `до ${limit(a)}`),
   run_signals: one('Сигналов подряд', int),
   run_errors: one('Ошибок', int),
-  // «Поймай момент» has its own word for a press before the mark (ruling U-R23).
-  run_early: (d, o, today) => one(o.exercise === 'rdo' ? 'Рано' : 'Раньше сигнала', int)(d, o, today),
+  run_early: one('Раньше сигнала', int),
   run_thirds: (d) => {
     const [a, b, c] = d.nums;
     return a === undefined || b === undefined || c === undefined ? null : ['В начале, середине и конце', `${int(a)} / ${int(b)} / ${ms(c)}`];
@@ -403,7 +402,7 @@ const text = (s: string | null): string | null => (s === null ? null : noBreakUn
  * The result card (§7.1): title, verdict, key line, tip, difficulty, one flag, «Подробнее»; mistakes come with the sets
  * (I2a1). `today` dates «Лучший результат» («(сегодня)», the year of another year): the day the card is shown.
  */
-export function resultCard(o: ExerciseOutcome, today: Date = new Date()): ResultCardView {
+export function resultCard(o: ExerciseOutcome, today: Date): ResultCardView {
   const [flag] = o.flags;
   return {
     title: TITLES[o.identity](EXERCISES[o.exercise].title),

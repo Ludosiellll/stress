@@ -684,7 +684,7 @@ describe('fix round 1: band labels, cost, the key number in «Подробнее
     expect(best('not a date')).toBe(nb('262~мс'));
   });
 
-  it('a long run of «Поймай момент»: «Рано» and «Перекос» (ruling U-R23)', () => {
+  it('a long run of «Поймай момент»: the rows of its main card and «Перекос» (U-R23, U-R24)', () => {
     const card = view(
       outcome({
         exercise: 'rdo',
@@ -692,23 +692,20 @@ describe('fix round 1: band labels, cost, the key number in «Подробнее
         key: { value: 31, unit: 'miss_ms', of: null },
         usual: 33,
         verdict: 'usual',
-        tip: { id: 'd_even' },
-        details: [d('run_signals', [40]), d('run_errors', [3]), d('run_early', [1]), d('run_thirds', [29, 31, 33]), d('rdo_bias', [0])],
+        tip: { id: 'd_early', n: 2 },
+        details: [d('run_signals', [40]), d('rdo_hits', [30, 40]), d('rdo_early', [6]), d('rdo_late', [3]), d('run_thirds', [29, 31, 33]), d('rdo_bias', [0])],
       }),
     );
     expect(card.title).toBe('Длинная серия: поймай момент');
-    expect(card.tip).toBe('Попадаешь ровно, без перекоса.');
+    expect(card.tip).toBe('2 раза нажал слишком рано. Веди точку взглядом до самой отметки.');
     expect(card.details).toEqual([
       pair('В среднем мимо', 'на 31~мс'),
       pair('Сигналов подряд', '40'),
-      pair('Ошибок', '3'),
-      pair('Рано', '1'),
+      pair('Попал точно', '30 из 40'),
+      pair('Рано', '6'),
+      pair('Поздно', '3'),
       pair('В начале, середине и конце', '29 / 31 / 33~мс'),
       pair('Перекос', 'нет'),
     ]);
-  });
-
-  it('without `today` the card is dated against the clock', () => {
-    expect(resultCard(outcome({ key: null, details: [d('best', [262], null, new Date().toISOString())] })).details[0]?.value).toBe(nb('262~мс (сегодня)'));
   });
 });

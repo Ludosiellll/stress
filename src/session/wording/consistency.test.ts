@@ -68,7 +68,8 @@ function reactionArb(module: ReactionModule, shape: Shape): fc.Arbitrary<Spec> {
       held: fc.integer({ min: 0, max: 3 }).map((x) => x === 0),
       windowMs: fc.integer({ min: 300, max: 800 }),
       fast: fc.integer({ min: 380, max: 560 }),
-      cost: fc.integer({ min: -30, max: 260 }),
+      // Often no cost at all: the two condition medians equal, the edge of «нет» (U-R19).
+      cost: fc.oneof({ arbitrary: fc.constant(0), weight: 3 }, { arbitrary: fc.integer({ min: -30, max: 260 }), weight: 4 }),
       mark: markArb,
       level: levelArb,
       overload: fc.boolean(),
@@ -106,6 +107,7 @@ function rdoArb(shape: Shape): fc.Arbitrary<Spec> {
       fs: fc.nat(4),
       early: fc.nat(5),
       late: fc.nat(5),
+      miss: fc.nat(2),
       abs: fc.integer({ min: 10, max: 70 }),
       signed: fc.integer({ min: -40, max: 40 }),
       mark: markArb,
@@ -113,12 +115,12 @@ function rdoArb(shape: Shape): fc.Arbitrary<Spec> {
     })
     .map((r) => {
       const long = shape === 'long_run';
-      const n = r.hit + r.fs + r.early + r.late;
+      const n = r.hit + r.fs + r.early + r.late + r.miss;
       const summary = {
         n,
         medianRt: null,
         meanRt: null,
-        counts: { ...COUNTS, hit: r.hit, false_start: r.fs, early: r.early, timing_late: r.late },
+        counts: { ...COUNTS, hit: r.hit, false_start: r.fs, early: r.early, timing_late: r.late, miss: r.miss },
         meanAbsErrorMs: r.abs,
         meanSignedErrorMs: r.signed,
         ...(long ? { testFormat: { mean: r.abs, sd: 20, errors: r.early + r.late, falseStarts: r.fs, thirds: [r.abs, r.abs + 2, r.abs + 4] } } : {}),
@@ -248,7 +250,7 @@ interface Seen {
 const seenArb: fc.Arbitrary<Seen> = caseArb.map((c) => {
   const history = c.history === null ? null : buildResultHistory(c.history.blocks, c.history.sessions);
   const o = exerciseOutcome({ blocks: c.blocks, history, now: new Date(at(30, 59)) });
-  return { o, card: resultCard(o) };
+  return { o, card: resultCard(o, new Date(at(30, 59))) };
 });
 
 // ---------- reading the card ----------
@@ -329,6 +331,8 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     expect([...verdicts].sort()).toEqual(['better', 'first', 'usual', 'worse', null].sort());
     for (const id of ['r_clean', 't_no_extra', 'd_even', 'r_stroop_cost', 'r_switch_cost', 'r_noise_cost', 'd_early', 'r_faster', 'r_slower', 'r_nogo', 'r_wrong_key', 'r_early', 'r_missed', 't_extra', 's_timeouts', 's_all_correct'] as const) expect(tips).toContain(id);
     expect(sample.some((s) => s.o.unfinished)).toBe(true);
+    expect(sample.some((s) => s.o.exercise === 'rdo' && s.o.identity === 'long_run' && s.o.tip?.id === 'd_early')).toBe(true);
+    expect(sample.some((s) => s.card.details.some((p) => p.value === 'нет' && p.label === 'Несовпадение замедляет'))).toBe(true);
     expect(sample.some((s) => s.o.difficulty?.reason !== null && s.o.difficulty !== null)).toBe(true);
   });
 
@@ -435,6 +439,27 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     );
   });
 
+  it('«Поймай момент», main card and long run alike: «Попал точно», «Рано», «Поздно» and no «Ошибок» (U-R24)', () => {
+    fc.assert(
+      fc.property(seenArb, ({ o, card }) => {
+        if (o.exercise !== 'rdo' || o.key === null) return;
+        const hits = row(card, 'Попал точно');
+        const early = row(card, 'Рано');
+        const late = row(card, 'Поздно');
+        expect(row(card, 'Ошибок')).toBeUndefined();
+        expect(row(card, 'Раньше сигнала')).toBeUndefined();
+        if (hits === undefined) return;
+        const [hit, signals] = match(/^(\d+) из (\d+)$/u, hits).map(Number);
+        expect(early).toBeDefined();
+        expect(late).toBeDefined();
+        // the misses (no press at all) are the rest of the signals
+        expect((hit ?? 0) + firstInt(early ?? '') + firstInt(late ?? '')).toBeLessThanOrEqual(signals ?? 0);
+        if (o.identity === 'long_run') expect(row(card, 'Сигналов подряд')).toBe(String(signals));
+      }),
+      RUNS,
+    );
+  });
+
   it('«легче» with a verdict better, usual or first and «сложнее» with worse always come with a reason', () => {
     fc.assert(
       fc.property(seenArb, ({ card }) => {
@@ -460,7 +485,14 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
           o.exercise === 'gorbov' ? card.details.find((p) => p.label === 'С чередованием') : o.key.unit === 'count' ? card.details.find((p) => p.label === 'Верно') : card.details[0];
         expect(repeated).toBeDefined();
         expect(repeated?.value).toBe(o.key.unit === 'miss_ms' ? `на ${shown}` : shown);
-        if (o.exercise !== 'gorbov' && o.key.unit !== 'count') expect(['Скорость', 'Среднее время', 'В среднем мимо', 'Таблица', 'Запомнил']).toContain(repeated?.label);
+        const label: Readonly<Record<KeyUnit, string | null>> = {
+          ms: o.identity === 'long_run' ? 'Среднее время' : 'Скорость',
+          miss_ms: 'В среднем мимо',
+          s: o.exercise === 'gorbov' ? 'С чередованием' : 'Таблица',
+          percent: 'Запомнил',
+          count: 'Верно',
+        };
+        expect(repeated?.label).toBe(label[o.key.unit]);
       }),
       RUNS,
     );

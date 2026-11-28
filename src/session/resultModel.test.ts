@@ -793,17 +793,23 @@ describe('«Подробнее» (spec §7.6): a row only with a value', () => {
     expect(detailIds(outcome([partial]))).toEqual(['run_signals', 'run_errors', 'run_early', 'best']);
   });
 
-  it('a long run of «Поймай момент» shows «Перекос» too, 0 below 15 ms (ruling U-R23)', () => {
+  it('a long run of «Поймай момент»: the rows of its main card, no «Ошибок», and «Перекос», 0 below 15 ms (U-R23, U-R24)', () => {
+    const counts = { ...COUNTS, hit: 30, early: 4, false_start: 2, timing_late: 3, miss: 1 };
     const run = (signed: number): BlockRow =>
-      rdo(30, signed, {}, { flags: ['test_format'], summaryJson: JSON.stringify({ n: 20, counts: { ...COUNTS, hit: 18, false_start: 2 }, meanAbsErrorMs: 30, meanSignedErrorMs: signed, testFormat: { mean: 30, sd: 20, errors: 0, falseStarts: 2, thirds: [28, 30, 32] } }) });
-    expect(outcome([run(-9)]).details).toEqual([
-      { id: 'run_signals', nums: [20], text: null, at: null },
-      { id: 'run_errors', nums: [0], text: null, at: null },
-      { id: 'run_early', nums: [2], text: null, at: null },
+      rdo(30, signed, {}, { flags: ['test_format'], summaryJson: JSON.stringify({ n: 40, counts, meanAbsErrorMs: 30, meanSignedErrorMs: signed, testFormat: { mean: 30, sd: 20, errors: 7, falseStarts: 2, thirds: [28, 30, 32] } }) });
+    const o = outcome([run(-9)]);
+    expect(o.details).toEqual([
+      { id: 'run_signals', nums: [40], text: null, at: null },
+      { id: 'rdo_hits', nums: [30, 40], text: null, at: null },
+      { id: 'rdo_early', nums: [6], text: null, at: null },
+      { id: 'rdo_late', nums: [3], text: null, at: null },
       { id: 'run_thirds', nums: [28, 30, 32], text: null, at: null },
       { id: 'rdo_bias', nums: [0], text: null, at: null },
       { id: 'best', nums: [30], text: null, at: t(20, nextId) },
     ]);
+    // the tip names the presses before the dot approached: 2, never above «Рано» (6)
+    expect(o.tip).toEqual({ id: 'd_early', n: 2 });
+    expect(detailIds(outcome([longRun('szmr', 352)]))).toEqual(expect.arrayContaining(['run_errors', 'run_early']));
     expect(detail(outcome([run(21)]), 'rdo_bias')?.nums).toEqual([21]);
     expect(detailIds(outcome([longRun('szmr', 352)]))).not.toContain('rdo_bias');
   });
