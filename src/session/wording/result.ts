@@ -461,10 +461,10 @@ function detailRows(o: ExerciseOutcome, today: Date): Array<{ label: string; val
 // ---------- the mistakes ----------
 
 /**
- * A wrong task of a set for the mistakes screen (§8.8): the task as shown, the given answer as text, the right one with
- * its unit, the steps without «Ответ: …», the column layout and what «Задание с ошибкой?» stores.
+ * A wrong task of a set or of «Как на тесте» for the mistakes screen (§8.8): the task as shown, the given answer as
+ * text, the right one with its unit, the steps without «Ответ: …», the column layout and what «Задание с ошибкой?» stores.
  */
-function mistakeView(m: Mistake): MistakeView {
+export function mistakeView(m: Mistake): MistakeView {
   const { task } = m;
   return {
     prompt: task.prompt,

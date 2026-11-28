@@ -3,8 +3,10 @@ import type { DayPart, PartId, PartMode } from '../../engine/dayPlan';
 import type { Segment } from '../../engine/planner';
 import { NBSP, plural } from '../../engine/text';
 import { isModuleId } from '../../engine/types';
+import { mockLevelOf } from '../../engine/mockPlan';
 import { EXERCISES } from '../../modules/registry';
 import type { ExerciseOutcome } from '../resultModel';
+import { LEVEL_WORDS } from './mock';
 import { resultTitle } from './result';
 
 /**
@@ -91,11 +93,23 @@ export function doneLine(outcomes: readonly Pick<ExerciseOutcome, 'exercise' | '
   return DONE;
 }
 
+/** The line of a done «Как на тесте» (§7.9): «Сделано · {балл} из 50 · уровень {слово}», the level of the score (mockLevelOf). */
+export function mockDoneLine(score: number, total: number): string {
+  return `${DONE} · ${String(score)} из ${String(total)} · уровень ${LEVEL_WORDS[mockLevelOf(score, total)]}`;
+}
+
 export const POSTPONE_LABEL = 'Не сегодня — обычная тренировка';
 const CHECK_NOTE = 'Раз в две недели: те же упражнения, чтобы увидеть, что изменилось.';
 const FIRST_CHECK_NOTE = 'Первый замер: с ним будем сравнивать следующие.';
 /** A check offered in the taper as a rehearsal, the last one less than two weeks old (ruling U-R40). */
 const REHEARSAL_NOTE = 'Перед тестом: те же упражнения, чтобы увидеть, что изменилось.';
+
+/** The line of a done card by its mode (§7.9). */
+function doneTextOf(mode: PartMode, o: { outcomes: readonly ExerciseOutcome[]; mock?: { score: number; total: number } | null }): string {
+  if (mode === 'check') return DONE;
+  if (mode === 'mock') return o.mock == null ? DONE : mockDoneLine(o.mock.score, o.mock.total);
+  return doneLine(o.outcomes);
+}
 
 /** What a day card says (§8.2). */
 export interface CardTexts {
@@ -113,12 +127,16 @@ export interface CardTexts {
  * one line of why — the first check says it is the first, a rehearsal of the taper (`rehearsal`: the last check is less
  * than two weeks old) that it comes before the test — and the link that puts it off; the same line stands for its names
  * when the card is collapsed. A done card: the line of §7.9 and no minutes (it has nothing left); a done check says
- * «Сделано» until task U7 gives it the top line of the check's result. `firstCheck`: no check is stored yet;
- * `outcomes`: the results of a done card.
+ * «Сделано» until task U7 gives it the top line of the check's result; a done «Как на тесте» the line of its score
+ * (`mock`, the test done today; «Сделано» without it). `firstCheck`: no check is stored yet; `outcomes`: the results of
+ * a done card.
  */
-export function cardTexts(part: DayPart, o: { firstCheck: boolean; rehearsal: boolean; outcomes: readonly ExerciseOutcome[] }): CardTexts {
+export function cardTexts(
+  part: DayPart,
+  o: { firstCheck: boolean; rehearsal: boolean; outcomes: readonly ExerciseOutcome[]; mock?: { score: number; total: number } | null },
+): CardTexts {
   const done = part.state === 'done';
-  const doneText = done ? (part.mode === 'check' ? DONE : doneLine(o.outcomes)) : null;
+  const doneText = done ? doneTextOf(part.mode, o) : null;
   if (part.mode === 'check') {
     const note = o.firstCheck ? FIRST_CHECK_NOTE : o.rehearsal ? REHEARSAL_NOTE : CHECK_NOTE;
     const exercises = count(part.plan.segments.length, 'упражнение', 'упражнения', 'упражнений');

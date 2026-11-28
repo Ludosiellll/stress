@@ -6,6 +6,7 @@ import { daysBetween, localDayIso, localDayNumber } from '../engine/dates';
 import type { PartId } from '../engine/dayPlan';
 import { deriveModuleStates, isCleanBlock, isCountedSession, movesLevel } from '../engine/derive';
 import { applySet, type ExerciseState } from '../engine/deriveLogic';
+import { mockLimitMs, mockSlotNumbers } from '../engine/mockPlan';
 import { SERIES_FORMS, nextSeriesForm, parseResults, type DiagnosticResults, type ModuleRestarts } from '../engine/diagnostic';
 import type { Rating } from '../engine/elo';
 import { CALIBRATION_BLOCKS } from '../engine/phases';
@@ -30,10 +31,12 @@ import {
   type SessionKind,
 } from '../engine/types';
 import { CARD_LESSON, nextMemoryMode, type MemoryMode } from '../modules/memory/params';
+import { buildMock } from '../modules/mock/compose';
 import { memorySpan, scoreMemoryBlock, type MemoryAnswer } from '../modules/memory/score';
 import { bandIndex } from '../modules/reaction/common';
 import { reactionModules } from '../modules/registry';
 import { scoreTableRun, type TableRun } from '../modules/tables/score';
+import type { TaskItem } from '../modules/tasks/types';
 import {
   buildBlock,
   checkMemoryAnswers,
@@ -60,6 +63,7 @@ import {
 } from './blocks';
 import { cardDone, warmupToday, type CardWarmup } from './cardDone';
 import { instructionView } from './instructionView';
+import { mockParams, mockResult, mockRows, mockSummary, previousMock } from './mockResult';
 import {
   appendPast,
   hasPlayedMode,
@@ -84,6 +88,7 @@ import {
   type DiagnosticComparison,
   type DiscardOutcome,
   type DoneView,
+  type MockAnswer,
   type PastDiagnostic,
   type SaveErrorWhat,
   type SeriesAnswer,
@@ -93,8 +98,9 @@ import {
   type StepOf,
   type TaskAnswer,
 } from './steps';
-import { buildSet, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
+import { buildSet, lastShownOf, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
 import { cardDoneView } from './wording/cardDone';
+import { mockResultView } from './wording/mock';
 import { restLine } from './wording/rest';
 import { resultCard } from './wording/result';
 
@@ -187,16 +193,39 @@ interface SetRun {
   current: { ctx: SetContext; items: SetItem[]; structTarget: number } | null;
 }
 
+/** The test of a session of «Как на тесте» (§5.2, §5.3): its segment, tasks and limit, when it was shown, its paramsJson. */
+interface MockRun {
+  index: number;
+  items: TaskItem[];
+  limitMs: number;
+  startedAt: string;
+  paramsJson: string;
+}
+
+/** What a session of «Как на тесте» reads at start (§11.4): every stored task (the age of the bank records) and the last test. */
+interface MockRead {
+  items: LogicItemRow[];
+  previous: { score: number; at: string } | null;
+}
+
 /**
  * A plan the controller plays (§11.4): a set segment names an exercise of «Счёт и логика», any other segment one of the
- * eleven modules, and a logic session has sets only; a segment of «Как на тесте» is not played yet (task I5a), nor its
- * session (sessionRules).
+ * eleven modules, and a logic session has sets only; a session of «Как на тесте» is its one segment, and that segment
+ * comes in no other session.
  */
 function checkPlan(plan: SessionPlan): void {
+  if (plan.kind === 'mock' && plan.segments.length !== 1) {
+    throw new RangeError(`SessionController: a session of «Как на тесте» plays one test, not ${String(plan.segments.length)} segments`);
+  }
   for (const s of plan.segments) {
-    // A session of the card «Счёт и логика» plays sets only (§6.2).
-    const ok = s.purpose === 'logic' ? isLogicExerciseId(s.module) : plan.kind !== 'logic' && s.purpose !== 'mock' && isModuleId(s.module);
-    if (!ok) throw new RangeError(`SessionController: a ${s.purpose} segment of ${s.module} cannot be played`);
+    // A session of the card «Счёт и логика» plays sets only (§6.2); «Как на тесте» plays the test only (§5.6).
+    const ok =
+      s.purpose === 'mock' || plan.kind === 'mock'
+        ? plan.kind === 'mock' && s.purpose === 'mock' && s.module === 'mock'
+        : s.purpose === 'logic'
+          ? isLogicExerciseId(s.module)
+          : plan.kind !== 'logic' && isModuleId(s.module);
+    if (!ok) throw new RangeError(`SessionController: a ${s.purpose} segment of ${s.module} cannot be played in a ${plan.kind} session`);
   }
 }
 
@@ -398,7 +427,8 @@ interface SessionRules {
 /**
  * The rules of each kind (the table of §11.4). An exhaustive switch: a new kind does not compile without its rules.
  * `logic` plays sets (their own branch: exercise_state and, for number series, the ratings; no module_state, no
- * diagnostic row); `mock` is refused until task I5a gives it a branch of the controller.
+ * diagnostic row); `mock` plays one test (its own branch: its block and its tasks, nothing else — no diagnostic row, no
+ * exercise_state, no ratings, no module_state; decision 18).
  */
 function sessionRules(kind: SessionKind): SessionRules {
   switch (kind) {
@@ -410,7 +440,7 @@ function sessionRules(kind: SessionKind): SessionRules {
     case 'logic':
       return { fixedRuns: false, movesLevels: false, readsHistory: true, resultPerExercise: true, writesDiagnostic: false };
     case 'mock':
-      throw new Error(`SessionController: вид сессии пока не поддержан (${kind})`);
+      return { fixedRuns: false, movesLevels: false, readsHistory: false, resultPerExercise: false, writesDiagnostic: false };
   }
 }
 
@@ -473,6 +503,9 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  *   addBlock with its tasks, then the exercise cache (applySet: the rating and the pace) and, for number series, the
  *   ratings — never a module state nor a check row. Esc in a set (discardSet, §8.7) keeps the solved tasks as a block and
  *   plays the rest of the segment as a new one; the segment plays blocks until its tasks are stored.
+ * - «Как на тесте» (a `mock` session of one `mock` segment, §5, §11.4): the test (`mock_block`), its result once its one
+ *   block with its tasks is stored (`mock_result`), then `done` without a card. Nothing else is written: no check row,
+ *   no exercise_state, no ratings, no module_state.
  */
 export class SessionController {
   readonly sessionId = uuidv4();
@@ -500,6 +533,10 @@ export class SessionController {
   private seg: SegmentRun | null = null;
   /** The set segment being played; null outside one (then `seg` is the segment of a module, or none). */
   private set: SetRun | null = null;
+  /** The test of «Как на тесте» being played or just stored; null outside one. */
+  private mock: MockRun | null = null;
+  /** A session of «Как на тесте»: the last test stored before it (the result's «в прошлый раз»); null — none. */
+  private readonly previousMock: MockRead['previous'];
   /**
    * Sessions with sets (§11.4): the exercise states as of session start (getExerciseStates), then after each stored set
    * (applySet); every stored task (listLogicItems) with those of this session's sets; the kind of the session of each
@@ -577,6 +614,7 @@ export class SessionController {
     earlierDiagnostics: PastDiagnostic[] | null,
     read: HistoryRead | null,
     logic: { states: Record<LogicExerciseId, ExerciseState>; items: LogicItemRow[] } | null,
+    mock: MockRead | null,
   ) {
     this.repo = o.repo;
     this.plan = o.plan;
@@ -596,7 +634,8 @@ export class SessionController {
     this.levelBlocks = read?.levelBlocks ?? null;
     this.otherCard = o.otherCard ?? null;
     this.exerciseStates = logic?.states ?? null;
-    this.logicItems = logic?.items ?? [];
+    this.logicItems = logic?.items ?? mock?.items ?? [];
+    this.previousMock = mock?.previous ?? null;
     this.lessonsSeen = new Set(o.lessonsSeen ?? []);
     this.flagged = [...(o.flaggedItems ?? [])];
   }
@@ -605,8 +644,9 @@ export class SessionController {
    * Creates the session row and shows the first instruction (or `save_error` if the row cannot be written). A training
    * or free session whose block history cannot be read takes its window floors from the light level rows (Р18, T-R78);
    * when those cannot be read either, nothing is written and the step is `history_error`. A session with sets also reads
-   * the exercise states and every stored task (§11.4); when they cannot be read, the session does not start (it rejects).
-   * RangeError for a plan the controller cannot play (checkPlan): «Как на тесте» comes with task I5a.
+   * the exercise states and every stored task (§11.4), and a session of «Как на тесте» every stored task and the stored
+   * tests (the last one's score); when they cannot be read, the session does not start (it rejects). RangeError for a
+   * plan the controller cannot play (checkPlan).
    */
   static async start(o: SessionStartOptions): Promise<SessionController> {
     const scale = o.scale ?? 1;
@@ -617,14 +657,15 @@ export class SessionController {
     }
     checkPlan(o.plan);
     const sets = o.plan.segments.some((s) => s.purpose === 'logic');
-    const [states, ratings, earlier, read, logic] = await Promise.all([
+    const [states, ratings, earlier, read, logic, mock] = await Promise.all([
       o.repo.getModuleStates(),
       o.repo.getRatings(),
       rules.writesDiagnostic ? SessionController.readOrLog(o.repo, o.now, 'earlier diagnostics', () => SessionController.earlierDiagnostics(o.repo)) : [],
       rules.readsHistory ? SessionController.readOrLog(o.repo, o.now, 'block history', () => SessionController.blockHistory(o.repo, o.plan.kind, o.now())) : null,
       sets ? Promise.all([o.repo.getExerciseStates(), o.repo.listLogicItems()]).then(([s, items]) => ({ states: s, items })) : null,
+      o.plan.kind === 'mock' ? Promise.all([o.repo.listLogicItems(), o.repo.listBlocks()]).then(([items, blocks]): MockRead => ({ items, previous: previousMock(blocks) })) : null,
     ]);
-    const c = new SessionController(o, scale, states, ratings, earlier, read, logic);
+    const c = new SessionController(o, scale, states, ratings, earlier, read, logic, mock);
     if (!rules.readsHistory || read !== null || (await c.readLevelFloors())) await c.open();
     else c.current = { kind: 'history_error' };
     return c;
@@ -777,6 +818,25 @@ export class SessionController {
     const step = this.take('task_set');
     const results = scoreSet(step.items, answers);
     await this.exclusive(() => this.storeSet(results));
+  }
+
+  /**
+   * The answers of the test on screen (§5.3, §5.4: one per task, in order) and the time it took (RangeError before
+   * anything changes for answers that are not those of its tasks, or a time that is not a number ≥ 0): its result is
+   * scored, the test is stored as one block with its tasks (storeMock), then its result.
+   */
+  async submitMock(answers: readonly MockAnswer[], usedMs: number): Promise<void> {
+    const step = this.take('mock_block');
+    const run = this.mockRun();
+    const result = mockResult({ items: step.items, answers, usedMs, limitMs: step.limitMs, previous: this.previousMock, at: run.startedAt });
+    await this.exclusive(() => this.storeMock(run, result));
+  }
+
+  /** Leaves the result of «Как на тесте» (§5.5): the session ends (§11.4: `done` without a card). */
+  async continueAfterMockResult(): Promise<void> {
+    this.take('mock_result');
+    const { index } = this.mockRun();
+    await this.exclusive(() => this.enterSegment(index + 1));
   }
 
   /** Leaves the rest between two parts (§7.8) for the next part. */
@@ -1106,6 +1166,7 @@ export class SessionController {
     this.next = null;
     this.active = null;
     this.set = null;
+    this.mock = null;
     const segment = this.plan.segments[index];
     if (segment === undefined) {
       this.seg = null;
@@ -1113,9 +1174,10 @@ export class SessionController {
       return;
     }
     if (!isModuleSegment(segment)) {
-      // A set of «Счёт и логика»: its own branch (§11.4); checkPlan let no other segment through.
+      // A set of «Счёт и логика» or «Как на тесте»: their own branches (§11.4); checkPlan let no other segment through.
       this.seg = null;
-      this.enterSet(index, segment);
+      if (segment.purpose === 'mock') this.enterMock(index);
+      else this.enterSet(index, segment);
       return;
     }
     const { L, startDrop } = this.segmentLevel(segment);
@@ -1596,6 +1658,62 @@ export class SessionController {
   private setRun(): SetRun {
     if (this.set === null) throw new Error('SessionController: no set segment is running');
     return this.set;
+  }
+
+  // ---------- «Как на тесте» ----------
+
+  /**
+   * The test (§5.2, §5.3): buildMock of the plan's seed (planMock: the k-th test started) with lastShown over every stored
+   * task, the flagged tasks and the places of the scale (mockSlotNumbers), under the common limit mockLimitMs. No rule and
+   * no lesson come before it: its start screen comes before the session (§8.9).
+   */
+  private enterMock(index: number): void {
+    const items = buildMock(this.plan.seed, { lastShown: lastShownOf(this.logicItems), flagged: this.flagged, slots: mockSlotNumbers(this.scale) });
+    const limitMs = mockLimitMs(this.scale);
+    this.mock = { index, items, limitMs, startedAt: this.now().toISOString(), paramsJson: JSON.stringify(mockParams(items, limitMs)) };
+    this.current = { kind: 'mock_block', items, limitMs };
+  }
+
+  /**
+   * The block of the test (§5.6): module `mock`, both levels 0, score = right / tasks, no flags, paramsJson and summaryJson
+   * of mockParams and mockSummary, one logic_items row per task (mockRows: no limit, no D_eff, no review number). One
+   * write, addBlock with its tasks — no cache, no check row. Once it is stored, the result (mockResultView); a block given
+   * up on leaves no trace, and no result: the session ends.
+   */
+  private async storeMock(run: MockRun, result: ReturnType<typeof mockResult>): Promise<void> {
+    const id = uuidv4();
+    const items = mockRows(id, result, this.now().toISOString());
+    const row = blockRow(id, this.sessionId, { module: 'mock', lBefore: 0, lAfter: 0, score: result.score / result.total, flags: [] }, run, JSON.stringify(mockSummary(result)));
+    let addTried = false;
+    const writes: Write[] = [
+      {
+        label: 'addBlock',
+        run: async () => {
+          // A failed reply may come after the commit: a retry first checks whether the block is already there (M8).
+          if (addTried && (await this.repo.hasBlock(id))) return;
+          addTried = true;
+          await this.repo.addBlock(row, [], items);
+        },
+      },
+    ];
+    await this.save(
+      {
+        what: 'mock block',
+        stage: () => 'block',
+        onSaved: () => {
+          this.logicItems.push(...items);
+          this.ownBlocks.set(id, this.plan.kind);
+          this.current = { kind: 'mock_result', view: mockResultView(result) };
+        },
+        onAbandon: () => this.enterSegment(run.index + 1),
+      },
+      writes,
+    );
+  }
+
+  private mockRun(): MockRun {
+    if (this.mock === null) throw new Error('SessionController: no test of «Как на тесте» is running');
+    return this.mock;
   }
 
   // ---------- blocks ----------

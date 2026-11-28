@@ -1,6 +1,17 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { CHECK_MINUTES, planDay, type DayBlock, type DayInput, type DayPart, type DaySession } from './dayPlan';
+import {
+  CHECK_MINUTES,
+  MOCK_EVERY_DAYS,
+  MOCK_FIRST_AFTER_LOGIC_DAYS,
+  isMockDue,
+  planDay,
+  planMock,
+  type DayBlock,
+  type DayInput,
+  type DayPart,
+  type DaySession,
+} from './dayPlan';
 import { defaultModuleState } from './derive';
 import { planDiagnostic } from './diagnostic';
 import type { PhaseId, PhaseInfo } from './phases';
@@ -330,5 +341,66 @@ describe('planDay: the plan recomputed after any done parts is the first one wit
       }),
       { numRuns: 1000 },
     );
+  });
+});
+
+describe('«Как на тесте» once a week (spec §5.7; planDay with it is task I3, ruling U-R43)', () => {
+  /** A day with no test yet, three days with a finished card 1 behind, no test date, nothing put off. */
+  const due = (over: Partial<Parameters<typeof isMockDue>[0]> = {}): boolean =>
+    isMockDue({ today: TODAY, lastMockAt: null, logicDays: 3, daysToTest: null, postponedOn: null, ...over });
+
+  it('the constants of §5.7', () => {
+    expect(MOCK_EVERY_DAYS).toBe(7);
+    expect(MOCK_FIRST_AFTER_LOGIC_DAYS).toBe(2);
+  });
+
+  it('no test yet: due once two days with a finished card «Счёт и логика» are behind (from the third day)', () => {
+    expect(due({ logicDays: 0 })).toBe(false);
+    expect(due({ logicDays: 1 })).toBe(false);
+    expect(due({ logicDays: 2 })).toBe(true);
+    expect(due({ logicDays: 9 })).toBe(true);
+  });
+
+  it('after a saved test: due when 7 calendar days or more have passed since it, whatever the days of card 1', () => {
+    expect(due({ lastMockAt: daysAgo(6), logicDays: 30 })).toBe(false);
+    expect(due({ lastMockAt: daysAgo(7), logicDays: 0 })).toBe(true);
+    expect(due({ lastMockAt: daysAgo(20) })).toBe(true);
+    // Calendar days, not 24-hour spans: late on the day before the week is up still counts as six days.
+    expect(due({ lastMockAt: `${shift(7)}T23:50:00` })).toBe(true);
+    expect(due({ lastMockAt: `${shift(6)}T00:10:00` })).toBe(false);
+    // A test today: not again.
+    expect(due({ lastMockAt: daysAgo(0) })).toBe(false);
+  });
+
+  it('a test from «Упражнения» counts: the week runs from it (lastMockAt is the last saved test of any origin)', () => {
+    // The weekly test was 10 days ago, one from «Упражнения» 3 days ago: the next is due 7 days after the latter.
+    expect(due({ lastMockAt: daysAgo(3) })).toBe(false);
+    expect(isMockDue({ today: shift(-4), lastMockAt: daysAgo(3), logicDays: 9, daysToTest: null, postponedOn: null })).toBe(true);
+    expect(isMockDue({ today: shift(-3), lastMockAt: daysAgo(3), logicDays: 9, daysToTest: null, postponedOn: null })).toBe(false);
+  });
+
+  it('never the day before the test nor on it (daysToTest ≤ 1); two days before it is', () => {
+    expect(due({ daysToTest: 1 })).toBe(false);
+    expect(due({ daysToTest: 0 })).toBe(false);
+    expect(due({ daysToTest: -3 })).toBe(false);
+    expect(due({ daysToTest: 2 })).toBe(true);
+    expect(due({ daysToTest: 40, lastMockAt: daysAgo(8) })).toBe(true);
+    expect(due({ daysToTest: 1, lastMockAt: daysAgo(8) })).toBe(false);
+  });
+
+  it('not on the day it was put off to the usual sets («Не сегодня»); due again the next day', () => {
+    expect(due({ postponedOn: TODAY })).toBe(false);
+    expect(due({ postponedOn: TODAY, lastMockAt: daysAgo(9) })).toBe(false);
+    expect(due({ postponedOn: shift(1) })).toBe(true);
+    expect(isMockDue({ today: shift(-1), lastMockAt: null, logicDays: 3, daysToTest: null, postponedOn: TODAY })).toBe(true);
+  });
+
+  it('planMock: one segment of «Как на тесте», the seed of the k-th test started (k = startedMocks + 1), no phase', () => {
+    expect(planMock(0)).toEqual({ kind: 'mock', seed: hashString('mock:1'), segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0 }] });
+    expect(planMock(4).seed).toBe(hashString('mock:5'));
+    // An abandoned test is a started one: the next one has other tasks.
+    expect(planMock(5).seed).not.toBe(planMock(4).seed);
+    expect(planMock(4)).not.toHaveProperty('phase');
+    for (const n of [-1, 1.5, Number.NaN]) expect(() => planMock(n)).toThrow(RangeError);
   });
 });

@@ -18,20 +18,23 @@ import {
   type DiagnosticResults,
 } from '../engine/diagnostic';
 import { localDayNumber } from '../engine/dates';
-import type { PartId } from '../engine/dayPlan';
+import { planMock, type PartId } from '../engine/dayPlan';
 import { applySet, defaultExerciseState, type ExerciseState } from '../engine/deriveLogic';
 import { EXERCISE_D_RANGE, structTargetFor, taskLimitMs } from '../engine/logicPace';
+import { MOCK_E2E_SLOTS, mockLimitMs, mockSlotNumbers } from '../engine/mockPlan';
 import { currentPhase, type PhaseInfo } from '../engine/phases';
 import { planFree, planFreeSet, planTraining, type ModuleState, type Segment, type SessionPlan, type TestFormatId } from '../engine/planner';
 import type { TrialSpec } from '../engine/reaction/types';
 import { readinessOfLatest } from '../engine/readiness';
-import { createRng, deriveSeed } from '../engine/rng';
+import { reviewChains } from '../engine/review';
+import { createRng, deriveSeed, hashString } from '../engine/rng';
 import { sdTrimmed } from '../engine/stats';
 import { NBSP } from '../engine/text';
-import { MODULE_IDS, SET_SIZE, type BlockFlag, type FlaggedItem, type InputKey, type LayoutId, type LogicExerciseId, type ModuleId } from '../engine/types';
+import { MODULE_IDS, SET_SIZE, patternOwner, type BlockFlag, type FlaggedItem, type InputKey, type LayoutId, type LogicExerciseId, type ModuleId } from '../engine/types';
 import { generateMemoryTrials, spanProtocolTrials, type MemoryTrial } from '../modules/memory/generate';
 import { CARD_AUDIO, CARD_LESSON, memoryInstruction, memoryParams } from '../modules/memory/params';
 import { spanProtocolStops, type MemoryAnswer } from '../modules/memory/score';
+import { buildMock } from '../modules/mock/compose';
 import { TRAINING_FAMILIES } from '../modules/numseries/families';
 import { diagnosticSeriesItems } from '../modules/numseries/generate';
 import { DIAGNOSTIC_PARAMS } from '../modules/reaction/diagnosticParams';
@@ -42,24 +45,29 @@ import { rdoCyclePeriod, rdoPeriod } from '../modules/reaction/rdo';
 import { szmr, type SzmrParams } from '../modules/reaction/szmr';
 import { reactionModules } from '../modules/registry';
 import { encodeAnswer } from '../modules/tasks/answer';
+import type { TaskItem } from '../modules/tasks/types';
 import { setActiveBanks } from '../modules/verbal/source';
 import { generateGorbovTable, gorbovMetrics, gorbovParams } from '../modules/tables/gorbov';
 import {
+  mockAnswers,
   perfectMemoryAnswers,
   perfectPlayer,
   perfectSeriesAnswers,
   perfectTableRun,
   playTimeline,
+  type MockKind,
   type Respond,
 } from '../testing/sessionPlayers';
 import { FIXTURE_BANKS } from '../../tests/fixtures/banks';
 import { diagnosticBlockSeed, trainingBlockSeed } from './blocks';
 import { SessionController, type DiscardOutcome, type SessionStartOptions } from './controller';
 import type { InstructionView } from './instructionView';
+import { mockParams, mockResult, mockSummary } from './mockResult';
 import { appendPast } from './pastBlocks';
 import { buildResultHistory, exerciseOutcome, restPart, sessionOutcomes } from './resultModel';
 import { MEMORY_SPAN_INSTRUCTION, rdoSpeedNote, type LegacyCheckDone, type SetItem, type Step, type StepOf, type TaskAnswer } from './steps';
-import { buildSet, setBlockSeed, setDeriveItems, type SetContext } from './taskSet';
+import { buildSet, reviewInputs, setBlockSeed, setDeriveItems, type SetContext } from './taskSet';
+import { mockResultView } from './wording/mock';
 import { restLine } from './wording/rest';
 import { resultCard, resultTitle, verdictWord } from './wording/result';
 
@@ -3200,9 +3208,9 @@ describe('SessionController — the kind of a session (§11.4, decisions 18 and 
     expect(await h.repo.listWellbeing()).toEqual([]);
   });
 
-  it('a mock plan is refused at start, before anything is written (a logic plan plays sets: task I2a2)', async () => {
+  it('a mock plan plays «Как на тесте» only: with any other segment it is refused at start, before anything is written', async () => {
     const repo = new MemoryRepository();
-    await expect(begin({ kind: 'mock', seed: 1, segments: [segment('pzmr', 1)] }, { repo })).rejects.toThrow('вид сессии пока не поддержан');
+    await expect(begin({ kind: 'mock', seed: 1, segments: [segment('pzmr', 1)] }, { repo })).rejects.toThrow(RangeError);
     expect(await repo.listSessions()).toEqual([]);
   });
 });
@@ -5228,14 +5236,250 @@ describe('SessionController — sets of «Счёт и логика» (§11.4, ta
     });
   });
 
-  it('a session of «Как на тесте» is still refused; so are a set of no exercise of «Счёт и логика» and a logic session with no set', async () => {
+  it('a set of no exercise of «Счёт и логика» and a logic session with no set are refused; «Как на тесте» only in its own session', async () => {
     const repo = new MemoryRepository();
-    const mock: SessionPlan = { kind: 'mock', seed: 1, segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0, items: 50 }] };
-    await expect(begin(mock, { repo })).rejects.toThrow('вид сессии пока не поддержан');
+    await expect(begin({ kind: 'logic', seed: 1, segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0 }] }, { repo })).rejects.toThrow(RangeError);
     await expect(begin({ kind: 'logic', seed: 1, segments: [{ module: 'pzmr', purpose: 'logic', budgetMs: 0, items: 10 }] }, { repo })).rejects.toThrow(RangeError);
     await expect(begin({ kind: 'logic', seed: 1, segments: [segment('pzmr', 1)] }, { repo })).rejects.toThrow(RangeError);
     await expect(begin({ kind: 'free', seed: 1, segments: [{ module: 'mental', purpose: 'free', budgetMs: 0, runs: 1 }] }, { repo })).rejects.toThrow(RangeError);
     await expect(begin({ kind: 'training', seed: 1, segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0, items: 50 }] }, { repo })).rejects.toThrow(RangeError);
+    expect(await repo.listSessions()).toEqual([]);
+  });
+});
+
+describe('SessionController — «Как на тесте» (§5.2–§5.6, §11.4, task I5a)', () => {
+  beforeEach(() => {
+    setActiveBanks(FIXTURE_BANKS);
+  });
+  afterEach(() => {
+    setActiveBanks(null);
+  });
+
+  /** Records every write of a session, and fails the next `failAdd` addBlock calls. */
+  class MockLog extends MemoryRepository {
+    readonly writes: string[] = [];
+    failAdd = 0;
+    override async createSession(...a: Parameters<MemoryRepository['createSession']>): Promise<void> {
+      this.writes.push('createSession');
+      await super.createSession(...a);
+    }
+    override async addBlock(...a: Parameters<MemoryRepository['addBlock']>): Promise<void> {
+      this.writes.push('addBlock');
+      if (this.failAdd > 0) {
+        this.failAdd--;
+        throw new Error('addBlock: disk I/O error');
+      }
+      await super.addBlock(...a);
+    }
+    override async finishSession(...a: Parameters<MemoryRepository['finishSession']>): Promise<void> {
+      this.writes.push('finishSession');
+      await super.finishSession(...a);
+    }
+    override async addDiagnostic(...a: Parameters<MemoryRepository['addDiagnostic']>): Promise<void> {
+      this.writes.push('addDiagnostic');
+      await super.addDiagnostic(...a);
+    }
+    override async saveModuleState(...a: Parameters<MemoryRepository['saveModuleState']>): Promise<void> {
+      this.writes.push('saveModuleState');
+      await super.saveModuleState(...a);
+    }
+    override async saveRatings(...a: Parameters<MemoryRepository['saveRatings']>): Promise<void> {
+      this.writes.push('saveRatings');
+      await super.saveRatings(...a);
+    }
+    override async saveExerciseStates(...a: Parameters<MemoryRepository['saveExerciseStates']>): Promise<void> {
+      this.writes.push('saveExerciseStates');
+      await super.saveExerciseStates(...a);
+    }
+    override async addWellbeing(...a: Parameters<MemoryRepository['addWellbeing']>): Promise<void> {
+      this.writes.push('addWellbeing');
+      await super.addWellbeing(...a);
+    }
+    override async saveSettings(...a: Parameters<MemoryRepository['saveSettings']>): Promise<void> {
+      this.writes.push('saveSettings');
+      await super.saveSettings(...a);
+    }
+    override async appendLog(...a: Parameters<MemoryRepository['appendLog']>): Promise<void> {
+      this.writes.push('appendLog');
+      await super.appendLog(...a);
+    }
+  }
+
+  const NO_SHOWN = (): ReadonlyMap<number, string> => new Map();
+  /** 27 right, 13 wrong, the last 10 without an answer. */
+  const KINDS = (i: number): MockKind => (i < 27 ? 'right' : i < 40 ? 'wrong' : 'none');
+
+  /** Plays the test on screen: `kinds` answers, `usedMs` on the clock. */
+  async function playMock(h: Harness, kinds: (i: number) => MockKind = KINDS, usedMs = 12 * MIN): Promise<StepOf<'mock_block'>> {
+    const s = expectStep(h.c, 'mock_block');
+    h.clock.advance(usedMs);
+    await h.c.submitMock(mockAnswers(s.items, kinds), usedMs);
+    return s;
+  }
+
+  /** A repository with caches a test must leave alone: a module level, a series rating and an exercise state. */
+  async function withCaches(repo: MemoryRepository): Promise<void> {
+    const modules = await repo.getModuleStates();
+    await repo.saveModuleState({ ...modules.szmr, lSaved: 7, lifetimeBlocks: 12 });
+    await repo.saveRatings(new Map([['arith', { rating: 1130, n: 9 }]]));
+    await repo.saveExerciseStates({ ...(await repo.getExerciseStates()), words: { ...defaultExerciseState('words'), rating: 1210, n: 30, sets: 3 } });
+  }
+
+  it('the flow: mock_block → mock_result → done without a card (§11.4); the session row is of kind mock, phase none', async () => {
+    const h = await begin(planMock(0));
+    expect(label(h.c.step)).toBe('mock_block');
+    await playMock(h);
+    expect(label(h.c.step)).toBe('mock_result');
+    h.clock.advance(MIN);
+    await h.c.continueAfterMockResult();
+    expect(expectStep(h.c, 'done')).toEqual({ kind: 'done', sessionId: h.c.sessionId, view: { kind: 'none' } });
+    expect(await h.repo.listSessions()).toEqual([expect.objectContaining({ id: h.c.sessionId, kind: 'mock', phase: 'none', endedAt: h.clock.now().toISOString() })]);
+  });
+
+  it('the tasks: buildMock(hashString(«mock:» + k), lastShown of every stored task, the flagged tasks, the places of the scale); k — the tests started plus 1', async () => {
+    const repo = new MemoryRepository();
+    // Two tests started before (one of them left), and a set that showed antonym records 1 and 2.
+    await repo.addSessions([session('m1', '2026-10-01T09:00:00', { kind: 'mock', phase: 'none' }), session('m2', '2026-10-08T09:00:00', { kind: 'mock', phase: 'none' }), session('l1', '2026-10-10T09:00:00', { kind: 'logic' })]);
+    await repo.addBlock(block('b1', 'l1', '2026-10-10T09:00:00', { module: 'words', lBefore: 0, lAfter: 0 }), [], [
+      item('i1', 'b1', '2026-10-10T09:01:00', { family: 'v_antonym', seed: 1, answer: 0, given: null }),
+      item('i2', 'b1', '2026-10-10T09:02:00', { family: 'v_antonym', seed: 2, answer: 0, given: null }),
+    ]);
+    // The record of place 3 («v_odd») that the test would take is flagged «Задание с ошибкой?».
+    const plain = buildMock(hashString('mock:3'), { lastShown: NO_SHOWN, flagged: [], slots: mockSlotNumbers(1) });
+    const odd = plain[2] as TaskItem;
+    expect(odd.pattern).toBe('v_odd');
+    const flaggedItems: FlaggedItem[] = [{ pattern: odd.pattern, seed: odd.seed, targetD: odd.targetD, given: null, at: '2026-10-11T09:00:00', appVersion: '0.4.0' }];
+    const h = await begin(planMock(2), { repo, flaggedItems });
+    const step = expectStep(h.c, 'mock_block');
+    const items = await repo.listLogicItems();
+    const lastShown = (p: string): ReadonlyMap<number, string> => new Map(items.filter((r) => r.family === p).map((r) => [r.seed, r.at]));
+    expect(step.items).toEqual(buildMock(hashString('mock:3'), { lastShown, flagged: flaggedItems, slots: mockSlotNumbers(1) }));
+    expect(step.items.filter((t) => t.pattern === 'v_odd').map((t) => t.seed)).not.toContain(odd.seed);
+    // Not the test of another number: k counts the tests started.
+    expect(step.items).not.toEqual(buildMock(hashString('mock:2'), { lastShown, flagged: flaggedItems, slots: mockSlotNumbers(1) }));
+    expect(step.limitMs).toBe(900_000);
+    expect(step.limitMs).toBe(mockLimitMs(1));
+  });
+
+  it('under the e2e scale: the twelve places and max(60 000, round(900 000 · scale)) ms', async () => {
+    const small = await begin(planMock(0), { scale: 0.05 });
+    const s = expectStep(small.c, 'mock_block');
+    expect(s.items).toEqual(buildMock(hashString('mock:1'), { lastShown: NO_SHOWN, flagged: [], slots: MOCK_E2E_SLOTS }));
+    expect(s.limitMs).toBe(60_000);
+    expect(expectStep((await begin(planMock(0), { scale: 0.2 })).c, 'mock_block').limitMs).toBe(180_000);
+    // The result reads on the scale of the fifty: 6 of 12 is «выше среднего».
+    await small.c.submitMock(mockAnswers(s.items, (i) => (i < 6 ? 'right' : 'wrong')), 50_000);
+    expect(expectStep(small.c, 'mock_result').view).toMatchObject({ score: 6, total: 12, level: 4 });
+  });
+
+  it('submitMock writes one block and one row per task, and nothing else: no check row, no exercise_state, no ratings, no module_state', async () => {
+    const repo = new MockLog();
+    await withCaches(repo);
+    const before = { modules: await repo.getModuleStates(), ratings: await repo.getRatings(), exercises: await repo.getExerciseStates() };
+    repo.writes.length = 0;
+    const h = await begin(planMock(0), { repo });
+    const shownAt = h.clock.now().toISOString();
+    const step = await playMock(h, KINDS, 754_000);
+    expect(repo.writes).toEqual(['createSession', 'addBlock']);
+    await h.c.continueAfterMockResult();
+    expect(repo.writes).toEqual(['createSession', 'addBlock', 'finishSession']);
+    expect(await repo.listDiagnostics()).toEqual([]);
+    expect(await repo.listWellbeing()).toEqual([]);
+    // The levels, the ratings and the states after the test are those before it.
+    expect(await repo.getModuleStates()).toEqual(before.modules);
+    expect(await repo.getRatings()).toEqual(before.ratings);
+    expect(await repo.getExerciseStates()).toEqual(before.exercises);
+
+    const [row] = await repo.listBlocks();
+    if (row === undefined) throw new Error('the block of the test');
+    const answers = mockAnswers(step.items, KINDS);
+    const model = mockResult({ items: step.items, answers, usedMs: 754_000, limitMs: 900_000, previous: null, at: shownAt });
+    expect(row).toMatchObject({ sessionId: h.c.sessionId, module: 'mock', lBefore: 0, lAfter: 0, score: 27 / 50, flags: [], startedAt: shownAt });
+    expect(JSON.parse(row.paramsJson)).toEqual(mockParams(step.items, 900_000));
+    expect(JSON.parse(row.summaryJson)).toEqual(mockSummary(model));
+    expect(JSON.parse(row.summaryJson)).toMatchObject({ score: 27, total: 50, answered: 40, usedMs: 754_000, limitMs: 900_000, substituted: 4 });
+
+    const rows = await repo.listLogicItems();
+    expect(rows).toHaveLength(50);
+    expect(rows.map((r) => [r.blockId, r.family, r.seed, r.correct])).toEqual(step.items.map((t, i) => [row.id, t.pattern, t.seed, i < 27]));
+    expect(rows.every((r) => r.timeLimitMs === null && r.dEff === null && r.reviewStage === null)).toBe(true);
+    expect(rows.map((r) => r.givenText === null)).toEqual(step.items.map((_, i) => i >= 40));
+  });
+
+  it('the result: mockResultView of the stored test against the last test stored before it', async () => {
+    const repo = new MemoryRepository();
+    await repo.addSessions([session('m0', '2026-10-07T09:00:00', { kind: 'mock', phase: 'none' })]);
+    await repo.addBlock(block('p0', 'm0', '2026-10-07T09:00:30', { module: 'mock', lBefore: 0, lAfter: 0, score: 0.48, summaryJson: JSON.stringify({ score: 24, total: 50 }) }), [], []);
+    const h = await begin(planMock(1), { repo });
+    const shownAt = h.clock.now().toISOString();
+    const step = await playMock(h);
+    const model = mockResult({ items: step.items, answers: mockAnswers(step.items, KINDS), usedMs: 12 * MIN, limitMs: 900_000, previous: { score: 24, at: '2026-10-07T09:00:30' }, at: shownAt });
+    const { view } = expectStep(h.c, 'mock_result');
+    expect(view).toEqual(mockResultView(model));
+    expect(view).toMatchObject({ score: 27, previous: 24, levelText: 'Выше среднего' });
+  });
+
+  it('wrong answers start the chains of «работа над ошибками», tasks without an answer do not (§4.6, §5.6)', async () => {
+    const h = await begin(planMock(0));
+    const step = await playMock(h);
+    await h.c.continueAfterMockResult();
+    const [rows, blocks, sessions] = await Promise.all([h.repo.listLogicItems(), h.repo.listBlocks(), h.repo.listSessions()]);
+    const kindOf = new Map(sessions.map((x) => [x.id, x.kind]));
+    const kinds = new Map(blocks.map((b) => [b.id, kindOf.get(b.sessionId) ?? 'mock']));
+    const chains = reviewChains(reviewInputs(rows, kinds, []));
+    const wrong = step.items.slice(27, 40);
+    const blank = step.items.slice(40);
+    expect(chains.length).toBeGreaterThan(0);
+    for (const c of chains) expect(wrong.some((t) => t.pattern === c.pattern && t.seed === c.seed)).toBe(true);
+    // Every wrong task of a kind that is trained too has its chain (a bank record its own, a generated kind the last
+    // mistake of the kind); a kind of «Как на тесте» only has none (Р12).
+    for (const t of wrong.filter((x) => patternOwner(x.pattern) !== 'mock')) expect(chains.some((c) => c.pattern === t.pattern)).toBe(true);
+    for (const t of blank) expect(chains.some((c) => c.pattern === t.pattern && c.seed === t.seed)).toBe(false);
+  });
+
+  it('a failed write: save_error until it is stored, then the result; given up on, no result and the session ends', async () => {
+    const repo = new MockLog();
+    repo.failAdd = 3;
+    const h = await begin(planMock(0), { repo });
+    await playMock(h);
+    expect(expectStep(h.c, 'save_error')).toMatchObject({ canAbandon: true, what: 'block' });
+    await h.c.retrySave();
+    expect(expectStep(h.c, 'mock_result').view.score).toBe(27);
+    expect(await repo.listBlocks()).toHaveLength(1);
+
+    const lost = new MockLog();
+    lost.failAdd = 3;
+    const g = await begin(planMock(0), { repo: lost });
+    await playMock(g);
+    expectStep(g.c, 'save_error');
+    await g.c.abandonPending();
+    expect(expectStep(g.c, 'done').view).toEqual({ kind: 'none' });
+    expect(await lost.listBlocks()).toEqual([]);
+    expect(await lost.listLogicItems()).toEqual([]);
+    expect((await lost.listSessions())[0]?.endedAt).not.toBeNull();
+  });
+
+  it('answers that are not those of the tasks are a RangeError before anything is written; the test stays on screen', async () => {
+    const repo = new MockLog();
+    const h = await begin(planMock(0), { repo });
+    const s = expectStep(h.c, 'mock_block');
+    const answers = mockAnswers(s.items, KINDS);
+    await expect(h.c.submitMock(answers.slice(1), MIN)).rejects.toThrow(RangeError);
+    await expect(h.c.submitMock(answers, -1)).rejects.toThrow(RangeError);
+    expect(h.c.step).toBe(s);
+    expect(repo.writes).toEqual(['createSession']);
+    await h.c.submitMock(answers, MIN);
+    expect(label(h.c.step)).toBe('mock_result');
+  });
+
+  it('the plan: one segment of «Как на тесте» in a session of its kind; anything else is refused at start, nothing is written', async () => {
+    const repo = new MemoryRepository();
+    const mock = planMock(0).segments[0] as Segment;
+    await expect(begin({ ...planMock(0), segments: [mock, mock] }, { repo })).rejects.toThrow(RangeError);
+    await expect(begin({ ...planMock(0), segments: [] }, { repo })).rejects.toThrow(RangeError);
+    await expect(begin({ ...planMock(0), segments: [{ ...mock, module: 'words' }] }, { repo })).rejects.toThrow(RangeError);
+    await expect(begin({ kind: 'free', seed: 1, segments: [mock] }, { repo })).rejects.toThrow(RangeError);
+    await expect(begin({ kind: 'mock', seed: 1, segments: [{ module: 'mental', purpose: 'logic', budgetMs: 0, items: 10 }] }, { repo })).rejects.toThrow(RangeError);
     expect(await repo.listSessions()).toEqual([]);
   });
 });

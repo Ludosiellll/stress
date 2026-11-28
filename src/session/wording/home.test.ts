@@ -18,6 +18,7 @@ import {
   doneLine,
   lastDoneText,
   minutesText,
+  mockDoneLine,
   streakLine,
   testText,
 } from './home';
@@ -180,6 +181,33 @@ describe('doneLine: the line of a done card (spec §7.9)', () => {
     expect(doneLine([outcome('szmr', 'first'), outcome('rdo', 'better')])).toBe('Сделано');
     expect(doneLine([outcome('szmr', 'usual'), outcome('rdo', null)])).toBe('Сделано');
     expect(doneLine([])).toBe('Сделано');
+  });
+});
+
+describe('the line of a done «Как на тесте» (spec §7.9)', () => {
+  it('«Сделано · {балл} из 50 · уровень {слово}»: the level of the score, in small letters', () => {
+    expect(mockDoneLine(27, 50)).toBe('Сделано · 27 из 50 · уровень выше среднего');
+    expect(mockDoneLine(13, 50)).toBe('Сделано · 13 из 50 · уровень низкий');
+    expect(mockDoneLine(14, 50)).toBe('Сделано · 14 из 50 · уровень ниже среднего');
+    expect(mockDoneLine(19, 50)).toBe('Сделано · 19 из 50 · уровень средний');
+    expect(mockDoneLine(30, 50)).toBe('Сделано · 30 из 50 · уровень высокий');
+    // The e2e scale: the twelve tasks, the level on the scale of the fifty.
+    expect(mockDoneLine(6, 12)).toBe('Сделано · 6 из 12 · уровень выше среднего');
+  });
+
+  it('a done card «Как на тесте» says it once its score is given (task I5b gives it from the home), «Сделано» without it', () => {
+    const mock = reaction({ part: 'logic', mode: 'mock', state: 'done', plan: { kind: 'mock', seed: 1, segments: [] }, minutes: 0, exercises: [] });
+    expect(cardTexts(mock, { firstCheck: false, rehearsal: false, outcomes: [], mock: { score: 27, total: 50 } })).toMatchObject({
+      title: 'Как на тесте',
+      doneLine: 'Сделано · 27 из 50 · уровень выше среднего',
+      minutesText: '',
+    });
+    expect(cardTexts(mock, { firstCheck: false, rehearsal: false, outcomes: [] }).doneLine).toBe('Сделано');
+    expect(cardTexts(mock, { firstCheck: false, rehearsal: false, outcomes: [], mock: null }).doneLine).toBe('Сделано');
+  });
+
+  it('passes the word lint of «Как на тесте»', () => {
+    for (let score = 0; score <= 50; score += 7) expect(findForbidden(mockDoneLine(score, 50), { mock: true })).toEqual([]);
   });
 });
 

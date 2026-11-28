@@ -1,4 +1,4 @@
-import { localDayNumber } from './dates';
+import { daysBetween, localDayNumber } from './dates';
 import type { ExerciseState } from './deriveLogic';
 import { planDiagnostic } from './diagnostic';
 import type { PhaseId, PhaseInfo } from './phases';
@@ -174,6 +174,34 @@ function planReaction(i: DayInput): DayPart {
     exercises: left.map((s) => s.module),
   };
   return isDone ? done(card) : card;
+}
+
+/** «Как на тесте» comes back this many calendar days after the last saved test (spec §5.7). */
+export const MOCK_EVERY_DAYS = 7;
+/** The first test comes once this many days with a finished card «Счёт и логика» are behind: on the third (§5.7). */
+export const MOCK_FIRST_AFTER_LOGIC_DAYS = 2;
+
+/**
+ * Whether «Как на тесте» is due today (§5.7). Never the day before the test date nor on it (`daysToTest` ≤ 1), nor on the
+ * day it was put off (`postponedOn`, the setting mockPostponedOn: «Не сегодня»; the next day it is due again). Without a
+ * saved test: once `logicDays` days with a finished card «Счёт и логика» are behind (MOCK_FIRST_AFTER_LOGIC_DAYS);
+ * after one: MOCK_EVERY_DAYS calendar days or more after it. `lastMockAt` is the last saved test of any origin, so a
+ * test from «Упражнения» starts the week again.
+ */
+export function isMockDue(i: { today: string; lastMockAt: string | null; logicDays: number; daysToTest: number | null; postponedOn: string | null }): boolean {
+  if ((i.daysToTest !== null && i.daysToTest <= 1) || i.postponedOn === i.today) return false;
+  if (i.lastMockAt === null) return i.logicDays >= MOCK_FIRST_AFTER_LOGIC_DAYS;
+  return daysBetween(i.lastMockAt, i.today) >= MOCK_EVERY_DAYS;
+}
+
+/**
+ * The plan of «Как на тесте» (§5.2, §5.6): one segment of the test, which the controller plays as one block of the places
+ * of its scale; the seed is that of the k-th test started, k = startedMocks + 1 (an abandoned test is never played again
+ * with the same tasks). No phase: the session stores `none`. RangeError for a count that is not a whole number ≥ 0.
+ */
+export function planMock(startedMocks: number): SessionPlan {
+  if (!Number.isInteger(startedMocks) || startedMocks < 0) throw new RangeError(`planMock: a count of tests is a whole number ≥ 0, got ${String(startedMocks)}`);
+  return { kind: 'mock', seed: hashString(`mock:${String(startedMocks + 1)}`), segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0 }] };
 }
 
 /** The first card not done, «Счёт и логика» first; null when every card is done. */

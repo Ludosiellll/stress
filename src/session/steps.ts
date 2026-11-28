@@ -11,6 +11,7 @@ import type { TableCell, TableParams, TableTaskId } from '../modules/tables/gorb
 import type { TaskItem } from '../modules/tasks/types';
 import type { InstructionView } from './instructionView';
 import type { CardDoneView } from './wording/cardDone';
+import type { MockResultView } from './wording/mock';
 import type { ResultCardView } from './wording/result';
 
 export { plural };
@@ -68,6 +69,12 @@ export type Step =
    * submitTaskSet; Esc with discardBlock and the answers given so far.
    */
   | { kind: 'task_set'; exercise: LogicExerciseId; items: SetItem[]; from: number; of: number }
+  /**
+   * «Как на тесте» (spec §5.3): its tasks (buildMock, the places of the scale) and the common limit (mockLimitMs), which
+   * runs by the wall clock from the first task. Answered once with submitMock; it has no Esc of the controller: «Прервать»
+   * leaves the session, and nothing but its row is stored.
+   */
+  | { kind: 'mock_block'; items: TaskItem[]; limitMs: number }
   /** A one-time lesson before a new kind of block (F13: the strategy before the first 3×3 card); ackLesson() goes on. */
   | { kind: 'lesson'; lines: readonly string[] }
   /**
@@ -81,6 +88,8 @@ export type Step =
    * session (§7.9). continueAfterResult() goes on.
    */
   | { kind: 'result'; exercise: ExerciseId; view: ResultCardView; last: boolean }
+  /** The result of «Как на тесте» (spec §5.5), once its block is stored; continueAfterMockResult() ends the session. */
+  | { kind: 'mock_result'; view: MockResultView }
   /**
    * Diagnostics: the block is played again, and this says why; ackNotice() starts it. A reaction block that was
    * timingUnreliable is replayed once (I1); the first Esc of a task restarts it (F11, Р32).
@@ -172,6 +181,14 @@ export interface TaskAnswer {
   given: string | null;
   timeMs: number;
   reason?: 'timeout' | 'skipped';
+}
+
+/** One answer of «Как на тесте» (spec §11.4): `given` as for a set (null — none); `visits` — how many times the task was opened. */
+export interface MockAnswer {
+  itemId: string;
+  given: string | null;
+  timeMs: number;
+  visits: number;
 }
 
 /** Оценённое задание набора (src/session/taskSet.ts): из него строятся строки logic_items, рейтинг, темп и разбор ошибок. */

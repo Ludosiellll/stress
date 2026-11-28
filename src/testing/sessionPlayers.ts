@@ -2,10 +2,13 @@ import type { BlockTimeline, Press, TrialSpec } from '../engine/reaction/types';
 import type { InputKey } from '../engine/types';
 import type { MemoryTrial } from '../modules/memory/generate';
 import type { MemoryAnswer } from '../modules/memory/score';
+import { ALPHABET } from '../modules/numseries/letters';
 import type { TimedSeriesItem } from '../modules/numseries/generate';
 import { taskSequence, type TableParams, type TableTaskId } from '../modules/tables/gorbov';
 import type { TableRun } from '../modules/tables/score';
-import type { SeriesAnswer } from '../session/steps';
+import { encodeAnswer, encodeChoice } from '../modules/tasks/answer';
+import type { AnswerSpec, TaskItem } from '../modules/tasks/types';
+import type { MockAnswer, SeriesAnswer } from '../session/steps';
 
 /** Synthetic players for controller tests and simulations: no runner, no DOM. */
 
@@ -71,4 +74,30 @@ export function perfectSeriesAnswers(items: readonly TimedSeriesItem[], timeMs =
 /** Every row reproduced exactly, `timeMs` each. */
 export function perfectMemoryAnswers(trials: readonly MemoryTrial[], timeMs = 3000): MemoryAnswer[] {
   return trials.map((t) => ({ given: [...t.items], timeMs }));
+}
+
+/** An answer that is wrong for `spec`, as a screen passes it: another number, another option, another pair, another letter. */
+export function wrongGiven(spec: AnswerSpec): string {
+  switch (spec.kind) {
+    case 'number':
+      return spec.value.n === 0 ? '1' : '0';
+    case 'choice':
+      return encodeChoice([(spec.key + 1) % spec.options]);
+    case 'pick2':
+      return encodeChoice(spec.key[0] === 0 && spec.key[1] === 1 ? [0, 2] : [0, 1]);
+    case 'letter':
+      return ALPHABET[spec.position % ALPHABET.length] as string;
+  }
+}
+
+/** What a player of «Как на тесте» does with a task: the right answer, a wrong one, or none. */
+export type MockKind = 'right' | 'wrong' | 'none';
+
+/** One answer per task of «Как на тесте»: `kinds(i)` says which, `timeMs(i)` how long (10 s by default), one visit each. */
+export function mockAnswers(tasks: readonly TaskItem[], kinds: (i: number) => MockKind, timeMs: (i: number) => number = () => 10_000): MockAnswer[] {
+  return tasks.map((t, i): MockAnswer => {
+    const k = kinds(i);
+    const given = k === 'right' ? encodeAnswer(t.answer) : k === 'wrong' ? wrongGiven(t.answer) : null;
+    return { itemId: t.id, given, timeMs: timeMs(i), visits: 1 };
+  });
 }

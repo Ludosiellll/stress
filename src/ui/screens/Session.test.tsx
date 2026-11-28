@@ -11,6 +11,7 @@ import type { BlockTimeline, TrialSpec } from '../../engine/reaction/types';
 import type { DiscardOutcome, SessionStartOptions } from '../../session/controller';
 import { DIAGNOSTIC_RESTART_NOTICE, UNRELIABLE_REPLAY_NOTICE, type LegacyCheckDone, type Step, type StepOf } from '../../session/steps';
 import type { CardDoneView } from '../../session/wording/cardDone';
+import type { MockResultView } from '../../session/wording/mock';
 import type { ResultCardView } from '../../session/wording/result';
 import { frameStamps, manualFrames, mockCanvas, nextTask, settleUntil, stamped, type ManualFrames } from '../../testing/domFakes';
 import { createAudioOut, type AudioOut } from '../../runtime/audio/audioOut';
@@ -507,6 +508,38 @@ describe('Session steps', () => {
     expect(actionOf('Закончить на сегодня')).toBe('exit');
     await click('Закончить на сегодня');
     expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it('«Как на тесте» and its result have no screen yet (task I5b): their steps say what they hold, the way out leaves the session', async () => {
+    const test: StepOf<'mock_block'> = { kind: 'mock_block', items: [], limitMs: 900_000 };
+    const first = await renderSession(fakeDriver(test));
+    expect(shownScreen()).toBe('mock');
+    expect(screen.getByRole('heading', { name: 'Как на тесте · 0 заданий' })).toBeTruthy();
+    await click('Закончить на сегодня');
+    expect(first.onExit).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    const view: MockResultView = {
+      title: 'Как на тесте · 27 ноября',
+      score: 27,
+      total: 50,
+      previous: 24,
+      level: 4,
+      levelText: 'Выше среднего',
+      goalLine: null,
+      typeRows: [],
+      tips: [],
+      countsLine: null,
+      figuresNote: '',
+      details: [],
+      mistakes: [],
+    };
+    const result = await renderSession(fakeDriver({ kind: 'mock_result', view }));
+    expect(shownScreen()).toBe('mock-result');
+    expect(screen.getByRole('heading', { name: 'Как на тесте · 27 ноября · 27 из 50 · в прошлый раз 24' })).toBeTruthy();
+    expect(actionOf('Закончить на сегодня')).toBe('exit');
+    await click('Закончить на сегодня');
+    expect(result.onExit).toHaveBeenCalledTimes(1);
   });
 
   it('renders the view of each step kind', async () => {

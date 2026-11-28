@@ -168,9 +168,9 @@ function statItems(ctx: SetContext): LogicDeriveItem[] {
 
 /**
  * When each record of a pattern was shown last, over the history of every session and the tasks shown and dropped in
- * this one (pickBankItem's lastShown).
+ * this one (pickBankItem's lastShown; «Как на тесте» takes its records by it too, §5.2).
  */
-function lastShownOf(history: readonly LogicItemRow[], dropped: SetContext['shown'] = []): (pattern: PatternId) => ReadonlyMap<number, string> {
+export function lastShownOf(history: readonly LogicItemRow[], dropped: SetContext['shown'] = []): (pattern: PatternId) => ReadonlyMap<number, string> {
   const byPattern = new Map<PatternId, Map<number, string>>();
   const seen = [...history.map((row) => ({ pattern: row.family, seed: row.seed, at: row.at })), ...dropped];
   for (const { pattern, seed, at } of seen) {
@@ -275,33 +275,41 @@ function seriesAnswerNumber(spec: AnswerSpec): number {
 }
 
 /**
- * The logic_items rows of a scored set (§10.3), all at `at`, in the order of the tasks: family — the kind; answer — the
- * number of a series family, 0 for every other kind; given — the series' answer as a number (null without one or for
- * the other kinds); answerText — encodeAnswer, givenText — encodeGiven, dEff and the limit of the task, reviewStage —
- * its review number. New ids are UUID v4.
+ * The logic_items row of one answered task (§10.3), at `at`: family — the kind; answer — the number of a series family, 0
+ * for every other kind; given — the series' answer as a number (null without one or for the other kinds); answerText —
+ * encodeAnswer, givenText — encodeGiven; the limit, D_eff and the review number as `o` gives them. A new UUID v4 id.
  */
+export function taskRow(
+  blockId: string,
+  task: TaskItem,
+  answer: { given: string | null; timeMs: number },
+  correct: boolean,
+  at: string,
+  o: Pick<LogicItemRow, 'timeLimitMs' | 'dEff' | 'reviewStage'>,
+): LogicItemRow {
+  const series = isSeriesFamily(task.pattern);
+  return {
+    id: uuidv4(),
+    blockId,
+    family: task.pattern,
+    seed: task.seed,
+    difficulty: task.difficulty,
+    answer: series ? seriesAnswerNumber(task.answer) : 0,
+    given: series && answer.given !== null ? seriesNumber(task.answer, answer.given) : null,
+    correct,
+    timeMs: answer.timeMs,
+    timeLimitMs: o.timeLimitMs,
+    at,
+    answerText: encodeAnswer(task.answer),
+    givenText: encodeGiven(task.answer, answer.given),
+    dEff: o.dEff,
+    reviewStage: o.reviewStage,
+  };
+}
+
+/** The logic_items rows of a scored set (§10.3), all at `at`, in the order of the tasks: taskRow with the limit, D_eff and review number of each. */
 export function setRows(blockId: string, results: readonly SetItemResult[], at: string): LogicItemRow[] {
-  return results.map(({ item, answer, correct, dEff }): LogicItemRow => {
-    const { task } = item;
-    const series = isSeriesFamily(task.pattern);
-    return {
-      id: uuidv4(),
-      blockId,
-      family: task.pattern,
-      seed: task.seed,
-      difficulty: task.difficulty,
-      answer: series ? seriesAnswerNumber(task.answer) : 0,
-      given: series && answer.given !== null ? seriesNumber(task.answer, answer.given) : null,
-      correct,
-      timeMs: answer.timeMs,
-      timeLimitMs: item.timeLimitMs,
-      at,
-      answerText: encodeAnswer(task.answer),
-      givenText: encodeGiven(task.answer, answer.given),
-      dEff,
-      reviewStage: item.review,
-    };
-  });
+  return results.map(({ item, answer, correct, dEff }) => taskRow(blockId, item.task, answer, correct, at, { timeLimitMs: item.timeLimitMs, dEff, reviewStage: item.review }));
 }
 
 /**
