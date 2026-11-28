@@ -4,10 +4,12 @@ import { MemoryRepository } from '../data/memoryRepository';
 import { exportBundle } from '../data/export';
 import { block, item, session, trial } from '../data/repository.contract';
 import { deriveRatings } from '../engine/derive';
+import { planFree } from '../engine/planner';
+import type { SessionKind } from '../engine/types';
 import { moduleTitles } from '../modules/registry';
 import { nextTask, settleUntil } from '../testing/domFakes';
 import { createFakePlatform, type FakePlatformOptions } from '../testing/fakePlatform';
-import App from './App';
+import App, { worldOf } from './App';
 
 /** The data-screen of the screen on display (spec §8.14). */
 const shownScreen = (): string | null => document.querySelector('[data-screen]')?.getAttribute('data-screen') ?? null;
@@ -188,6 +190,22 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(await screen.findByRole('button', { name: 'Начать тренировку' })).toBeTruthy();
     expect(calls).toBe(2);
+  });
+});
+
+describe('worldOf (spec §9.2)', () => {
+  it.each<[SessionKind, 'paper' | 'device']>([
+    ['training', 'device'],
+    ['diagnostic', 'device'],
+    ['free', 'device'],
+    ['logic', 'paper'],
+    ['mock', 'paper'],
+  ])('a %s session is drawn on %s', (kind, world) => {
+    expect(worldOf({ screen: 'session', plan: { ...planFree('pzmr', 1), kind }, from: 'home' })).toBe(world);
+  });
+
+  it('every section outside a session is paper', () => {
+    for (const screen of ['home', 'results', 'exercises', 'settings'] as const) expect(worldOf({ screen })).toBe('paper');
   });
 });
 

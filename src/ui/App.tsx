@@ -29,7 +29,7 @@ type Route =
 type World = 'paper' | 'device';
 
 /** Paper outside a session; in a session, the world of its kind (spec §9.2): reaction and memory on the device. */
-function worldOf(route: Route): World {
+export function worldOf(route: Route): World {
   if (route.screen !== 'session') return 'paper';
   switch (route.plan.kind) {
     case 'training':

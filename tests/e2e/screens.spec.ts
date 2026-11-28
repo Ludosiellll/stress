@@ -421,6 +421,19 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   const hint = page.getByText('Перезапуск уже использован — доведи задание до конца.');
   await escapeUntil(page, hint);
   await shootStimulus(page, 'pzmr', 'reaction-restart-used-hint');
+  // The hint sits beside the block's root and sets back the 0.3.0 font itself (spec §9.6, stimulus.css).
+  expect(await computedStyles(page, '.session-hint', ['font-family', 'font-size', 'line-height', 'font-weight', 'color', 'position', 'top', 'text-align', 'margin-top'])).toEqual({
+    'font-family': STIMULUS_FONT,
+    'font-size': '16px',
+    'line-height': '24px',
+    'font-weight': '400',
+    color: 'rgb(154, 154, 154)',
+    position: 'fixed',
+    top: '4px',
+    'text-align': 'center',
+    'margin-top': '0px',
+    background: 'rgb(31, 31, 31)',
+  });
   await setPressDelay(page, 280);
 
   let summaryShot = false;
@@ -444,6 +457,15 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
 
   await playSession(page, { stopAt: 'series' });
   await shot(page, 'numseries');
+  // The time bar of a diagnostic series item, as 0.3.0 drew it (spec §9.6).
+  expect(await computedStyles(page, '.series .timebar-wrap', ['margin-top'])).toMatchObject({ 'margin-top': '32px' });
+  expect(await computedStyles(page, '.series .timebar', ['height', 'background-color'])).toMatchObject({ height: '4px', 'background-color': 'rgb(58, 58, 58)' });
+  expect(await computedStyles(page, '.series .timebar-fill', ['height', 'background-color'])).toMatchObject({ height: '4px', 'background-color': 'rgb(154, 154, 154)' });
+  expect(await computedStyles(page, '.series .timebar-wrap .muted', ['font-family', 'font-size', 'color'])).toMatchObject({
+    'font-family': STIMULUS_FONT,
+    'font-size': '16px',
+    color: 'rgb(154, 154, 154)',
+  });
 
   // The W2 segments at their diagnostic levels: Помехоустойчивость L 8 (7 figures, flicker; window 456 ms),
   // Струп L 8 (3 colours, key legend; 1099 ms), Переключение правил L 5 (cue 475 ms ahead; 1369 ms).
@@ -990,10 +1012,11 @@ test('stimulus screens keep their computed styles', async ({ page }) => {
   await untilInstruction(page, 'memory', 'Клетки загораются');
   await begin(page);
   await expect(page.locator('.memory-cell').first()).toBeVisible({ timeout: 30_000 });
-  const cell = await computedStyles(page, '.memory-cell', CELL_PROPS);
-  expect({ ...cell, 'font-size': '' }).toEqual({
+  // The grid of this level is 3×3: a cell is max(48 px, min(60vh, 80vw) / 3) = 160 px at 1280×800, its digit 0.4 of it.
+  await expect(page.locator('.memory-cell')).toHaveCount(9);
+  expect(await computedStyles(page, '.memory-cell', CELL_PROPS)).toEqual({
     'font-family': STIMULUS_FONT,
-    'font-size': '',
+    'font-size': '64px',
     'min-height': '48px',
     'border-radius': '0px',
     'font-weight': '700',

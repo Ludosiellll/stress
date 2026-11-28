@@ -115,7 +115,8 @@ function SessionFlow({
   measureFrames = sampleFrames,
   startSession = startController,
   rootRef,
-}: SessionProps & { rootRef: RefObject<HTMLElement | null> }) {
+  onSignal,
+}: SessionProps & { rootRef: RefObject<HTMLElement | null>; onSignal: (signal: boolean) => void }) {
   const { platform, repo, audio } = useApp();
   const hooks = e2eHooks();
   const [phase, setPhase] = useState<Phase>({ kind: 'check' });
@@ -172,17 +173,16 @@ function SessionFlow({
     root.querySelector<HTMLElement>('h2[tabindex="-1"]')?.focus();
   });
 
-  // The new screens' rules apply inside .app-chrome only: the session window carries the class on its text screens (it
-  // opens on one, the check) and drops it, before the paint, while a signal screen is on display, so none of them
-  // reaches that screen (spec §9.6). When the flow goes (a render error), the fallback screen is a text screen again.
+  // Whether a signal screen is on display (U-R30): the session window renders .app-chrome from it. Told from a layout
+  // effect, so the class is gone before the paint, and before the block's runner starts (a task after its view mounts).
+  // When the flow goes (a render error), the fallback screen is a text screen again.
   const signal = step !== null && isBlockStep(step) && notice === null && pause === null && (discarding === null || step === discarding);
   useLayoutEffect(() => {
-    const root = rootRef.current;
-    root?.classList.toggle('app-chrome', !signal);
+    onSignal(signal);
     return () => {
-      root?.classList.add('app-chrome');
+      onSignal(false);
     };
-  }, [signal, rootRef]);
+  }, [signal, onSignal]);
 
   const exit = (): void => {
     fullscreen(false);
@@ -606,10 +606,13 @@ class SessionBoundary extends Component<BoundaryProps, { failed: boolean }> {
 export default function Session(props: SessionProps) {
   const { platform, repo } = useApp();
   const root = useRef<HTMLElement>(null);
+  // The new screens' rules apply inside .app-chrome only: the session window carries the class on its text screens (it
+  // opens on one, the check) and not while a signal screen is on display, so none of them reaches that screen (§9.6).
+  const [signal, setSignal] = useState(false);
   return (
-    <section className="session app-chrome" aria-label="Сессия" ref={root}>
+    <section className={signal ? 'session' : 'session app-chrome'} aria-label="Сессия" ref={root}>
       <SessionBoundary repo={repo} platform={platform} onExit={props.onExit}>
-        <SessionFlow {...props} rootRef={root} />
+        <SessionFlow {...props} rootRef={root} onSignal={setSignal} />
       </SessionBoundary>
     </section>
   );

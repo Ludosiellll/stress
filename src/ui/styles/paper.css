@@ -8,6 +8,8 @@
 :where(.app-chrome) {
   color: var(--text);
   font: 400 18px/1.55 var(--font-ui);
+  /* Native radios, checkboxes and sliders in the pen colour. */
+  accent-color: var(--pen);
 }
 
 :where(.app-chrome) *::before,
@@ -46,6 +48,7 @@
 :where(.app-chrome) .btn-small {
   height: 40px;
   padding: 0 16px;
+  font-size: 16px;
 }
 
 /* The key after the label of the main button: «Начать Enter». */

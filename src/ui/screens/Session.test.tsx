@@ -13,6 +13,7 @@ import { frameStamps, manualFrames, mockCanvas, nextTask, settleUntil, stamped, 
 import { createAudioOut, type AudioOut } from '../../runtime/audio/audioOut';
 import { FakeAudioContext } from '../../testing/fakeAudio';
 import { createFakePlatform, type FakePlatform } from '../../testing/fakePlatform';
+import { AppContext } from '../AppContext';
 import { renderWithApp } from '../testUtils';
 import Session, { type SessionDriver } from './Session';
 
@@ -157,6 +158,8 @@ interface Rendered {
   onExit: Mock<() => void>;
   startSession: Mock<(o: SessionStartOptions) => Promise<SessionDriver>>;
   unmount: () => void;
+  /** Renders the session again with new props (a fresh `onExit`, `measureFrames` and app context), as a parent would. */
+  rerender: () => void;
 }
 
 async function renderSession(
@@ -172,17 +175,11 @@ async function renderSession(
     started = true;
     return d;
   });
-  const { unmount } = renderWithApp(
-    <Session
-      plan={o.plan ?? PLAN}
-      onExit={onExit}
-      measureFrames={() => Promise.resolve(frameStamps(61, 1000 / 60))}
-      startSession={startSession}
-    />,
-    platform,
-    repo,
-    o.audio,
+  const session = (exit: () => void) => (
+    <Session plan={o.plan ?? PLAN} onExit={exit} measureFrames={() => Promise.resolve(frameStamps(61, 1000 / 60))} startSession={startSession} />
   );
+  const audio = o.audio ?? createAudioOut(null);
+  const { unmount, rerender } = renderWithApp(session(onExit), platform, repo, audio);
   // Not waitFor/findBy: the first step must be on screen with its key listeners attached before a test presses a key.
   if (o.charging === false) {
     await settleUntil(() => screen.queryByRole('button', { name: 'Назад' }) !== null, 'the power warning');
@@ -190,7 +187,16 @@ async function renderSession(
     // The controller has started and its first step (or the error screen of a broken one) replaced «Загрузка…».
     await settleUntil(() => started && screen.queryByText('Загрузка…') === null, 'the first step on screen');
   }
-  return { platform, repo, onExit, startSession, unmount };
+  return {
+    platform,
+    repo,
+    onExit,
+    startSession,
+    unmount,
+    rerender: () => {
+      rerender(<AppContext.Provider value={{ platform, repo, audio }}>{session(() => { onExit(); })}</AppContext.Provider>);
+    },
+  };
 }
 
 async function press(key: string): Promise<void> {
@@ -480,6 +486,23 @@ describe('Session steps', () => {
     await press('Escape');
     expect(shownScreen()).toBe('pause');
     expect(chrome()).toBe(true);
+  });
+
+  it('the class stays off a running block when the session renders again with new props (U-R30)', async () => {
+    const chrome = (): boolean | undefined => document.querySelector('section.session')?.classList.contains('app-chrome');
+    for (const step of [REACTION, TABLE, SERIES, MEMORY]) {
+      const r = await renderSession(fakeDriver(step));
+      expect(chrome(), step.kind).toBe(false);
+      act(() => {
+        r.rerender();
+      });
+      await act(async () => {
+        await nextTask();
+      });
+      expect(shownScreen(), step.kind).toBe(step.kind === 'numseries_block' ? 'series' : step.kind.replace('_block', ''));
+      expect(chrome(), step.kind).toBe(false);
+      cleanup();
+    }
   });
 
   it('walks instruction → summary → fatigue → wellbeing → done and back home', async () => {

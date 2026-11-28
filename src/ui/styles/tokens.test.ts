@@ -124,7 +124,7 @@ describe('tokens (spec §9.3)', () => {
       s2: '16px',
       s3: '24px',
       s4: '40px',
-      cell: '24px',
+      'grid-cell': '24px',
       radius: '6px',
       'radius-small': '4px',
       'font-ui': "'Golos Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif",
@@ -208,8 +208,23 @@ describe('the new screens and the 0.3.0 screens under .app-chrome (spec §9.2, �
     }
   });
 
+  it('the 0.3.0 rules sit in the cascade layer legacy, so any rule of the new screens wins over them', () => {
+    const text = css['legacy.css'];
+    const open = text.indexOf('@layer legacy {');
+    expect(open).toBeGreaterThanOrEqual(0);
+    // The layer's closing brace: the first "}" at the start of a line after it.
+    const close = text.indexOf('\n}', open);
+    const outside = rules(text.slice(close + 2)).flatMap((r) => r.selectors);
+    // Only the overrides of new components on old markup stay outside the layer.
+    expect(outside).toEqual([':where(.app-chrome) .wellbeing .field']);
+    expect(rules(text.slice(open, close)).length).toBeGreaterThan(60);
+    for (const name of ['tokens.css', 'paper.css', 'device.css', 'stimulus.css'] as const) expect(css[name], name).not.toMatch(/@layer/);
+  });
+
   it('the base of the new screens is 18 px in px on the container, the focus ring 3 px at 3 px (§9.2, §9.7 p. 1)', () => {
     expect(declaration(css['paper.css'], ':where(.app-chrome)', 'font')).toBe('400 18px/1.55 var(--font-ui)');
+    expect(declaration(css['paper.css'], ':where(.app-chrome)', 'accent-color')).toBe('var(--pen)');
+    expect(declaration(css['paper.css'], ':where(.app-chrome) .btn-small', 'font-size')).toBe('16px');
     expect(declaration(css['paper.css'], ':where(.app-chrome) :focus-visible', 'outline')).toBe('3px solid var(--focus)');
     expect(declaration(css['paper.css'], ':where(.app-chrome) :focus-visible', 'outline-offset')).toBe('3px');
     expect(declaration(css['paper.css'], ':where(.app-chrome) [tabindex="-1"]:focus', 'outline')).toBe('none');
@@ -228,6 +243,13 @@ describe('the new screens and the 0.3.0 screens under .app-chrome (spec §9.2, �
     expect(declaration(css['legacy.css'], disabled, 'border-color')).toBe('var(--border)');
     expect(declaration(css['legacy.css'], disabled, 'color')).toBe('var(--text-soft)');
     expect(declaration(css['legacy.css'], disabled, 'cursor')).toBe('default');
+  });
+
+  it('no heading of the 0.3.0 screens is smaller than the 18 px body text', () => {
+    const px = (v: string): number => (v.endsWith('rem') ? 16 * Number(v.slice(0, -3)) : Number(v.replace('px', '')));
+    for (const h of [':where(.app-chrome) h1', ':where(.app-chrome) h2', ':where(.app-chrome) h3', ':where(.app-chrome) .chart-card h3']) {
+      expect(px(declaration(css['legacy.css'], h, 'font-size')), h).toBeGreaterThanOrEqual(18);
+    }
   });
 
   it('chart labels render at 12 px or more in the narrowest chart card', () => {
