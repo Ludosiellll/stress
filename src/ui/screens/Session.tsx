@@ -1,5 +1,6 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode, type RefObject } from 'react';
 import type { Repository } from '../../data/repository';
+import type { PartId } from '../../engine/dayPlan';
 import type { SessionPlan } from '../../engine/planner';
 import type { Platform } from '../../platform';
 import { isBlockStep, SessionController, type SessionStartOptions } from '../../session/controller';
@@ -47,6 +48,8 @@ export type SessionDriver = Pick<
 
 export interface SessionProps {
   plan: SessionPlan;
+  /** A card of the day: the other card while it is not done (the end of the card names it, §7.9). */
+  otherCard?: PartId | null;
   onExit: () => void;
   /** Frame timestamps for the pre-session check; tests replace the 1-second sampler. */
   measureFrames?: (signal: AbortSignal) => Promise<number[]>;
@@ -111,6 +114,7 @@ const NOT_STARTED: Omit<BlockProgress, 'step'> = { share: 0, answered: [] };
  */
 function SessionFlow({
   plan,
+  otherCard = null,
   onExit,
   measureFrames = sampleFrames,
   startSession = startController,
@@ -197,7 +201,7 @@ function SessionFlow({
       try {
         const [settings, appVersion] = await Promise.all([repo.getSettings(), platform.appVersion()]);
         stressVolume.current = settings.stressVolume;
-        const c = await startSession({ repo, plan, layout: settings.layout, now: () => new Date(), appVersion, scale: hooks.scale });
+        const c = await startSession({ repo, plan, otherCard, layout: settings.layout, now: () => new Date(), appVersion, scale: hooks.scale });
         if (live.current) setPhase({ kind: 'running', c });
       } catch (e) {
         fullscreen(false);

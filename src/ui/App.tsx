@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { Repository } from '../data/repository';
+import type { PartId } from '../engine/dayPlan';
 import type { SessionPlan } from '../engine/planner';
 import { getPlatform, type Platform } from '../platform';
 import { browserAudioOut } from '../runtime/audio/audioOut';
@@ -23,7 +24,7 @@ type Route =
   | { screen: 'results' }
   | { screen: 'exercises' }
   | { screen: 'settings' }
-  | { screen: 'session'; plan: SessionPlan; from: 'home' | 'exercises' };
+  | { screen: 'session'; plan: SessionPlan; from: 'home' | 'exercises'; otherCard?: PartId | null };
 
 /** The two looks of the app (spec §9.1): «тетрадь» and «прибор». */
 type World = 'paper' | 'device';
@@ -52,10 +53,10 @@ export interface AppProps {
 function Screens({ route, go, lock }: { route: Route; go: (next: Route) => void; lock: (locked: boolean) => void }) {
   switch (route.screen) {
     case 'home':
-      return <Home onStart={(plan) => { go({ screen: 'session', plan, from: 'home' }); }} />;
+      return <Home onStart={(plan, otherCard) => { go({ screen: 'session', plan, from: 'home', otherCard }); }} onSettings={() => { go({ screen: 'settings' }); }} />;
     case 'session': {
       const { from } = route;
-      return <Session plan={route.plan} onExit={() => { go({ screen: from }); }} />;
+      return <Session plan={route.plan} otherCard={route.otherCard ?? null} onExit={() => { go({ screen: from }); }} />;
     }
     case 'exercises':
       return <Free onStart={(plan) => { go({ screen: 'session', plan, from: 'exercises' }); }} />;

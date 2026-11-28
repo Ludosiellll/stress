@@ -273,3 +273,167 @@
   outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
+
+/* ---------- «Сегодня»: the date, the test and the cards of the day (§8.2; mockup frames 1а–1в) ---------- */
+
+/* The 640 px column of the sections, under the items of the top bar. */
+:where(.app-chrome) .today {
+  width: 640px;
+  max-width: calc(100% - 32px);
+  margin: 0 auto;
+  padding-bottom: 40px;
+}
+
+:where(.app-chrome) .t-title {
+  margin: 0;
+  font: 600 30px/1.2 var(--font-ui);
+  letter-spacing: -0.01em;
+}
+
+:where(.app-chrome) .t-card {
+  margin: 0;
+  font: 600 22px/1.3 var(--font-ui);
+}
+
+/* The date on the left, the test on the right, on one baseline. */
+:where(.app-chrome) .day {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 24px;
+  padding: 44px 0 28px;
+}
+
+:where(.app-chrome) .day p {
+  margin: 0;
+  color: var(--text-soft);
+}
+
+/* «До теста 23 дня»: the number in the text colour and the type of numbers. */
+:where(.app-chrome) .day b {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.app-chrome) .day-part {
+  margin-top: 16px;
+}
+
+:where(.app-chrome) .part-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+
+:where(.app-chrome) .part-head span {
+  color: var(--text-soft);
+}
+
+/*
+ * An expanded card: a row per exercise, its name in a column of its own — 196 px as in the mockup, wider when a name
+ * needs it («Нажать или удержаться», «Длинная серия: …»), the same for every row (a subgrid), so no name wraps.
+ */
+:where(.app-chrome) .inside {
+  display: grid;
+  grid-template-columns: minmax(196px, max-content) minmax(0, 1fr);
+  column-gap: 16px;
+  margin: 14px 0 24px;
+  padding: 0;
+  list-style: none;
+}
+
+:where(.app-chrome) .inside li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding: 5px 0;
+}
+
+:where(.app-chrome) .inside b {
+  font-weight: 500;
+}
+
+:where(.app-chrome) .inside span {
+  color: var(--text-soft);
+  font-size: 16px;
+}
+
+/* The lines of a special day. */
+:where(.app-chrome) .inside.is-plain {
+  display: block;
+}
+
+:where(.app-chrome) .inside.is-plain li {
+  display: block;
+  padding: 4px 0;
+}
+
+/* A collapsed or a done card: one row, the button on the right, the names under it. */
+:where(.app-chrome) .part.is-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px 24px;
+}
+
+:where(.app-chrome) .part.is-row p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 16px;
+}
+
+:where(.app-chrome) .part.is-row .done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 18px;
+}
+
+/* The link of a special day, under its card. */
+:where(.app-chrome) .under {
+  margin: 10px 0 0;
+  font-size: 16px;
+}
+
+/* The lines under the cards: the day done, the series of days, the taper. */
+:where(.app-chrome) .day-lines {
+  margin-top: 24px;
+}
+
+:where(.app-chrome) .day-lines p {
+  margin: 0 0 6px;
+  color: var(--text-soft);
+  font-size: 16px;
+}
+
+:where(.app-chrome) .day-lines .is-all-done {
+  color: var(--text);
+  font-size: 18px;
+}
+
+/* The tick of the pen: always next to the words it marks. */
+:where(.app-chrome) .mark {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  vertical-align: -5px;
+}
+
+:where(.app-chrome) .mark.ok {
+  color: var(--pen);
+}
+
+/* A link that does something here (not a page to open) is a button drawn as the link. */
+:where(.app-chrome) button.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}

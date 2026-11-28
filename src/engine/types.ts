@@ -27,6 +27,20 @@ export function isReactionModule(m: BlockModuleId): m is ReactionModuleId {
   return REACTION_SET.has(m);
 }
 
+/**
+ * The exercises of the card «Реакция и внимание» (spec §6.3, §6.6): every module but number series, which went to the
+ * card «Счёт и логика». The one list of the card: its calibration (phases), its training days (card2Sessions) and its
+ * two pools, MAIN_POOL ∪ SHORT_POOL (the planner's tests hold them to it).
+ */
+export const REACTION_CARD_MODULES: readonly ModuleId[] = MODULE_IDS.filter((m) => m !== 'numseries');
+
+const REACTION_CARD_SET: ReadonlySet<string> = new Set<string>(REACTION_CARD_MODULES);
+
+/** One of REACTION_CARD_MODULES: a block of the card «Реакция и внимание». */
+export function isReactionCardModule(m: BlockModuleId): m is ModuleId {
+  return REACTION_CARD_SET.has(m);
+}
+
 /** The reaction modules whose level is a load band every 4 levels (F3); their ladders live in the modules. */
 export const BAND_MODULES = ['pzmr', 'szmr', 'gonogo', 'pomeh', 'stroop', 'taskswitch'] as const satisfies readonly ReactionModuleId[];
 export type BandModuleId = (typeof BAND_MODULES)[number];

@@ -4,6 +4,7 @@ import type { BlockRow, LogicItemRow, TrialRow, WellbeingRow } from '../data/row
 import { detectFatigue, nextLevel, stabilityHold, startLevel, type DeltaInput } from '../engine/adaptive';
 import { daysBetween, localDayIso } from '../engine/dates';
 import { dayForm } from '../engine/dayForm';
+import type { PartId } from '../engine/dayPlan';
 import { deriveModuleStates, isCleanBlock, isCountedSession, movesLevel } from '../engine/derive';
 import { SERIES_FORMS, nextSeriesForm, parseResults, type DiagnosticResults, type ModuleRestarts } from '../engine/diagnostic';
 import type { Rating } from '../engine/elo';
@@ -95,6 +96,8 @@ import { restLine } from './wording/rest';
 export interface SessionStartOptions {
   repo: Repository;
   plan: SessionPlan;
+  /** A card of the day: the other card, not done when this one starts (the line «Ещё не сделано: …», §7.9; task U4b1). */
+  otherCard?: PartId | null;
   /**
    * The user's own layout (the primary): diagnostics and test-format runs play it, the other blocks the plan's layout of
    * the day when it has one (F9). A block that needs more keys than the mouse has switches to the keyboard.

@@ -1,73 +1,51 @@
 import type { Repository } from '../data/repository';
-import type { BlockLevelRow, DiagnosticRow, SessionRow, Settings } from '../data/rows';
-import { signedDaysBetween } from '../engine/dates';
-import { MODULE_IDS } from '../engine/derive';
-import { parseResults, planDiagnostic } from '../engine/diagnostic';
+import type { BlockLevelRow, SessionRow, Settings } from '../data/rows';
+import { localDayNumber } from '../engine/dates';
+import { planDay, type DayInput, type DayPart, type PartId, type PartMode } from '../engine/dayPlan';
+import { deriveModuleStates } from '../engine/derive';
 import { trainingDayNumber } from '../engine/layouts';
-import { BASE_DAYS, CALIBRATION_BLOCKS, currentPhase, firstSessionAt, type PhaseId, type PhaseInfo } from '../engine/phases';
-import {
-  PART_MINUTES,
-  TEST_FORMAT_MINUTES,
-  isDiagnosticDue,
-  isRehearsalDue,
-  isTestFormat,
-  planTraining,
-  type ModuleState,
-  type Segment,
-  type SessionPlan,
-} from '../engine/planner';
-import { readinessOfLatest, type Ability, type Readiness } from '../engine/readiness';
-import { hashString } from '../engine/rng';
+import { currentPhase, firstSessionAt, type PhaseInfo } from '../engine/phases';
+import type { ModuleState, SessionPlan } from '../engine/planner';
 import { computeStreak } from '../engine/streak';
-import { plural } from '../engine/text';
-import type { ModuleId, ReactionModuleId } from '../engine/types';
-import { moduleTitles } from '../modules/registry';
-import { dayLayoutLine } from '../session/steps';
-import { signalsText, TEST_FORMAT_NAMES } from '../session/testFormat';
-import { budgetMinutes } from './format';
+import { BLOCK_MODULE_IDS, isLogicExerciseId, isReactionCardModule, type BlockModuleId, type ModuleId, type SessionKind } from '../engine/types';
+import { sessionOutcomes, type ExerciseOutcome } from '../session/resultModel';
+import { ALL_DONE_LINE, TAPER_LINE, cardTexts, dateLine, streakLine, testText, type TestKind } from '../session/wording/home';
 
-export interface HomeModel {
+export interface DayCardModel {
+  part: PartId;
+  mode: PartMode;
+  state: 'todo' | 'started' | 'done';
+  title: string;
+  minutesText: string;
+  /** Развёрнута карточка, которую запускает Enter (§8.2). */
+  expanded: boolean;
+  /** Развёрнутая: «название — короткая строка» по порядку плана. */
+  rows: ReadonlyArray<{ name: string; line: string }>;
+  /** Свёрнутая: названия через « · ». */
+  compactLine: string;
+  /** Пояснения особого дня («50 заданий за 15 минут, как на настоящем тесте.»). */
+  notes: readonly string[];
+  /** Строка сделанной карточки (§7.9) или null. */
+  doneLine: string | null;
   plan: SessionPlan;
-  diagnosticDue: boolean;
-  diagnosticPlan: SessionPlan;
-  /**
-   * null until the first diagnostic exists. `unreliable`: reaction modules marked «замер ненадёжен» in the latest one;
-   * `deferred`: some of its parts count from the next diagnostic (W2-R31).
-   */
-  readiness: (Readiness & { unreliable: ReactionModuleId[] }) | null;
-  streak: number;
-  /** The line about the test date under the plan; null without a date or when the phase reason counts the days. */
-  testLine: string | null;
-  phase: PhaseInfo;
-  phaseTitle: string;
-  phaseWhy: string;
-  /** Reminders of the taper (empty in the other phases). */
-  hints: string[];
-  /** A taper rehearsal is due (Home shows the regular diagnostic banner instead when that one is due). */
-  rehearsalDue: boolean;
-  /** «Сегодня раскладка: … Основная — …» when the plan's layout of the day is not the user's own (F9); else null. */
-  layoutLine: string | null;
+  /** «Не сегодня — обычная тренировка» или null. */
+  postponeLabel: string | null;
 }
 
-const NO_ABILITIES: Record<Ability, number | null> = { reaction: null, attention: null, switching: null, memory: null, logic: null };
-
-/**
- * Readiness of the latest diagnostic against the merged baseline (each metric from the first diagnostic that
- * has it, readinessOfLatest); null until the first diagnostic exists. Values marked unreliable still count
- * (they are marked on screen).
- */
-export function readinessOf(diagnostics: readonly DiagnosticRow[]): HomeModel['readiness'] {
-  const last = diagnostics[diagnostics.length - 1];
-  if (last === undefined) return null;
-  const latest = parseResults(last);
-  if (latest === null) return { abilities: NO_ABILITIES, overall: null, unreliable: [], deferred: false };
-  const earlier = diagnostics.slice(0, -1).flatMap((d) => parseResults(d) ?? []);
-  return { ...readinessOfLatest(earlier, latest), unreliable: [...latest.unreliable] };
+/** «Сегодня» (§8.2, §11.5). `cards.logic` is null until task I3 plans the card «Счёт и логика». */
+export interface HomeModel {
+  dateLine: string;
+  test: { kind: TestKind; text: string };
+  cards: { logic: DayCardModel | null; reaction: DayCardModel };
+  next: PartId | null;
+  streakLine: string | null;
+  taperLine: string | null;
+  allDoneLine: string | null;
 }
 
 /**
  * The phase of the day `today` (local YYYY-MM-DD): from the first session of any kind, the test date and the module
- * states. Home and free training both take it from here (F15, Р10).
+ * states. Home (with the states before today) and free training both take it from here (F15, Р10).
  */
 export function phaseOfDay(
   states: Record<ModuleId, ModuleState>,
@@ -78,152 +56,115 @@ export function phaseOfDay(
   return currentPhase({ firstSessionAt: firstSessionAt(sessions), today, testDate: settings.testDate, states });
 }
 
-const PHASE_TITLES: Record<PhaseId, string> = {
-  base: 'Фаза: база',
-  development: 'Фаза: развитие',
-  overload: 'Фаза: перегрузка',
-  taper: 'Фаза: подводка',
-};
-
-const TAPER_HINTS: readonly string[] = ['Тренируйся утром, в то же время, на которое назначен тест.', 'Перед тестом спи не меньше 8 часов.'];
-
-const LONG_REACTION = `модули реакции по ${String(PART_MINUTES.overload.main)} мин`;
-
 /**
- * The taper rules as the plan has them: «без новых модулей» only when no module of the plan is untried. A user with
- * little history gets never-trained modules in the slots the trained ones cannot fill (planTraining's fill rule).
+ * The ids of the sessions with a block of an exercise of the card «Реакция и внимание» (REACTION_CARD_MODULES: no number
+ * series, no set, no test): only their days are training days for the layout of the day (trainingDayNumber, §6.6).
  */
-function taperRules(plan: Pick<SessionPlan, 'segments'>, untried: ReadonlySet<ModuleId>): string {
-  const hasNew = plan.segments.some((s) => untried.has(s.module));
-  return hasNew ? 'без финишера' : 'без финишера и новых модулей';
+export function card2Sessions(rows: readonly { sessionId: string; module: BlockModuleId }[]): Set<string> {
+  return new Set(rows.filter((r) => isReactionCardModule(r.module)).map((r) => r.sessionId));
 }
 
-/** The overload rules as the plan has them: the finisher is named only when the plan has one. */
-function overloadRules(plan: Pick<SessionPlan, 'segments'>): string {
-  const finisher = plan.segments.find((s) => s.overload === 'finisher');
-  return finisher === undefined ? LONG_REACTION : `финишер ${budgetMinutes(finisher.budgetMs)} мин, ${LONG_REACTION}`;
+/** The sessions of the series of days (§6.6, decision 37). */
+const STREAK_KINDS: ReadonlySet<SessionKind> = new Set<SessionKind>(['logic', 'training', 'mock', 'diagnostic']);
+
+const byTime = (a: string, b: string): number => Date.parse(a) - Date.parse(b);
+
+/** The number of logic items stored with each of `blocks`; read only when one of them is a block of a logic exercise. */
+async function itemsOf(repo: Repository, blocks: readonly BlockLevelRow[]): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (!blocks.some((b) => isLogicExerciseId(b.module))) return counts;
+  const ids = new Set(blocks.map((b) => b.id));
+  for (const i of await repo.listLogicItems()) if (ids.has(i.blockId)) counts.set(i.blockId, (counts.get(i.blockId) ?? 0) + 1);
+  return counts;
 }
 
-/**
- * What Home says about the phase: the title, why the plan looks the way it does, and the taper reminders.
- * `plan` is the plan shown under it and `untried` the modules never trained, so the reason never promises a
- * finisher or a plan without new modules that the plan does not match.
- */
-export function phaseTexts(
-  p: PhaseInfo,
-  plan: Pick<SessionPlan, 'segments'>,
-  untried: ReadonlySet<ModuleId>,
-): { title: string; why: string; hints: string[] } {
-  const days = String(p.daysToTest ?? 0);
-  let why: string;
-  switch (p.reason) {
-    case 'first_days':
-      why = `День ${String(p.dayNumber)} из ${String(BASE_DAYS)}: калибровка уровней и стартовая диагностика.`;
-      break;
-    case 'calibration':
-      why = `Нужно откалибровать (по ${String(CALIBRATION_BLOCKS)} блока): ${p.uncalibrated.map((m) => moduleTitles[m]).join(', ')}.`;
-      break;
-    case 'weak_spots':
-      why = 'Больше времени отстающим модулям и тем, что давно не тренировались.';
-      break;
-    case 'test_soon':
-      why = `До теста ${days} дн.: ${overloadRules(plan)}.`;
-      break;
-    case 'day_60':
-      why = `${String(p.dayNumber)}-й день тренировок, дата теста не задана: ${overloadRules(plan)}.`;
-      break;
-    case 'taper':
-      why = p.daysToTest === 0 ? `Сегодня тест: ${taperRules(plan, untried)}.` : `До теста ${days} дн.: ${taperRules(plan, untried)}.`;
-      break;
-  }
-  return { title: PHASE_TITLES[p.phase], why, hints: p.phase === 'taper' ? [...TAPER_HINTS] : [] };
-}
-
-const PAST_TEST_DATE = 'Дата теста прошла — обнови её в настройках.';
-
-/**
- * The countdown under the plan. The phase ignores a past date, so instead of «0 дн.» it asks to update the date;
- * in the phases whose reason already says how many days are left the line is left out.
- */
-export function testLine(testDate: string | null, today: string, p: PhaseInfo): string | null {
-  if (testDate === null) return null;
-  const days = signedDaysBetween(today, testDate);
-  if (days < 0) return PAST_TEST_DATE;
-  if (p.reason === 'taper' || p.reason === 'test_soon') return null;
-  return `До теста: ${String(days)} дн.`;
-}
-
-const OVERLOAD_SUFFIX: Record<NonNullable<Segment['overload']>, string> = {
-  finisher: ' — финишер с перегрузкой',
-  mix: ' — с блоками перегрузки (плато)',
-};
-
-/**
- * A line of the plan on Home: «Струп — 3 мин — финишер с перегрузкой»; a segment of fixed runs, the number of tasks:
- * «Красно-чёрные таблицы Горбова — 3 задания»; a test-format run (F4): «Прогон в формате теста: СЗМР, 70 сигналов
- * (около 3 мин)».
- */
-export function planLine(s: Segment): string {
-  if (s.purpose === 'test_format' && isTestFormat(s.module)) {
-    const minutes = String(TEST_FORMAT_MINUTES[s.module]);
-    return `Прогон в формате теста: ${TEST_FORMAT_NAMES[s.module]}, ${signalsText(s.trialCount ?? 0)} (около ${minutes} мин)`;
-  }
-  const suffix = s.overload === undefined ? '' : OVERLOAD_SUFFIX[s.overload];
-  const volume = s.runs === undefined ? `${budgetMinutes(s.budgetMs)} мин` : `${String(s.runs)} ${plural(s.runs, 'задание', 'задания', 'заданий')}`;
-  return `${moduleTitles[s.module]} — ${volume}${suffix}`;
+/** What loadDayInput read, for the rest of the model. */
+interface DayReading {
+  input: DayInput;
+  sessions: SessionRow[];
+  today: SessionRow[];
+  blocks: BlockLevelRow[];
+  checks: number;
+  settings: Settings;
 }
 
 /**
- * The ids of the sessions with a block of an exercise of the card «Реакция и внимание» (any module but number series):
- * only their days are training days for the layout of the day (trainingDayNumber, §6.6).
+ * The day of a session is the local day of its startedAt, and its blocks are of that day too (§6.6): a training started
+ * at 23:50 and finished at 00:10 is yesterday's. History is every session of another day (one dated after today — a
+ * clock moved back — too); the plan of the day reads only the history, so what is done today never changes it
+ * (decision 36). The light block rows (listBlockLevels) of every block module, never the full blocks.
  */
-export function card2Sessions(rows: readonly Pick<BlockLevelRow, 'sessionId' | 'module'>[]): Set<string> {
-  return new Set(rows.filter((r) => r.module !== 'numseries').map((r) => r.sessionId));
-}
-
-/** Everything Home shows, computed from the repository at the given local date (YYYY-MM-DD). */
-export async function loadHomeModel(repo: Repository, today: string): Promise<HomeModel> {
-  const [states, sessions, diagnostics, settings, blockLevels] = await Promise.all([
-    repo.getModuleStates(),
+async function readDay(repo: Repository, today: string): Promise<DayReading> {
+  const [sessions, diagnostics, settings, levels] = await Promise.all([
     repo.listSessions(),
     repo.listDiagnostics(),
     repo.getSettings(),
-    Promise.all(MODULE_IDS.map((m) => repo.listBlockLevels(m))),
+    Promise.all(BLOCK_MODULE_IDS.map((m) => repo.listBlockLevels(m))),
   ]);
-  const last = diagnostics[diagnostics.length - 1];
-  // A training day counts when its session ended or stored at least one block (M1: an unwritten end loses nothing).
-  const withBlocks = new Set(blockLevels.flat().map((b) => b.sessionId));
-  const trainingDays = sessions.flatMap((s) =>
-    s.kind === 'training' && (s.endedAt !== null || withBlocks.has(s.id)) ? [s.endedAt ?? s.startedAt] : [],
-  );
-  // Seeds count every diagnostic ever started, so an abandoned one is not replayed with the same tables (I5).
-  const diagnosticsStarted = sessions.filter((s) => s.kind === 'diagnostic').length;
-  const phase = phaseOfDay(states, sessions, settings, today);
-  // The test-format runs (F4) by their flag, whatever the session; the planner needs their dates and their number.
-  const testFormatRuns = blockLevels
-    .flat()
-    .filter((b) => b.flags.includes('test_format'))
-    .map((b) => b.startedAt)
-    .sort((a, b) => Date.parse(a) - Date.parse(b));
-  // The layout rotates over the training days of the card «Реакция и внимание» (T-R64, §6.6).
-  const trainingDay = trainingDayNumber(sessions, today, card2Sessions(blockLevels.flat()));
-  const extras = { testFormatRuns, layout: settings.layout, layoutRotation: settings.layoutRotation, trainingDay };
-  const plan = planTraining(states, today, hashString(`${today}:${String(sessions.length)}`), phase, extras);
-  const dayLayout = plan.layout ?? settings.layout;
-  const untried = new Set(MODULE_IDS.filter((m) => states[m].lifetimeBlocks === 0));
-  const texts = phaseTexts(phase, plan, untried);
+  const blocks = levels.flat().sort((a, b) => byTime(a.startedAt, b.startedAt));
+  const day = localDayNumber(today);
+  const isToday = (s: SessionRow): boolean => localDayNumber(s.startedAt) === day;
+  const history = sessions.filter((s) => !isToday(s));
+  const todays = sessions.filter(isToday);
+  const historyIds = new Set(history.map((s) => s.id));
+  const todayIds = new Set(todays.map((s) => s.id));
+  const past = blocks.filter((b) => historyIds.has(b.sessionId));
+  const todayBlocks = blocks.filter((b) => todayIds.has(b.sessionId));
+  const moduleStates = deriveModuleStates(history, past);
+  const items = await itemsOf(repo, todayBlocks);
+  const input: DayInput = {
+    today,
+    phase: phaseOfDay(moduleStates, sessions, settings, today),
+    moduleStates,
+    todaySessions: todays.map(({ id, kind, startedAt, endedAt }) => ({ id, kind, startedAt, endedAt })),
+    todayBlocks: todayBlocks.map((b) => ({ sessionId: b.sessionId, module: b.module, flags: b.flags, items: items.get(b.id) ?? 0 })),
+    sessionsBefore: history.length,
+    diagnosticDates: diagnostics.map((d) => d.at),
+    // Seeds count every check ever started, so an abandoned one is not replayed with the same tables (I5).
+    diagnosticsStarted: sessions.filter((s) => s.kind === 'diagnostic').length,
+    testDate: settings.testDate,
+    checkPostponedOn: settings.checkPostponedOn,
+    // The layout rotates over the training days of the card «Реакция и внимание» (T-R64, §6.6).
+    layout: { primary: settings.layout, rotation: settings.layoutRotation, trainingDay: trainingDayNumber(sessions, today, card2Sessions(blocks)) },
+    // The long series by their flag, whatever the session: the planner needs their dates and their number (F4).
+    testFormatRuns: past.filter((b) => b.flags.includes('test_format')).map((b) => b.startedAt),
+    logic: null,
+    mock: null,
+  };
+  return { input, sessions, today: todays, blocks, checks: diagnostics.length, settings };
+}
+
+/** The input of the plan of the day (planDay) for the local day `today` (YYYY-MM-DD), read from the repository. */
+export async function loadDayInput(repo: Repository, today: string): Promise<DayInput> {
+  return (await readDay(repo, today)).input;
+}
+
+/** A day card from its part of the plan; `next` is the card Enter starts, the expanded one. */
+function cardModel(part: DayPart, next: PartId | null, o: { firstCheck: boolean; outcomes: readonly ExerciseOutcome[] }): DayCardModel {
+  return { part: part.part, mode: part.mode, state: part.state, expanded: part.part === next, plan: part.plan, ...cardTexts(part, o) };
+}
+
+/**
+ * Everything «Сегодня» shows at the local date `today` (YYYY-MM-DD): the plan of the day (planDay) and its words. A done
+ * training card says how its results went, by the verdicts sessionOutcomes gives today's trainings — the ones their
+ * result cards showed (Review Focus 2); only then are the full blocks read. The series of days counts the sessions of
+ * both cards and the checks that finished or stored a block, on the day they started (§6.6).
+ */
+export async function loadHomeModel(repo: Repository, today: string): Promise<HomeModel> {
+  const day = await readDay(repo, today);
+  const plan = planDay(day.input);
+  const r = plan.reaction;
+  const trainings = day.today.filter((s) => s.kind === 'training').map((s) => s.id);
+  const outcomes = r.state === 'done' && r.mode === 'training' ? sessionOutcomes(await repo.listBlocks(), day.sessions, trainings) : [];
+  const withBlocks = new Set(day.blocks.map((b) => b.sessionId));
+  const trained = day.sessions.filter((s) => STREAK_KINDS.has(s.kind) && (s.endedAt !== null || withBlocks.has(s.id))).map((s) => s.startedAt);
   return {
-    plan,
-    diagnosticDue: isDiagnosticDue(last?.at ?? null, today),
-    diagnosticPlan: planDiagnostic(diagnostics.length + 1, diagnosticsStarted + 1),
-    readiness: readinessOf(diagnostics),
-    streak: computeStreak(trainingDays, today),
-    testLine: testLine(settings.testDate, today, phase),
-    phase,
-    phaseTitle: texts.title,
-    phaseWhy: texts.why,
-    hints: texts.hints,
-    rehearsalDue: isRehearsalDue(phase, diagnostics.map((d) => d.at), settings.testDate, today),
-    layoutLine: dayLayout === settings.layout ? null : dayLayoutLine(dayLayout, settings.layout),
+    dateLine: dateLine(today),
+    test: testText(day.settings.testDate, today),
+    cards: { logic: null, reaction: cardModel(r, plan.next, { firstCheck: day.checks === 0, outcomes }) },
+    next: plan.next,
+    streakLine: streakLine(computeStreak(trained, today)),
+    taperLine: day.input.phase.phase === 'taper' ? TAPER_LINE : null,
+    allDoneLine: plan.next === null ? ALL_DONE_LINE : null,
   };
 }

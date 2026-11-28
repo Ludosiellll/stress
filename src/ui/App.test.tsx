@@ -23,6 +23,8 @@ const go = (name: string): void => {
   fireEvent.click(within(screen.getByRole('navigation', { name: 'Разделы' })).getByRole('button', { name }));
 };
 const inSession = (): boolean => screen.queryByRole('region', { name: 'Сессия' }) !== null;
+/** The main button of Home: the card of the day Enter starts (on the first day, «Проверка»). */
+const HOME_START = 'Начать (Enter)';
 
 /** Escape on the pre-session check leaves the session (its key listener is attached a task after it mounts). */
 async function leaveSession(): Promise<void> {
@@ -36,16 +38,16 @@ async function renderApp(options: FakePlatformOptions = {}) {
   const platform = createFakePlatform(options);
   render(<App platform={platform} />);
   // Not findByRole: Home must be idle, its Enter listener attached, before a test presses a key.
-  await settleUntil(() => screen.queryByRole('button', { name: 'Начать тренировку' }) !== null, 'Home');
+  await settleUntil(() => screen.queryByRole('button', { name: HOME_START }) !== null, 'Home');
   return platform;
 }
 
 describe('App', () => {
   it('has no app heading: the name is in the window title only; the top bar is on Home (spec §8.1, §7.13)', async () => {
     await renderApp();
-    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
     expect(screen.queryByText('Тренажёр отбора')).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Сегодня' })).toBeTruthy();
+    // The heading of «Сегодня» is the date (mockup frame 1а).
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/^[А-Я][а-я]+, \d+ [а-я]+$/);
     expect(current()).toBe('home');
   });
 
@@ -78,7 +80,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Настройки' })).toBeTruthy();
     expect(current()).toBe('settings');
     go('Сегодня');
-    expect(await screen.findByRole('button', { name: 'Начать тренировку' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: HOME_START })).toBeTruthy();
     expect(current()).toBe('home');
   });
 
@@ -96,14 +98,14 @@ describe('App', () => {
     }
   });
 
-  it('after a mouse click on «Сегодня», Enter still starts the training (U-R31)', async () => {
+  it('after a mouse click on «Сегодня», Enter still starts the card of the day (U-R31)', async () => {
     await renderApp();
     go('Настройки');
     await screen.findByText(/Версия приложения/);
     const home = within(screen.getByRole('navigation', { name: 'Разделы' })).getByRole('button', { name: 'Сегодня' });
     home.focus();
     fireEvent.click(home, { detail: 1 });
-    await settleUntil(() => screen.queryByRole('button', { name: 'Начать тренировку' }) !== null, 'Home');
+    await settleUntil(() => screen.queryByRole('button', { name: HOME_START }) !== null, 'Home');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Enter' });
     expect(await screen.findByRole('region', { name: 'Сессия' })).toBeTruthy();
   });
@@ -136,9 +138,9 @@ describe('App', () => {
     expect(current()).toBe('exercises');
   });
 
-  it('the diagnostic started on Home returns to Home', async () => {
+  it('the check started on Home returns to Home', async () => {
     await renderApp();
-    fireEvent.click(screen.getByRole('button', { name: 'Контрольная диагностика' }));
+    fireEvent.click(screen.getByRole('button', { name: HOME_START }));
     await screen.findByRole('region', { name: 'Сессия' });
     await leaveSession();
     expect(current()).toBe('home');
@@ -168,7 +170,7 @@ describe('App', () => {
     await settleUntil(() => screen.queryByText(/^Готово\./) !== null, 'the result');
     for (const item of barItems()) expect(item.disabled, item.textContent).toBe(false);
     go('Сегодня');
-    expect(await screen.findByRole('button', { name: 'Начать тренировку' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: HOME_START })).toBeTruthy();
   });
 
   it('shows why the database did not open', async () => {
@@ -188,7 +190,7 @@ describe('App', () => {
     render(<App platform={platform} />);
     await screen.findByText(/файл занят/);
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-    expect(await screen.findByRole('button', { name: 'Начать тренировку' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: HOME_START })).toBeTruthy();
     expect(calls).toBe(2);
   });
 });
@@ -228,6 +230,9 @@ describe('the world on display (spec §9.1, §9.2)', () => {
 
   it('a training session is the device; leaving it is paper again', async () => {
     await renderApp();
+    // The first day's card is «Проверка»: put off, it is a training.
+    fireEvent.click(screen.getByRole('button', { name: 'Не сегодня — обычная тренировка' }));
+    await settleUntil(() => screen.queryByRole('region', { name: 'Реакция и внимание' }) !== null, 'the training card');
     fireEvent.keyDown(document.body, { key: 'Enter' });
     await screen.findByRole('region', { name: 'Сессия' });
     expect(world()).toEqual(['device', 'light']);
@@ -238,9 +243,9 @@ describe('the world on display (spec §9.1, §9.2)', () => {
     expect(document.querySelector('main')?.classList.contains('app-chrome')).toBe(true);
   });
 
-  it('the control diagnostic is the device', async () => {
+  it('the check is the device', async () => {
     await renderApp();
-    fireEvent.click(screen.getByRole('button', { name: 'Контрольная диагностика' }));
+    fireEvent.click(screen.getByRole('button', { name: HOME_START }));
     await screen.findByRole('region', { name: 'Сессия' });
     expect(world()).toEqual(['device', 'light']);
     await leaveSession();

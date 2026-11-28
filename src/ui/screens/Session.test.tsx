@@ -2,6 +2,7 @@ import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from '@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MemoryRepository } from '../../data/memoryRepository';
 import { EMPTY_RESULTS, type DiagnosticResults } from '../../engine/diagnostic';
+import type { PartId } from '../../engine/dayPlan';
 import { planFree, type SessionPlan } from '../../engine/planner';
 import { CARD_AUDIO, CARD_LESSON } from '../../modules/memory/params';
 import type { TimedSeriesItem } from '../../modules/numseries/generate';
@@ -164,7 +165,7 @@ interface Rendered {
 
 async function renderSession(
   driver: SessionDriver | (() => SessionDriver | Promise<SessionDriver>),
-  o: { charging?: boolean | null; repo?: MemoryRepository; plan?: SessionPlan; audio?: AudioOut } = {},
+  o: { charging?: boolean | null; repo?: MemoryRepository; plan?: SessionPlan; audio?: AudioOut; otherCard?: PartId | null } = {},
 ): Promise<Rendered> {
   const repo = o.repo ?? new MemoryRepository();
   const platform = createFakePlatform({ repo, charging: o.charging ?? true });
@@ -176,7 +177,13 @@ async function renderSession(
     return d;
   });
   const session = (exit: () => void) => (
-    <Session plan={o.plan ?? PLAN} onExit={exit} measureFrames={() => Promise.resolve(frameStamps(61, 1000 / 60))} startSession={startSession} />
+    <Session
+      plan={o.plan ?? PLAN}
+      {...(o.otherCard === undefined ? {} : { otherCard: o.otherCard })}
+      onExit={exit}
+      measureFrames={() => Promise.resolve(frameStamps(61, 1000 / 60))}
+      startSession={startSession}
+    />
   );
   const audio = o.audio ?? createAudioOut(null);
   const { unmount, rerender } = renderWithApp(session(onExit), platform, repo, audio);
@@ -226,6 +233,14 @@ describe('Session start', () => {
     expect(options.now()).toBeInstanceOf(Date);
     expect(screen.getByRole('region', { name: 'Сессия' })).toBeTruthy();
     expect(screen.getByText(INSTRUCTION.view.rule)).toBeTruthy();
+  });
+
+  it('passes the other card of the day to the controller, none when not given (spec §7.9, «Ещё не сделано»)', async () => {
+    const { startSession } = await renderSession(fakeDriver(INSTRUCTION), { otherCard: 'logic' });
+    expect(startSession.mock.calls[0]?.[0]).toMatchObject({ otherCard: 'logic' });
+    cleanup();
+    const plain = await renderSession(fakeDriver(INSTRUCTION));
+    expect(plain.startSession.mock.calls[0]?.[0]).toMatchObject({ otherCard: null });
   });
 
   it('a slow controller start: «Загрузка…» until the first step is on screen', async () => {

@@ -5,7 +5,7 @@ import type { FormDay } from '../engine/dayForm';
 import { isCountedSession, movesLevel, sessionEndPoints, type LevelPoint } from '../engine/derive';
 import { parseResults, type DiagnosticMetrics, type DiagnosticResults } from '../engine/diagnostic';
 import { L_NORM, OLD_L_NORM, TEST_FORMAT_ORDER, type TestFormatId } from '../engine/planner';
-import { readinessOfLatest } from '../engine/readiness';
+import { readinessOfLatest, type Ability, type Readiness } from '../engine/readiness';
 import { mean, median } from '../engine/stats';
 import { trend, trendWindow, type Trend } from '../engine/trend';
 import { isBandModule, isModuleRow, MODULE_IDS, type BlockFlag, type ModuleId, type ReactionModuleId, type SessionKind } from '../engine/types';
@@ -19,7 +19,6 @@ import { plural, shownCost } from '../session/steps';
 import { TEST_FORMAT_NAMES, testFormatBest, type TestFormatBest } from '../session/testFormat';
 import type { ChartDomain, ChartPoint, ChartSeries } from './charts/LineChart';
 import { decimal } from './format';
-import { readinessOf, type HomeModel } from './homeModel';
 
 export interface ChartSpec {
   id: string;
@@ -133,8 +132,30 @@ export interface SessionLine {
   blocks: number;
 }
 
+/**
+ * The readiness index of the latest diagnostic; null until the first one exists. `unreliable`: reaction modules marked
+ * «замер ненадёжен» in it; `deferred`: some of its parts count from the next diagnostic (W2-R31).
+ */
+export type ReadinessView = (Readiness & { unreliable: ReactionModuleId[] }) | null;
+
+const NO_ABILITIES: Record<Ability, number | null> = { reaction: null, attention: null, switching: null, memory: null, logic: null };
+
+/**
+ * Readiness of the latest diagnostic against the merged baseline (each metric from the first diagnostic that
+ * has it, readinessOfLatest); null until the first diagnostic exists. Values marked unreliable still count
+ * (they are marked on screen).
+ */
+export function readinessOf(diagnostics: readonly DiagnosticRow[]): ReadinessView {
+  const last = diagnostics[diagnostics.length - 1];
+  if (last === undefined) return null;
+  const latest = parseResults(last);
+  if (latest === null) return { abilities: NO_ABILITIES, overall: null, unreliable: [], deferred: false };
+  const earlier = diagnostics.slice(0, -1).flatMap((d) => parseResults(d) ?? []);
+  return { ...readinessOfLatest(earlier, latest), unreliable: [...latest.unreliable] };
+}
+
 export interface ProgressModel {
-  readiness: HomeModel['readiness'];
+  readiness: ReadinessView;
   /** «Оценка по модулям», in MODULE_IDS order. */
   assessment: ModuleAssessment[];
   diagnostics: ChartSpec[];

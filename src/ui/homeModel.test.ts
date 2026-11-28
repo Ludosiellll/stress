@@ -1,409 +1,403 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseExportBundle } from '../data/bundleSchema';
 import { exportBundle } from '../data/export';
 import { importBundle } from '../data/importBundle';
 import { MemoryRepository } from '../data/memoryRepository';
-import { block, session } from '../data/repository.contract';
-import type { DiagnosticRow, SessionRow } from '../data/rows';
-import { EMPTY_RESULTS, diagnosticSegmentSeed, type DiagnosticResults } from '../engine/diagnostic';
-import { currentPhase, firstSessionAt, type PhaseInfo } from '../engine/phases';
-import { PART_MINUTES, type Segment, type SessionPlan } from '../engine/planner';
-import { readiness } from '../engine/readiness';
-import { MODULE_IDS, type ModuleId } from '../engine/types';
-import { card2Sessions, loadHomeModel, phaseOfDay, phaseTexts, planLine, readinessOf } from './homeModel';
+import { block, item, session } from '../data/repository.contract';
+import type { BlockRow, SessionRow } from '../data/rows';
+import { localDayIso } from '../engine/dates';
+import { planDay } from '../engine/dayPlan';
+import { deriveModuleStates } from '../engine/derive';
+import { EMPTY_RESULTS, diagnosticSegmentSeed, planDiagnostic } from '../engine/diagnostic';
+import { currentPhase, firstSessionAt } from '../engine/phases';
+import type { Segment } from '../engine/planner';
+import { deriveSeed } from '../engine/rng';
+import type { ModuleId } from '../engine/types';
+import { sessionOutcomes } from '../session/resultModel';
+import { cardRow, compactLine, doneLine } from '../session/wording/home';
+import { card2Sessions, loadDayInput, loadHomeModel, phaseOfDay } from './homeModel';
 
-const EMPTY: DiagnosticResults = EMPTY_RESULTS;
+const TODAY = '2026-11-27';
+const NB = ' ';
+/** The instant of local `time` on the day `n` days before TODAY, as the app stores dates. */
+function at(n: number, time = '10:00:00'): string {
+  const [h, m, s] = time.split(':').map(Number) as [number, number, number];
+  return new Date(2026, 10, 27 - n, h, m, s).toISOString();
+}
+/** The local day `n` days before TODAY, YYYY-MM-DD. */
+const dayOf = (n: number): string => localDayIso(at(n));
 
-function row(number: number, results: Partial<DiagnosticResults> | string): DiagnosticRow {
-  const resultsJson = typeof results === 'string' ? results : JSON.stringify({ ...EMPTY, ...results });
-  return { id: `d${String(number)}`, sessionId: `s${String(number)}`, number, at: `2026-10-0${String(number)}T10:00:00.000Z`, resultsJson };
+const COUNTS = { hit: 20, wrong: 0, miss: 0, late: 0, false_start: 0, commission: 0, correct_reject: 0, early: 0, timing_late: 0 };
+/** A reaction part as the controller stores it: 20 hits at a median of `medianRt` ms, band 1. */
+function reactionPart(id: string, sessionId: string, startedAt: string, module: ModuleId, medianRt: number, flags: BlockRow['flags'] = []): BlockRow {
+  return block(id, sessionId, startedAt, {
+    module,
+    lBefore: 4,
+    lAfter: 4,
+    flags,
+    paramsJson: JSON.stringify({ windowMs: 500, trials: 20, layout: 'keyboard', band: 1, bandLabel: 'полоса 1' }),
+    summaryJson: JSON.stringify({ n: 20, medianRt, meanRt: medianRt + 10, counts: COUNTS }),
+  });
 }
 
-describe('readinessOf', () => {
-  it('null before the first diagnostic', () => {
-    expect(readinessOf([])).toBeNull();
-  });
+/** A check `n` days ago: its session and its row. */
+async function check(repo: MemoryRepository, id: string, n: number, number = 1): Promise<void> {
+  await repo.createSession(session(id, at(n, '08:00:00'), { kind: 'diagnostic', endedAt: at(n, '08:40:00') }));
+  await repo.addDiagnostic({ id: `row-${id}`, sessionId: id, number, at: at(n, '08:40:00'), resultsJson: JSON.stringify(EMPTY_RESULTS) });
+}
 
-  it('a metric missing in the first diagnostic gets its baseline from a later one (M2)', () => {
-    const first = row(1, { pzmrMedianRt: 300 });
-    const second = row(2, { pzmrMedianRt: 300, rdoMeanAbsErrorMs: 40 });
-    const third = row(3, { pzmrMedianRt: 300, rdoMeanAbsErrorMs: 30 });
-    const r = readinessOf([first, second, third]);
-    const expected = readiness({ ...EMPTY, pzmrMedianRt: 300, rdoMeanAbsErrorMs: 30 }, { ...EMPTY, pzmrMedianRt: 300, rdoMeanAbsErrorMs: 40 });
-    expect(r?.abilities).toEqual(expected.abilities);
-    // rdo 30 vs its own baseline 40 → better than 60.
-    expect(r?.abilities.reaction).toBeGreaterThan(60);
-  });
+/** A repository with a check yesterday: the card is a training. */
+async function usualDay(): Promise<MemoryRepository> {
+  const repo = new MemoryRepository();
+  await check(repo, 'c1', 1);
+  return repo;
+}
 
-  it('leaves out the parts the latest diagnostic is the baseline of, and says so (W2-R31)', () => {
-    const w1 = { pzmrMedianRt: 300, gonogoScore: 80, numseriesCorrect: 10 };
-    const r = readinessOf([row(1, w1), row(2, { ...w1, pzmrMedianRt: 240, memorySpan: 6, stroopInterferenceMs: 100 })]);
-    expect(r).toEqual({ ...readiness({ ...EMPTY, ...w1, pzmrMedianRt: 240 }, { ...EMPTY, ...w1 }), unreliable: [], deferred: true });
-    expect(readinessOf([row(1, { ...w1, memorySpan: 6 })])?.deferred).toBe(false);
-  });
+const segments = (p: { segments: readonly Segment[] }): string[] => p.segments.map((s) => `${s.module}:${s.purpose}`);
 
-  it('carries the unreliable modules of the latest diagnostic (I1)', () => {
-    expect(readinessOf([row(1, { pzmrMedianRt: 300, unreliable: ['pzmr'] })])?.unreliable).toEqual(['pzmr']);
-    expect(readinessOf([row(1, { unreliable: ['pzmr'] }), row(2, { pzmrMedianRt: 300 })])?.unreliable).toEqual([]);
-  });
+describe('loadDayInput: what the plan of the day reads (spec §6.6)', () => {
+  it('the history before today: the module states, the long series, the number of sessions; today: its sessions and blocks', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('y', at(1), { endedAt: at(1, '10:20:00') }));
+    await repo.addBlock(reactionPart('y1', 'y', at(1, '10:01:00'), 'szmr', 300), [], []);
+    await repo.addBlock(reactionPart('y2', 'y', at(1, '10:05:00'), 'gonogo', 300, ['test_format']), [], []);
+    await repo.createSession(session('t', at(0)));
+    await repo.addBlock(reactionPart('t1', 't', at(0, '10:01:00'), 'szmr', 280, ['warmup']), [], []);
+    await repo.addBlock(reactionPart('t2', 't', at(0, '10:03:00'), 'rdo', 280, ['test_format']), [], []);
+    // The cache knows today's parts too; the plan does not read it.
+    await repo.saveModuleState({ ...(await repo.getModuleStates()).szmr, lSaved: 20, lifetimeBlocks: 9 });
 
-  it('no abilities when the latest row cannot be read', () => {
-    expect(readinessOf([row(1, { pzmrMedianRt: 300 }), row(2, 'broken')])).toEqual({
-      abilities: { reaction: null, attention: null, switching: null, memory: null, logic: null },
-      overall: null,
-      unreliable: [],
-      deferred: false,
-    });
-  });
-});
-
-describe('loadHomeModel', () => {
-  const TODAY = '2026-10-14';
-
-  it('after restoring older diagnostics next to a newer №1, baseline, latest and due follow the dates (W2-R33)', async () => {
-    const diag = async (repo: MemoryRepository, id: string, number: number, at: string, pzmrMedianRt: number) => {
-      await repo.createSession(session(`s-${id}`, at, { kind: 'diagnostic' }));
-      await repo.addDiagnostic({ id, sessionId: `s-${id}`, number, at, resultsJson: JSON.stringify({ ...EMPTY, pzmrMedianRt }) });
-    };
-    // The old computer: two diagnostics in September. The fresh install: its own №1 today.
-    const old = new MemoryRepository();
-    await diag(old, 'old-1', 1, '2026-09-01T10:00:00.000Z', 400);
-    await diag(old, 'old-2', 2, '2026-09-15T10:00:00.000Z', 300);
-    const target = new MemoryRepository();
-    await diag(target, 'new-1', 1, `${TODAY}T08:00:00.000Z`, 280);
-    const file = parseExportBundle(await exportBundle(old, '0.2.0'));
-    if (!file.ok) throw new Error(file.error);
-    expect((await importBundle(target, file.bundle, { pause: () => Promise.resolve() })).error).toBeNull();
-
-    const model = await loadHomeModel(target, TODAY);
-    // Due is read from today's diagnostic, not from the restored one of 2026-09-15.
-    expect(model.diagnosticDue).toBe(false);
-    // The baseline is the restored №1 (400 ms), the latest is today's 280 ms.
-    expect(model.readiness?.abilities.reaction).toBe(readiness({ ...EMPTY, pzmrMedianRt: 280 }, { ...EMPTY, pzmrMedianRt: 400 }).abilities.reaction);
-    expect(model.readiness?.abilities.reaction).toBe(100);
-  });
-
-  it('an abandoned diagnostic: the next one keeps its number but gets new seeds (I5)', async () => {
-    const repo = new MemoryRepository();
-    expect((await loadHomeModel(repo, TODAY)).diagnosticPlan).toMatchObject({ diagnosticNumber: 1, diagnosticSeedIndex: 1 });
-    await repo.createSession(session('abandoned', '2026-10-13T10:00:00.000Z', { kind: 'diagnostic' }));
-    const plan = (await loadHomeModel(repo, TODAY)).diagnosticPlan;
-    expect(plan).toMatchObject({ diagnosticNumber: 1, diagnosticSeedIndex: 2 });
-    expect(diagnosticSegmentSeed(plan.diagnosticSeedIndex ?? 0, 'gorbov')).not.toBe(diagnosticSegmentSeed(1, 'gorbov'));
-    expect(diagnosticSegmentSeed(plan.diagnosticSeedIndex ?? 0, 'numseries')).not.toBe(diagnosticSegmentSeed(1, 'numseries'));
-  });
-
-  it('counts a training day whose session has stored blocks even without an end (M1)', async () => {
-    const repo = new MemoryRepository();
-    // Yesterday: finished normally. Today: all blocks stored, but the session end was never written.
-    await repo.createSession(session('y', '2026-10-13T10:00:00', { endedAt: '2026-10-13T10:40:00' }));
-    await repo.createSession(session('t', '2026-10-14T10:00:00'));
-    await repo.addBlock(block('b1', 't', '2026-10-14T10:01:00', { module: 'gorbov' }), [], []);
-    // A training session with no block and no end (closed on the first instruction) does not count.
-    await repo.createSession(session('empty', '2026-10-12T10:00:00'));
-    expect((await loadHomeModel(repo, TODAY)).streak).toBe(2);
-  });
-
-  it('loadHomeModel plans a test-format run from the dates of the stored runs (F4)', async () => {
-    const repo = new MemoryRepository();
-    // Day 1 was 2026-09-24: today is day 21. One ПЗМР run 10 days ago: the next format is СЗМР, and it is due.
-    await repo.createSession(session('s1', '2026-09-24T10:00:00'));
-    await repo.createSession(session('s2', '2026-10-04T10:00:00'));
-    await repo.addBlock(block('b1', 's1', '2026-09-24T10:01:00', { module: 'szmr' }), [], []);
-    await repo.addBlock(block('r1', 's2', '2026-10-04T10:01:00', { module: 'pzmr', flags: ['test_format'] }), [], []);
-    const plan = (await loadHomeModel(repo, TODAY)).plan;
-    expect(plan.segments[0]).toEqual({ module: 'szmr', budgetMs: 0, purpose: 'test_format', trialCount: 70, practiceTrials: 5 });
-    expect(planLine(plan.segments[0] as Segment)).toBe('Прогон в формате теста: СЗМР, 70 сигналов (около 3 мин)');
-    // A run two days ago: none today.
-    await repo.createSession(session('s3', '2026-10-12T10:00:00'));
-    await repo.addBlock(block('r2', 's3', '2026-10-12T10:01:00', { module: 'szmr', flags: ['test_format'] }), [], []);
-    expect((await loadHomeModel(repo, TODAY)).plan.segments.map((s) => s.purpose)).not.toContain('test_format');
-  });
-
-  it('a run counted as 0 after Esc uses up its slot and its turn of the formats (F11, T-R10)', async () => {
-    const repo = new MemoryRepository();
-    // Day 21, as above: the ПЗМР run of 10 days ago makes СЗМР due.
-    await repo.createSession(session('s1', '2026-09-24T10:00:00'));
-    await repo.createSession(session('s2', '2026-10-04T10:00:00'));
-    await repo.addBlock(block('b1', 's1', '2026-09-24T10:01:00', { module: 'szmr' }), [], []);
-    await repo.addBlock(block('r1', 's2', '2026-10-04T10:01:00', { module: 'pzmr', flags: ['test_format'] }), [], []);
-    // Two days ago the СЗМР run was interrupted after 45 %: it still was a run.
-    await repo.createSession(session('s3', '2026-10-12T10:00:00'));
-    const summaryJson = JSON.stringify({ discarded: { reason: 'user', progress: 0.45 } });
-    await repo.addBlock(block('r2', 's3', '2026-10-12T10:01:00', { module: 'szmr', flags: ['test_format', 'discarded'], score: 0, summaryJson }), [], []);
-    expect((await loadHomeModel(repo, TODAY)).plan.segments.map((s) => s.purpose)).not.toContain('test_format');
-    // Five days later the next run is Go/No-Go, not СЗМР again.
-    const later = (await loadHomeModel(repo, '2026-10-19')).plan.segments[0];
-    expect(later).toMatchObject({ module: 'gonogo', purpose: 'test_format' });
-  });
-
-  it('a run with dropped frames uses up its slot and its turn of the formats too (T-R78)', async () => {
-    const repo = new MemoryRepository();
-    await repo.createSession(session('s1', '2026-09-24T10:00:00'));
-    await repo.createSession(session('s2', '2026-10-04T10:00:00'));
-    await repo.addBlock(block('b1', 's1', '2026-09-24T10:01:00', { module: 'szmr' }), [], []);
-    await repo.addBlock(block('r1', 's2', '2026-10-04T10:01:00', { module: 'pzmr', flags: ['test_format'] }), [], []);
-    await repo.createSession(session('s3', '2026-10-12T10:00:00'));
-    await repo.addBlock(block('r2', 's3', '2026-10-12T10:01:00', { module: 'szmr', flags: ['timing_unreliable', 'test_format'] }), [], []);
-    expect((await loadHomeModel(repo, TODAY)).plan.segments.map((s) => s.purpose)).not.toContain('test_format');
-    expect((await loadHomeModel(repo, '2026-10-19')).plan.segments[0]).toMatchObject({ module: 'gonogo', purpose: 'test_format' });
-  });
-
-  it('loadHomeModel plans the layout of the day and says so when it is not the primary (F9)', async () => {
-    const repo = new MemoryRepository();
-    // Day 1: the primary, no line.
-    expect(await loadHomeModel(repo, TODAY)).toMatchObject({ plan: { layout: 'keyboard' }, layoutLine: null });
-    // A training yesterday with a block of the card: today is day 2, the remote control.
-    await repo.createSession(session('y', '2026-10-13T10:00:00'));
-    await repo.addBlock(block('y1', 'y', '2026-10-13T10:01:00', { module: 'szmr' }), [], []);
-    expect(await loadHomeModel(repo, TODAY)).toMatchObject({
-      plan: { layout: 'pult' },
-      layoutLine: 'Сегодня раскладка: пульт (стрелки и цифры). Основная — клавиатура.',
-    });
-    await repo.saveSettings({ layout: 'pult' });
-    expect((await loadHomeModel(repo, TODAY)).layoutLine).toBe('Сегодня раскладка: клавиатура. Основная — пульт (стрелки и цифры).');
-    await repo.saveSettings({ layoutRotation: false });
-    expect(await loadHomeModel(repo, TODAY)).toMatchObject({ plan: { layout: 'pult' }, layoutLine: null });
-  });
-
-  it('the layout rotates over training days, not calendar days (T-R64)', async () => {
-    // A diagnostic three days ago starts the course; trainings two days ago and today: today is calendar day 4 but the
-    // second training day, the remote control.
-    const repo = new MemoryRepository();
-    /** A session with a block of the card «Реакция и внимание» (§6.6). */
-    const withBlock = async (id: string, at: string, kind: SessionRow['kind'] = 'training'): Promise<void> => {
-      await repo.createSession(session(id, at, { kind }));
-      await repo.addBlock(block(`${id}1`, id, at, { module: 'gorbov' }), [], []);
-    };
-    await withBlock('d', '2026-10-11T10:00:00', 'diagnostic');
-    expect(await loadHomeModel(repo, TODAY)).toMatchObject({ phase: { dayNumber: 4 }, plan: { layout: 'keyboard' } });
-    await withBlock('t', '2026-10-12T10:00:00');
-    // Two sessions on one day are one training day; today's sessions are not counted.
-    await withBlock('f', '2026-10-12T19:00:00', 'free');
-    await withBlock('now', '2026-10-14T08:00:00');
-    expect(await loadHomeModel(repo, TODAY)).toMatchObject({ plan: { layout: 'pult' } });
-  });
-
-  it('loadHomeModel computes the phase from the first session and the test date', async () => {
-    const repo = new MemoryRepository();
-    await repo.createSession(session('t', '2026-10-11T10:00:00'));
-    // The earliest session of any kind starts the count: day 1 was 2026-09-24, today is day 21.
-    await repo.createSession(session('d', '2026-09-24T23:30:00', { kind: 'diagnostic' }));
-    let m = await loadHomeModel(repo, TODAY);
-    expect(m.phase).toEqual({ phase: 'base', reason: 'calibration', dayNumber: 21, daysToTest: null, uncalibrated: MODULE_IDS.filter((x) => x !== 'numseries') });
-    expect(m.plan.phase).toBe('base');
-    expect(m.phaseTitle).toBe('Фаза: база');
-    expect(m.phaseWhy).toMatch(/^Нужно откалибровать \(по 3 блока\): ПЗМР, /);
-    expect(m.hints).toEqual([]);
-
-    // Setting a date changes the phase and the plan at once.
-    await repo.saveSettings({ testDate: '2026-11-03' });
-    m = await loadHomeModel(repo, TODAY);
-    expect(m.phase).toMatchObject({ phase: 'overload', reason: 'test_soon', daysToTest: 20 });
-    expect(m.plan.phase).toBe('overload');
-    // Day 21 without runs: the plan opens with a ПЗМР run (F4); the one reaction slot left is 6 minutes long.
-    expect(m.plan.segments[0]).toMatchObject({ module: 'pzmr', purpose: 'test_format' });
-    expect(m.plan.segments.filter((s) => s.purpose === 'reaction').map((s) => s.budgetMs)).toEqual([360000]);
-    // No module has 3 blocks yet: the plan has no finisher, and the reason does not promise one.
-    expect(m.plan.segments.some((s) => s.purpose === 'finisher')).toBe(false);
-    expect(m.phaseWhy).toBe('До теста 20 дн.: модули реакции по 6 мин.');
-    // The reason already counts the days: no second countdown under the plan.
-    expect(m.testLine).toBeNull();
-
-    // A date far off: the reason does not mention it, the line under the plan does.
-    await repo.saveSettings({ testDate: '2026-11-23' });
-    m = await loadHomeModel(repo, TODAY);
-    expect(m.phase).toMatchObject({ phase: 'base', reason: 'calibration', daysToTest: 40 });
-    expect(m.testLine).toBe('До теста: 40 дн.');
-
-    // A date in the past is ignored by the phase, and the line under the plan asks to update it.
-    await repo.saveSettings({ testDate: '2026-10-13' });
-    m = await loadHomeModel(repo, TODAY);
-    expect(m.phase).toMatchObject({ phase: 'base', reason: 'calibration', daysToTest: null });
-    expect(m.testLine).toBe('Дата теста прошла — обнови её в настройках.');
-
-    await repo.saveSettings({ testDate: '2026-10-19' });
-    m = await loadHomeModel(repo, TODAY);
-    expect(m.phase).toMatchObject({ phase: 'taper', daysToTest: 5 });
-    expect(m.plan.phase).toBe('taper');
-    expect(m.testLine).toBeNull();
-    // Nothing was ever trained, so the taper plan is made of new modules and the reason does not deny it (B2).
-    expect(m.phaseWhy).toBe('До теста 5 дн.: без финишера.');
-    expect(m.hints).toHaveLength(2);
-    expect(m.rehearsalDue).toBe(true);
-
-    // A diagnostic yesterday: the next rehearsal is not due yet.
-    await repo.addDiagnostic({ id: 'dd', sessionId: 'd', number: 1, at: '2026-10-13T18:00:00', resultsJson: '{}' });
-    expect((await loadHomeModel(repo, TODAY)).rehearsalDue).toBe(false);
-  });
-});
-
-describe('phaseOfDay (T-R59)', () => {
-  const TODAY = '2026-10-14';
-  it('is the phase of the day from the first session and the test date, as Home and free training compute it', async () => {
-    const repo = new MemoryRepository();
-    await repo.createSession(session('d', '2026-09-24T23:30:00', { kind: 'diagnostic' }));
-    await repo.createSession(session('t', '2026-10-11T10:00:00'));
-    const states = await repo.getModuleStates();
+    const i = await loadDayInput(repo, TODAY);
     const sessions = await repo.listSessions();
-    for (const testDate of [null, '2026-11-03', '2026-10-19']) {
-      const phase = phaseOfDay(states, sessions, { testDate }, TODAY);
-      expect(phase).toEqual(currentPhase({ firstSessionAt: firstSessionAt(sessions), today: TODAY, testDate, states }));
-      await repo.saveSettings({ testDate });
-      expect((await loadHomeModel(repo, TODAY)).phase).toEqual(phase);
-    }
-    expect(phaseOfDay(states, sessions, { testDate: '2026-10-19' }, TODAY)).toMatchObject({ phase: 'taper', dayNumber: 21 });
-  });
-});
-
-describe('phaseTexts', () => {
-  const info = (over: Partial<PhaseInfo>): PhaseInfo => ({
-    phase: 'base',
-    reason: 'first_days',
-    dayNumber: 1,
-    daysToTest: null,
-    uncalibrated: [],
-    ...over,
+    const history = sessions.filter((s) => s.id !== 't');
+    expect(i.moduleStates).toEqual(deriveModuleStates(history, (await repo.listBlocks()).filter((b) => b.sessionId !== 't')));
+    expect(i.moduleStates.szmr).toMatchObject({ lifetimeBlocks: 1, lastTrainedAt: at(1, '10:01:00') });
+    expect(i.phase).toEqual(currentPhase({ firstSessionAt: firstSessionAt(sessions), today: TODAY, testDate: null, states: i.moduleStates }));
+    expect(i.sessionsBefore).toBe(2);
+    expect(i.testFormatRuns).toEqual([at(1, '10:05:00')]);
+    expect(i.todaySessions).toEqual([{ id: 't', kind: 'training', startedAt: at(0), endedAt: null }]);
+    expect(i.todayBlocks).toEqual([
+      { sessionId: 't', module: 'szmr', flags: ['warmup'], items: 0 },
+      { sessionId: 't', module: 'rdo', flags: ['test_format'], items: 0 },
+    ]);
+    expect(i).toMatchObject({ today: TODAY, logic: null, mock: null });
   });
 
-  const seg = (module: Segment['module'], purpose: Segment['purpose'], budgetMs: number, over: Partial<Segment> = {}): Segment => ({
-    module,
-    budgetMs,
-    purpose,
-    ...over,
+  it('midnight: a session started at 23:50 yesterday and finished at 00:10 today is yesterday’s, its blocks too', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('late', at(1, '23:50:00'), { endedAt: at(0, '00:10:00') }));
+    await repo.addBlock(reactionPart('l1', 'late', at(1, '23:51:00'), 'pzmr', 300, ['warmup']), [], []);
+    await repo.addBlock(reactionPart('l2', 'late', at(0, '00:05:00'), 'szmr', 300, ['test_format']), [], []);
+    const i = await loadDayInput(repo, TODAY);
+    expect(i.todaySessions).toEqual([]);
+    expect(i.todayBlocks).toEqual([]);
+    expect(i.sessionsBefore).toBe(2);
+    // The long series is the history's, though it was stored after midnight.
+    expect(i.testFormatRuns).toEqual([at(0, '00:05:00')]);
+    expect(i.moduleStates.szmr.lifetimeBlocks).toBe(1);
   });
-  /** The overload-phase plan: main exercises 6 min each, the short one 3, with or without the 3-minute finisher. */
-  const overloadPlan = (finisher: boolean): Pick<SessionPlan, 'segments'> => ({
-    segments: [
-      seg('pzmr', 'warmup', 120000),
-      seg('szmr', 'reaction', 360000),
-      seg('gonogo', 'reaction', 360000),
-      seg('memory', 'attention', 180000),
-      ...(finisher ? [seg('rdo', 'finisher', 180000, { overload: 'finisher' })] : []),
-    ],
-  });
-  const NO_PLAN: Pick<SessionPlan, 'segments'> = { segments: [] };
-  const NONE_NEW: ReadonlySet<ModuleId> = new Set();
 
-  it('gives the title, the reason and the taper hints', () => {
-    expect(phaseTexts(info({ dayNumber: 3 }), NO_PLAN, NONE_NEW)).toEqual({
-      title: 'Фаза: база',
-      why: 'День 3 из 14: калибровка уровней и стартовая диагностика.',
-      hints: [],
+  it('the logic items stored with today’s blocks', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('f', at(0), { kind: 'free' }));
+    await repo.addBlock(block('f1', 'f', at(0, '10:01:00'), { module: 'numseries' }), [], [item('i1', 'f1', at(0, '10:02:00')), item('i2', 'f1', at(0, '10:03:00')), item('i3', 'f1', at(0, '10:04:00'))]);
+    await repo.addBlock(block('f2', 'f', at(0, '10:06:00'), { module: 'mental' }), [], []);
+    expect((await loadDayInput(repo, TODAY)).todayBlocks).toEqual([
+      { sessionId: 'f', module: 'numseries', flags: [], items: 3 },
+      { sessionId: 'f', module: 'mental', flags: [], items: 0 },
+    ]);
+  });
+
+  it('the checks: their dates, every one started, the postponement; the test date; the layout and its training day', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('gone', at(3), { kind: 'diagnostic' }));
+    await repo.saveSettings({ checkPostponedOn: TODAY, testDate: '2026-12-20', layout: 'pult', layoutRotation: false });
+    const i = await loadDayInput(repo, TODAY);
+    expect(i).toMatchObject({
+      diagnosticDates: [at(1, '08:40:00')],
+      diagnosticsStarted: 2,
+      checkPostponedOn: TODAY,
+      testDate: '2026-12-20',
+      layout: { primary: 'pult', rotation: false, trainingDay: 1 },
     });
-    expect(phaseTexts(info({ reason: 'calibration', dayNumber: 25, uncalibrated: ['stroop', 'taskswitch', 'pomeh', 'memory'] }), NO_PLAN, NONE_NEW)).toEqual({
-      title: 'Фаза: база',
-      why: 'Нужно откалибровать (по 3 блока): Струп, Переключение правил, Помехоустойчивость, Память.',
-      hints: [],
-    });
-    expect(phaseTexts(info({ phase: 'development', reason: 'weak_spots', dayNumber: 30 }), NO_PLAN, NONE_NEW)).toEqual({
-      title: 'Фаза: развитие',
-      why: 'Больше времени отстающим модулям и тем, что давно не тренировались.',
-      hints: [],
-    });
-    expect(phaseTexts(info({ phase: 'overload', reason: 'test_soon', daysToTest: 20 }), overloadPlan(true), NONE_NEW)).toEqual({
-      title: 'Фаза: перегрузка',
-      why: 'До теста 20 дн.: финишер 3 мин, модули реакции по 6 мин.',
-      hints: [],
-    });
-    expect(phaseTexts(info({ phase: 'overload', reason: 'day_60', dayNumber: 64 }), overloadPlan(true), NONE_NEW)).toEqual({
-      title: 'Фаза: перегрузка',
-      why: '64-й день тренировок, дата теста не задана: финишер 3 мин, модули реакции по 6 мин.',
-      hints: [],
-    });
-    expect(phaseTexts(info({ phase: 'taper', reason: 'taper', daysToTest: 5 }), NO_PLAN, NONE_NEW)).toEqual({
-      title: 'Фаза: подводка',
-      why: 'До теста 5 дн.: без финишера и новых модулей.',
-      hints: ['Тренируйся утром, в то же время, на которое назначен тест.', 'Перед тестом спи не меньше 8 часов.'],
-    });
-  });
-
-  it('the minutes of the main exercises in the overload reason are those of PART_MINUTES', () => {
-    expect(PART_MINUTES.overload.main).toBe(6);
-    expect(phaseTexts(info({ phase: 'overload', reason: 'test_soon', daysToTest: 20 }), overloadPlan(false), NONE_NEW).why).toContain(
-      `модули реакции по ${String(PART_MINUTES.overload.main)} мин`,
-    );
-  });
-
-  it('the overload reason mentions the finisher only when the plan has one', () => {
-    expect(phaseTexts(info({ phase: 'overload', reason: 'test_soon', daysToTest: 20 }), overloadPlan(false), NONE_NEW).why).toBe(
-      'До теста 20 дн.: модули реакции по 6 мин.',
-    );
-    expect(phaseTexts(info({ phase: 'overload', reason: 'day_60', dayNumber: 64 }), overloadPlan(false), NONE_NEW).why).toBe(
-      '64-й день тренировок, дата теста не задана: модули реакции по 6 мин.',
-    );
-  });
-
-  it('the taper reason says «без новых модулей» only when the plan has none (B2)', () => {
-    const taper = info({ phase: 'taper', reason: 'taper', daysToTest: 5 });
-    const plan = { segments: [seg('pzmr', 'warmup', 60000), seg('szmr', 'reaction', 180000), seg('gonogo', 'reaction', 180000)] };
-    // Go/No-Go was never trained and fills a slot the trained modules could not: the plan has a new module.
-    expect(phaseTexts(taper, plan, new Set<ModuleId>(['gonogo', 'stroop'])).why).toBe('До теста 5 дн.: без финишера.');
-    // Струп was never trained and was left out: the plan has none.
-    expect(phaseTexts(taper, plan, new Set<ModuleId>(['stroop'])).why).toBe('До теста 5 дн.: без финишера и новых модулей.');
-  });
-
-  it('the test day says the test is today', () => {
-    expect(phaseTexts(info({ phase: 'taper', reason: 'taper', daysToTest: 0 }), NO_PLAN, NONE_NEW).why).toBe('Сегодня тест: без финишера и новых модулей.');
-    expect(phaseTexts(info({ phase: 'taper', reason: 'taper', daysToTest: 1 }), NO_PLAN, NONE_NEW).why).toBe('До теста 1 дн.: без финишера и новых модулей.');
-  });
-});
-
-describe('planLine', () => {
-  it('a test-format run: its format, its size and about how long it takes (F4)', () => {
-    expect(planLine({ module: 'szmr', budgetMs: 0, purpose: 'test_format', trialCount: 70, practiceTrials: 5 })).toBe(
-      'Прогон в формате теста: СЗМР, 70 сигналов (около 3 мин)',
-    );
-    expect(planLine({ module: 'pzmr', budgetMs: 0, purpose: 'test_format', trialCount: 50, practiceTrials: 5 })).toBe(
-      'Прогон в формате теста: ПЗМР, 50 сигналов (около 2 мин)',
-    );
-    expect(planLine({ module: 'rdo', budgetMs: 0, purpose: 'test_format', trialCount: 50, practiceTrials: 5 })).toBe(
-      'Прогон в формате теста: РДО, 50 сигналов (около 3 мин)',
-    );
-  });
-
-  it('module, minutes and what the overload blocks are', () => {
-    expect(planLine({ module: 'rdo', budgetMs: 180000, purpose: 'finisher', overload: 'finisher' })).toBe(
-      'Реакция на движущийся объект — 3 мин — финишер с перегрузкой',
-    );
-    expect(planLine({ module: 'szmr', budgetMs: 300000, purpose: 'reaction', overload: 'mix' })).toBe(
-      'Сложная реакция (СЗМР) — 5 мин — с блоками перегрузки (плато)',
-    );
-    expect(planLine({ module: 'gorbov', budgetMs: 210000, purpose: 'attention' })).toBe('Красно-чёрные таблицы Горбова — 3,5 мин');
-    expect(planLine({ module: 'pzmr', budgetMs: 60000, purpose: 'warmup' })).toBe('ПЗМР — 1 мин');
-  });
-
-  it('a segment of fixed runs: the number of tasks instead of minutes', () => {
-    expect(planLine({ module: 'gorbov', budgetMs: 0, purpose: 'attention', runs: 3 })).toBe('Красно-чёрные таблицы Горбова — 3 задания');
-    expect(planLine({ module: 'gorbov', budgetMs: 0, purpose: 'attention', runs: 3, overload: 'mix' })).toBe(
-      'Красно-чёрные таблицы Горбова — 3 задания — с блоками перегрузки (плато)',
-    );
-    expect(planLine({ module: 'numseries', budgetMs: 0, purpose: 'free', runs: 1 })).toBe('Числовые ряды — 1 задание');
-    expect(planLine({ module: 'gorbov', budgetMs: 0, purpose: 'free', runs: 5 })).toBe('Красно-чёрные таблицы Горбова — 5 заданий');
   });
 });
 
 describe('card2Sessions (§6.6)', () => {
-  it('the ids of the sessions with a block of any module but number series', () => {
+  it('the ids of the sessions with a block of an exercise of the card: no number series, no set, no test', () => {
     const rows = [
       { sessionId: 'a', module: 'pzmr' },
       { sessionId: 'b', module: 'numseries' },
       { sessionId: 'c', module: 'memory' },
       { sessionId: 'c', module: 'numseries' },
       { sessionId: 'a', module: 'gorbov' },
+      { sessionId: 'd', module: 'mental' },
+      { sessionId: 'e', module: 'mock' },
     ] as const;
     expect([...card2Sessions(rows)].sort()).toEqual(['a', 'c']);
     expect(card2Sessions([])).toEqual(new Set());
   });
 
-  it('loadHomeModel counts the training days by them: a day with only a number-series set does not rotate the layout', async () => {
+  it('the training days count by them: a day with only a number-series set does not rotate the layout', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('y', at(1, '12:00:00'), { kind: 'free', endedAt: at(1, '12:10:00') }));
+    await repo.addBlock(block('y1', 'y', at(1, '12:01:00'), { module: 'numseries' }), [], []);
+    expect((await loadHomeModel(repo, TODAY)).cards.reaction.plan.layout).toBe('keyboard');
+    await repo.addBlock(block('y2', 'y', at(1, '12:05:00'), { module: 'pzmr' }), [], []);
+    expect((await loadHomeModel(repo, TODAY)).cards.reaction.plan.layout).toBe('pult');
+  });
+});
+
+describe('phaseOfDay (T-R59)', () => {
+  it('is the phase of the day from the first session and the test date, as Home and free training compute it', async () => {
     const repo = new MemoryRepository();
-    // Yesterday: a free number-series set only. Today would be the second training day if it counted (the remote control).
-    await repo.createSession(session('y', '2026-10-13T10:00:00', { kind: 'free', endedAt: '2026-10-13T10:10:00' }));
-    await repo.addBlock(block('y1', 'y', '2026-10-13T10:01:00', { module: 'numseries' }), [], []);
-    expect((await loadHomeModel(repo, '2026-10-14')).plan.layout).toBe('keyboard');
-    // A ПЗМР block in that session makes it a training day of the card.
-    await repo.addBlock(block('y2', 'y', '2026-10-13T10:05:00', { module: 'pzmr' }), [], []);
-    expect((await loadHomeModel(repo, '2026-10-14')).plan.layout).toBe('pult');
+    await repo.createSession(session('d', '2026-10-24T23:30:00', { kind: 'diagnostic' }));
+    await repo.createSession(session('t', '2026-11-11T10:00:00'));
+    const states = await repo.getModuleStates();
+    const sessions = await repo.listSessions();
+    for (const testDate of [null, '2026-12-10', '2026-12-02']) {
+      const phase = phaseOfDay(states, sessions, { testDate }, TODAY);
+      expect(phase).toEqual(currentPhase({ firstSessionAt: firstSessionAt(sessions), today: TODAY, testDate, states }));
+      await repo.saveSettings({ testDate });
+      expect((await loadDayInput(repo, TODAY)).phase).toEqual(phase);
+    }
+    expect(phaseOfDay(states, sessions, { testDate: '2026-12-02' }, TODAY)).toMatchObject({ phase: 'taper', dayNumber: 35 });
+  });
+});
+
+describe('loadHomeModel (spec §8.2, §11.5)', () => {
+  it('the first day: the date, the link to the test date, «Проверка» expanded with the line of the first check', async () => {
+    const repo = new MemoryRepository();
+    expect(await loadHomeModel(repo, TODAY)).toEqual({
+      dateLine: 'Пятница, 27 ноября',
+      test: { kind: 'unset', text: 'Указать дату теста' },
+      cards: {
+        logic: null,
+        reaction: {
+          part: 'reaction',
+          mode: 'check',
+          state: 'todo',
+          title: 'Проверка',
+          minutesText: `10${NB}упражнений, около 30${NB}минут`,
+          expanded: true,
+          rows: [],
+          compactLine: 'Первый замер: с ним будем сравнивать следующие.',
+          notes: ['Первый замер: с ним будем сравнивать следующие.'],
+          doneLine: null,
+          plan: planDiagnostic(1, 1),
+          postponeLabel: 'Не сегодня — обычная тренировка',
+        },
+      },
+      next: 'reaction',
+      streakLine: null,
+      taperLine: null,
+      allDoneLine: null,
+    });
+  });
+
+  it('a usual day: «Реакция и внимание» expanded, its rows and names from the plan of the day', async () => {
+    const repo = await usualDay();
+    const m = await loadHomeModel(repo, TODAY);
+    const plan = planDay(await loadDayInput(repo, TODAY)).reaction.plan;
+    expect(m.cards.reaction).toEqual({
+      part: 'reaction',
+      mode: 'training',
+      state: 'todo',
+      title: 'Реакция и внимание',
+      minutesText: `около 15${NB}минут`,
+      expanded: true,
+      rows: plan.segments.map(cardRow),
+      compactLine: compactLine(plan.segments),
+      notes: [],
+      doneLine: null,
+      plan,
+      postponeLabel: null,
+    });
+    expect(m.cards.reaction.rows.map((r) => r.name)).toEqual(['Разминка', 'Реакция с выбором', 'Нажать или удержаться', 'Память']);
+    expect(m.next).toBe('reaction');
+  });
+
+  it('the plan does not change after the first exercise: the rest of it, the card started', async () => {
+    const repo = await usualDay();
+    const first = await loadHomeModel(repo, TODAY);
+    await repo.createSession(session('t', at(0)));
+    await repo.addBlock(reactionPart('t1', 't', at(0, '10:01:00'), 'pzmr', 280, ['warmup']), [], []);
+    await repo.addBlock(reactionPart('t2', 't', at(0, '10:03:00'), 'szmr', 280, ['calibration']), [], []);
+    // The cache now knows СЗМР was trained today: a plan read from it would pick another exercise.
+    await repo.saveModuleState({ ...(await repo.getModuleStates()).szmr, lSaved: 9, lifetimeBlocks: 1, lastTrainedAt: at(0, '10:03:00') });
+    const later = await loadHomeModel(repo, TODAY);
+    expect(later.cards.reaction.state).toBe('started');
+    expect(segments(later.cards.reaction.plan)).toEqual(segments(first.cards.reaction.plan).slice(2));
+    expect(later.cards.reaction.rows).toEqual(first.cards.reaction.rows.slice(2));
+    expect(later.cards.reaction.minutesText).toBe(`около 8${NB}минут`);
+    expect(later.cards.reaction.plan.seed).toBe(deriveSeed(first.cards.reaction.plan.seed, 'resume:1'));
+    expect(later.next).toBe('reaction');
+  });
+
+  it('a long series stored today does not change the plan: today’s runs are not history', async () => {
+    const repo = new MemoryRepository();
+    // Day 21, no long series yet: a ПЗМР one opens the plan.
+    await check(repo, 'c0', 20);
+    await check(repo, 'c1', 1, 2);
+    const first = await loadHomeModel(repo, TODAY);
+    expect(segments(first.cards.reaction.plan)[0]).toBe('pzmr:test_format');
+    expect(first.cards.reaction.rows[0]).toEqual({ name: 'Длинная серия: простая реакция', line: `50${NB}сигналов подряд` });
+    await repo.createSession(session('t', at(0)));
+    await repo.addBlock(reactionPart('t1', 't', at(0, '10:01:00'), 'pzmr', 280, ['test_format']), [], []);
+    const later = await loadHomeModel(repo, TODAY);
+    expect(segments(later.cards.reaction.plan)).toEqual(segments(first.cards.reaction.plan).slice(1));
+  });
+
+  it('a 0.3.0 training finished today, before the upgrade, makes the card done (Review Focus 1)', async () => {
+    const file = parseExportBundle(readFileSync(join(process.cwd(), 'tests/fixtures/export-0.3.0.json'), 'utf8'));
+    if (!file.ok) throw new Error(file.error);
+    const repo = new MemoryRepository();
+    expect((await importBundle(repo, file.bundle, { pause: () => Promise.resolve() })).error).toBeNull();
+    const sessions = await repo.listSessions();
+    const last = sessions.at(-1) as SessionRow;
+    expect(last).toMatchObject({ kind: 'training', appVersion: '0.3.0' });
+    const today = localDayIso(last.startedAt);
+    const m = await loadHomeModel(repo, today);
+    // A check would be due that day (the last one was 14 days before); the training done that day is what counts.
+    expect(m.cards.reaction).toMatchObject({ mode: 'training', state: 'done', expanded: false });
+    const outcomes = sessionOutcomes(await repo.listBlocks(), sessions, [last.id]);
+    expect(outcomes.length).toBeGreaterThan(0);
+    expect(m.cards.reaction.doneLine).toBe(doneLine(outcomes));
+    expect(m.cards.reaction.doneLine).toMatch(/^Сделано/);
+    expect(m).toMatchObject({ next: null, allDoneLine: 'На сегодня всё. До завтра.' });
+  });
+
+  it('the line of a done card takes its verdicts from sessionOutcomes (Review Focus 2)', async () => {
+    const repo = await usualDay();
+    // Two days ago «Реакция с выбором» at 300 ms; today 400 ms: weaker than usual. «Нажать или удержаться»: a first result.
+    await repo.createSession(session('p', at(2), { endedAt: at(2, '10:20:00') }));
+    await repo.addBlock(reactionPart('p1', 'p', at(2, '10:01:00'), 'szmr', 300), [], []);
+    await repo.createSession(session('t', at(0), { endedAt: at(0, '10:30:00') }));
+    await repo.addBlock(reactionPart('t0', 't', at(0, '10:00:30'), 'pzmr', 280, ['warmup']), [], []);
+    await repo.addBlock(reactionPart('t1', 't', at(0, '10:01:00'), 'szmr', 400), [], []);
+    await repo.addBlock(reactionPart('t2', 't', at(0, '10:08:00'), 'gonogo', 300), [], []);
+    const m = await loadHomeModel(repo, TODAY);
+    const outcomes = sessionOutcomes(await repo.listBlocks(), await repo.listSessions(), ['t']);
+    expect(outcomes.map((o) => [o.exercise, o.verdict])).toEqual([
+      ['szmr', 'worse'],
+      ['gonogo', 'first'],
+    ]);
+    expect(m.cards.reaction).toMatchObject({ state: 'done', doneLine: 'Сделано · слабее обычного: Реакция с выбором' });
+  });
+
+  it('«Проверка» every two weeks: its line; put off today — a training; done today — «Сделано»', async () => {
+    const repo = new MemoryRepository();
+    await check(repo, 'c1', 14);
+    let m = await loadHomeModel(repo, TODAY);
+    expect(m.cards.reaction).toMatchObject({ mode: 'check', notes: ['Раз в две недели: те же упражнения, чтобы увидеть, что изменилось.'], plan: planDiagnostic(2, 2) });
+    await repo.saveSettings({ checkPostponedOn: TODAY });
+    m = await loadHomeModel(repo, TODAY);
+    expect(m.cards.reaction).toMatchObject({ mode: 'training', title: 'Реакция и внимание', postponeLabel: null });
+    await check(repo, 'c2', 0, 2);
+    m = await loadHomeModel(repo, TODAY);
+    expect(m.cards.reaction).toMatchObject({ mode: 'check', state: 'done', doneLine: 'Сделано', postponeLabel: null, expanded: false });
+    expect(m).toMatchObject({ next: null, allDoneLine: 'На сегодня всё. До завтра.' });
+  });
+
+  it('an abandoned check: the next one keeps its number but gets new seeds (I5)', async () => {
+    const repo = new MemoryRepository();
+    expect((await loadHomeModel(repo, TODAY)).cards.reaction.plan).toMatchObject({ diagnosticNumber: 1, diagnosticSeedIndex: 1 });
+    await repo.createSession(session('abandoned', at(1), { kind: 'diagnostic' }));
+    const plan = (await loadHomeModel(repo, TODAY)).cards.reaction.plan;
+    expect(plan).toMatchObject({ diagnosticNumber: 1, diagnosticSeedIndex: 2 });
+    expect(diagnosticSegmentSeed(plan.diagnosticSeedIndex ?? 0, 'gorbov')).not.toBe(diagnosticSegmentSeed(1, 'gorbov'));
+  });
+
+  it('after restoring older checks next to a newer №1, the due date follows the dates (W2-R33)', async () => {
+    const old = new MemoryRepository();
+    await check(old, 'old-1', 40);
+    await check(old, 'old-2', 20, 2);
+    const target = new MemoryRepository();
+    await check(target, 'new-1', 0);
+    const file = parseExportBundle(await exportBundle(old, '0.2.0'));
+    if (!file.ok) throw new Error(file.error);
+    expect((await importBundle(target, file.bundle, { pause: () => Promise.resolve() })).error).toBeNull();
+    // Due is read from today's check, not from the restored one of 20 days ago: today's is done.
+    expect((await loadHomeModel(target, TODAY)).cards.reaction).toMatchObject({ mode: 'check', state: 'done' });
+    expect((await loadHomeModel(target, dayOf(-1))).cards.reaction.mode).toBe('training');
+  });
+
+  it('the long series from the dates of the stored ones; one counted as 0 or with dropped frames uses up its turn (F4, F11, T-R78)', async () => {
+    const repo = new MemoryRepository();
+    // Day 21: one ПЗМР run 10 days ago — «Реакция с выбором» is due.
+    await check(repo, 'c0', 20);
+    await check(repo, 'c1', 1, 2);
+    await repo.createSession(session('s2', at(10)));
+    await repo.addBlock(reactionPart('r1', 's2', at(10, '10:01:00'), 'pzmr', 250, ['test_format']), [], []);
+    expect((await loadHomeModel(repo, TODAY)).cards.reaction.plan.segments[0]).toEqual({ module: 'szmr', budgetMs: 0, purpose: 'test_format', trialCount: 70, practiceTrials: 5 });
+    // Two days ago the СЗМР run was stopped after 45 %, or lost frames: it still was a run, and the next one is Go/No-Go.
+    for (const flags of [['test_format', 'discarded'], ['timing_unreliable', 'test_format']] as const) {
+      const r = new MemoryRepository();
+      for (const s of await repo.listSessions()) await r.createSession(s);
+      for (const d of await repo.listDiagnostics()) await r.addDiagnostic(d);
+      for (const b of await repo.listBlocks()) await r.addBlock(b, [], []);
+      await r.createSession(session('s3', at(2)));
+      await r.addBlock(reactionPart('r2', 's3', at(2, '10:01:00'), 'szmr', 400, [...flags]), [], []);
+      expect(segments((await loadHomeModel(r, TODAY)).cards.reaction.plan)).not.toContain('szmr:test_format');
+      expect((await loadHomeModel(r, dayOf(-5))).cards.reaction.plan.segments[0]).toMatchObject({ module: 'gonogo', purpose: 'test_format' });
+    }
+  });
+
+  it('the layout rotates over the training days of the card, not over calendar days (T-R64)', async () => {
+    const repo = await usualDay();
+    const withBlock = async (id: string, startedAt: string, kind: SessionRow['kind'] = 'training'): Promise<void> => {
+      await repo.createSession(session(id, startedAt, { kind }));
+      await repo.addBlock(block(`${id}1`, id, startedAt, { module: 'gorbov' }), [], []);
+    };
+    expect((await loadHomeModel(repo, TODAY)).cards.reaction.plan.layout).toBe('keyboard');
+    await withBlock('t', at(2));
+    // Two sessions on one day are one training day; today's sessions are not counted.
+    await withBlock('f', at(2, '19:00:00'), 'free');
+    await withBlock('now', at(0, '08:00:00'));
+    expect((await loadHomeModel(repo, TODAY)).cards.reaction.plan.layout).toBe('pult');
+  });
+
+  it('the series of days: «Счёт и логика», trainings, tests and checks, finished or with a block, by the day they started', async () => {
+    const repo = await usualDay();
+    await repo.createSession(session('t', at(0)));
+    await repo.addBlock(block('t1', 't', at(0, '10:01:00'), { module: 'memory' }), [], []);
+    await repo.createSession(session('m', at(2), { kind: 'mock' }));
+    await repo.addBlock(block('m1', 'm', at(2, '10:01:00'), { module: 'mock' }), [], []);
+    await repo.createSession(session('l', at(3), { kind: 'logic', endedAt: at(3, '10:20:00') }));
+    // Day 4: a free exercise and a training closed before its first part — no training day. The day before: a training
+    // started at 23:50 and finished after midnight counts on the day it started.
+    await repo.createSession(session('f', at(4), { kind: 'free', endedAt: at(4, '10:10:00') }));
+    await repo.createSession(session('e', at(4, '11:00:00')));
+    await repo.createSession(session('late', at(5, '23:50:00'), { endedAt: at(4, '00:10:00') }));
+    expect((await loadHomeModel(repo, TODAY)).streakLine).toBe(`Тренируешься 4${NB}дня подряд`);
+    await repo.createSession(session('x', at(4, '12:00:00'), { kind: 'logic' }));
+    await repo.addBlock(block('x1', 'x', at(4, '12:01:00'), { module: 'mental' }), [], []);
+    expect((await loadHomeModel(repo, TODAY)).streakLine).toBe(`Тренируешься 6${NB}дней подряд`);
+    // One day is no series yet.
+    expect((await loadHomeModel(await usualDay(), TODAY)).streakLine).toBeNull();
+  });
+
+  it('the test date: days left, the day itself, a past date; the line of the taper', async () => {
+    const repo = await usualDay();
+    const model = async (testDate: string) => {
+      await repo.saveSettings({ testDate });
+      return loadHomeModel(repo, TODAY);
+    };
+    expect(await model('2026-12-20')).toMatchObject({ test: { kind: 'days', text: `До теста 23${NB}дня` }, taperLine: null });
+    expect(await model('2026-12-02')).toMatchObject({
+      test: { kind: 'days', text: `До теста 5${NB}дней` },
+      taperLine: 'Последние дни перед тестом: тренировки короче. Тренируйся утром и высыпайся.',
+    });
+    expect((await model('2026-12-02')).cards.reaction.minutesText).toBe(`около 9${NB}минут`);
+    expect(await model(TODAY)).toMatchObject({ test: { kind: 'today', text: 'Тест сегодня' } });
+    expect(await model('2026-11-20')).toMatchObject({ test: { kind: 'past', text: 'Дата теста прошла — обнови её в настройках.' }, taperLine: null });
+  });
+
+  it('a damaged session date is an error, not a silent wrong plan', async () => {
+    const repo = new MemoryRepository();
+    await repo.createSession(session('bad', 'вчера'));
+    await expect(loadHomeModel(repo, TODAY)).rejects.toThrow(RangeError);
   });
 });

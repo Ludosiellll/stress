@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defaultModuleState } from './derive';
 import { currentPhase, firstSessionAt, type PhaseInfo } from './phases';
 import type { ModuleState } from './planner';
-import { MODULE_IDS, type ModuleId } from './types';
+import { MODULE_IDS, REACTION_CARD_MODULES, type ModuleId } from './types';
 
 const TODAY = '2026-10-14';
 
@@ -35,7 +35,7 @@ describe('currentPhase', () => {
       reason: 'first_days',
       dayNumber: 1,
       daysToTest: null,
-      uncalibrated: MODULE_IDS.filter((m) => m !== 'numseries'),
+      uncalibrated: [...REACTION_CARD_MODULES],
     });
   });
 

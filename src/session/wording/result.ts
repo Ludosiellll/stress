@@ -112,6 +112,11 @@ const TITLES: Readonly<Record<ResultIdentity, (name: string) => string>> = {
   boosted: (name) => `Усиленное: ${name.toLowerCase()}`,
 };
 
+/** The title of a result (§7.1): the exercise, «Разминка», «Длинная серия: …», «Усиленное: …»; Home names results by it. */
+export function resultTitle(o: Pick<ExerciseOutcome, 'exercise' | 'identity'>): string {
+  return TITLES[o.identity](EXERCISES[o.exercise].title);
+}
+
 // ---------- the key line ----------
 
 /** The unit of a result's number, also when it has none (an unfinished table). */
@@ -466,7 +471,7 @@ const text = (s: string | null): string | null => (s === null ? null : noBreakUn
 export function resultCard(o: ExerciseOutcome, today: Date): ResultCardView {
   const [flag] = o.flags;
   return {
-    title: TITLES[o.identity](EXERCISES[o.exercise].title),
+    title: resultTitle(o),
     world: o.world,
     verdict: o.verdict,
     verdictText: verdictWord(o.verdict),

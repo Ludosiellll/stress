@@ -1,28 +1,55 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
+import type { PartId } from '../../engine/dayPlan';
 import type { SessionPlan } from '../../engine/planner';
 import { useApp } from '../AppContext';
 import { logEvent } from '../errorLog';
-import { localDate, noBreakUnits } from '../format';
-import { loadHomeModel, planLine, type HomeModel } from '../homeModel';
+import { localDate } from '../format';
+import { loadHomeModel, type DayCardModel, type HomeModel } from '../homeModel';
+import { fromControl, isEnter, useKeyDown } from '../keys';
 import { dataAction, dataScreen } from '../screenIds';
-import ReadinessBlock from '../views/ReadinessBlock';
+import DayCard from '../views/DayCard';
 
 export interface HomeProps {
-  onStart: (plan: SessionPlan) => void;
+  /** Starts a card's plan; `otherCard`: the other card of the day while it is not done (the end of a card names it). */
+  onStart: (plan: SessionPlan, otherCard: PartId | null) => void;
+  /** «Указать дату теста»: the settings. */
+  onSettings: () => void;
 }
 
-const INTERACTIVE = 'button, a, input, select, textarea, [role="radio"]';
-const DIAGNOSTIC_DUE = 'Пора пройти контрольную диагностику (раз в 2 недели)';
-const REHEARSAL_DUE = 'Генеральная репетиция: пройди контрольную диагностику (в подводке — 2 раза)';
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export default function Home({ onStart }: HomeProps) {
+/** The test date at the top right: the days left with their number in the numbers' type, or the link to set it. */
+function TestLine({ test, onSettings }: { test: HomeModel['test']; onSettings: () => void }) {
+  if (test.kind === 'unset') {
+    const open = (e: MouseEvent<HTMLAnchorElement>): void => {
+      e.preventDefault();
+      onSettings();
+    };
+    return (
+      <p>
+        <a href="#settings" className="link" onClick={open}>
+          {test.text}
+        </a>
+      </p>
+    );
+  }
+  if (test.kind !== 'days') return <p>{test.text}</p>;
+  return <p>{test.text.split(/(\d+)/).map((piece, i) => (/^\d+$/.test(piece) ? <b key={i}>{piece}</b> : piece))}</p>;
+}
+
+/**
+ * «Сегодня» (spec §8.2, §6.6; mockup frames 1а–1в): the date and the test, the cards of the day, the lines under them.
+ * The card Enter starts is expanded; Enter on the page starts it (not from a focused control, §8.13). «Не сегодня —
+ * обычная тренировка» writes today to the setting and reads the day again. A window left open past midnight reads the
+ * new day when it gets the focus back (Review Focus 4). Nothing takes the focus: Tab starts at the top bar.
+ */
+export default function Home({ onStart, onSettings }: HomeProps) {
   const { repo } = useApp();
   const [model, setModel] = useState<HomeModel | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [today, setToday] = useState(() => localDate());
   const [attempt, setAttempt] = useState(0);
 
-  // A window left open past midnight must plan for the new day when it is used again.
   useEffect(() => {
     const refresh = (): void => {
       if (!document.hidden) setToday(localDate());
@@ -44,9 +71,8 @@ export default function Home({ onStart }: HomeProps) {
         setError(null);
       },
       (e: unknown) => {
-        const message = e instanceof Error ? e.message : String(e);
-        void logEvent(repo, 'error', `Главная: не удалось загрузить данные: ${message}`, e instanceof Error ? (e.stack ?? '') : '');
-        if (live) setError(message);
+        void logEvent(repo, 'error', `Главная: не удалось загрузить данные: ${errorText(e)}`, e instanceof Error ? (e.stack ?? '') : '');
+        if (live) setError(errorText(e));
       },
     );
     return () => {
@@ -54,21 +80,29 @@ export default function Home({ onStart }: HomeProps) {
     };
   }, [repo, today, attempt]);
 
-  const plan = model?.plan;
-  useEffect(() => {
-    if (plan === undefined) return;
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key !== 'Enter' || e.repeat || e.defaultPrevented) return;
-      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      // A focused button or field handles Enter itself.
-      if (e.target instanceof Element && e.target.closest(INTERACTIVE) !== null) return;
-      onStart(plan);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [plan, onStart]);
+  const cards = model === null ? [] : [model.cards.logic, model.cards.reaction].filter((c) => c !== null);
+  const start = (card: DayCardModel): void => {
+    const other = cards.find((c) => c.part !== card.part && c.state !== 'done');
+    onStart(card.plan, other?.part ?? null);
+  };
+  const postpone = (): void => {
+    repo.saveSettings({ checkPostponedOn: today }).then(
+      () => {
+        setAttempt((n) => n + 1);
+      },
+      (e: unknown) => {
+        void logEvent(repo, 'error', `Главная: не удалось отложить проверку: ${errorText(e)}`);
+      },
+    );
+  };
+
+  useKeyDown((e) => {
+    if (!isEnter(e) || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || fromControl(e)) return;
+    const next = cards.find((c) => c.part === model?.next);
+    if (next === undefined) return;
+    e.preventDefault();
+    start(next);
+  }, model !== null);
 
   if (error !== null && model === null) {
     return (
@@ -84,55 +118,31 @@ export default function Home({ onStart }: HomeProps) {
   }
   if (model === null) return <p {...dataScreen('loading')}>Загрузка…</p>;
 
-  // The regular diagnostic comes first: the rehearsal banner shows only when that one is not due.
-  const banner = model.diagnosticDue ? DIAGNOSTIC_DUE : model.rehearsalDue ? REHEARSAL_DUE : null;
-
+  const lines = [model.allDoneLine, model.streakLine, model.taperLine].filter((l) => l !== null);
   return (
-    <div className="home" {...dataScreen('home')}>
-      <section aria-labelledby="today-title">
-        <h2 id="today-title">Сегодня</h2>
-        {banner !== null && (
-          <div className="banner">
-            <p>{banner}</p>
-            <button type="button" onClick={() => { onStart(model.diagnosticPlan); }}>
-              Пройти диагностику
-            </button>
-          </div>
-        )}
-        <div className="phase">
-          <p>
-            <strong>{model.phaseTitle}</strong>
-          </p>
-          <p className="muted">{model.phaseWhy}</p>
-          {model.hints.length > 0 && (
-            <ul aria-label="Напоминания">
-              {model.hints.map((h) => (
-                <li key={h}>{h}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-        {model.layoutLine !== null && <p>{model.layoutLine}</p>}
-        <ol aria-label="План на сегодня" className="plan">
-          {model.plan.segments.map((s, i) => (
-            <li key={i}>{noBreakUnits(planLine(s))}</li>
+    <div className="today" {...dataScreen('home')}>
+      <div className="day">
+        <h1 className="t-title">{model.dateLine}</h1>
+        <TestLine test={model.test} onSettings={onSettings} />
+      </div>
+      {cards.map((card) => (
+        <DayCard
+          key={card.part}
+          card={card}
+          primary={card.part === model.next}
+          onStart={() => { start(card); }}
+          {...(card.postponeLabel === null ? {} : { onPostpone: postpone })}
+        />
+      ))}
+      {lines.length > 0 && (
+        <div className="day-lines">
+          {lines.map((l) => (
+            <p key={l} className={l === model.allDoneLine ? 'is-all-done' : undefined}>
+              {l}
+            </p>
           ))}
-        </ol>
-        <div className="actions">
-          <button type="button" className="primary" {...dataAction('primary')} onClick={() => { onStart(model.plan); }}>
-            Начать тренировку
-          </button>
-          <button type="button" {...dataAction('secondary')} onClick={() => { onStart(model.diagnosticPlan); }}>
-            Контрольная диагностика
-          </button>
         </div>
-        <p className="muted">Enter — начать тренировку.</p>
-      </section>
-      <ReadinessBlock readiness={model.readiness} />
-      <section aria-label="Серия и дата теста">
-        <p>Серия: {model.streak} дн.</p>
-        {model.testLine !== null && <p>{model.testLine}</p>}
-      </section>
+      )}
     </div>
   );
 }

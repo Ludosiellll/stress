@@ -149,8 +149,8 @@ async function claimScreen(page: Page, stopAt: Screen): Promise<{ kind: Screen; 
   return { ...found, kind: found.kind as Screen };
 }
 
-/** The main action of Home: it is there once Home has loaded. */
-const HOME_START = '[data-screen="home"] [data-action="primary"]';
+/** A card of the day: Home has loaded (a done card has no button). */
+const HOME_LOADED = '[data-screen="home"] [data-part]';
 
 /** Clicks the button with this `data-action` on the session screen. */
 async function act(page: Page, action: 'primary' | 'secondary'): Promise<void> {
@@ -314,7 +314,7 @@ async function openSettings(page: Page): Promise<void> {
 /** From Settings back to Home by its navigation item. */
 async function backHome(page: Page): Promise<void> {
   await page.locator('[data-nav="home"]').click();
-  await expect(page.locator(HOME_START)).toBeVisible();
+  await expect(page.locator(HOME_LOADED).first()).toBeVisible();
 }
 
 /** «Экспорт данных» in Settings; returns the text of the trainer-export-*.json download (from Home, back on Home after). */
@@ -479,6 +479,6 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
 /** Opens the app in e2e mode and waits for Home with the reaction bot installed. */
 export async function openApp(page: Page, url: string): Promise<void> {
   await page.goto(url);
-  await expect(page.locator(HOME_START)).toBeVisible();
+  await expect(page.locator(HOME_LOADED).first()).toBeVisible();
   await installReactionBot(page);
 }

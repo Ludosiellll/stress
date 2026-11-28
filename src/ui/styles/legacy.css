@@ -1,9 +1,9 @@
 /*
- * The 0.3.0 screens outside the signal screens (Home, Settings, free training, Progress and the session's text
- * screens), with their 0.3.0 rules as they were, now under :where(.app-chrome) and in the colours of the new tokens
- * (0.3.0 --muted is --text-soft; its red --accent is --accent on the main button, --correction on a warning, --pen on
- * the banner and the restore bar; the focus ring is the one of paper.css). Temporary: each task that rebuilds a screen
- * removes its rules, and task I6b removes the file.
+ * The 0.3.0 screens outside the signal screens (Settings, free training, Progress and the session's text screens),
+ * with their 0.3.0 rules as they were, now under :where(.app-chrome) and in the colours of the new tokens (0.3.0
+ * --muted is --text-soft; its red --accent is --accent on the main button, --correction on a warning, --pen on the
+ * restore bar; the focus ring is the one of paper.css). Temporary: each task that rebuilds a screen removes its rules,
+ * and task I6b removes the file.
  *
  * The rules sit in the cascade layer `legacy`: any rule of the new screens (unlayered) wins over them whatever its
  * specificity, so an element rule here (button, h2…) never reshapes a new component. No rule here can reach a signal
@@ -11,7 +11,8 @@
  */
 
 @layer legacy {
-  :where(.app-chrome):is(main) {
+  /* «Сегодня» lays out its own column (paper.css). */
+  :where(.app-chrome):is(main):not(:has(> [data-screen='home'])) {
     max-width: 880px;
     margin: 0 auto;
     padding: 24px 24px 48px;
@@ -128,18 +129,6 @@
     align-items: center;
     gap: 8px 12px;
     margin: 12px 0;
-  }
-
-  :where(.app-chrome) .banner {
-    margin: 8px 0 16px;
-    padding: 8px 16px;
-    border: 1px solid var(--pen);
-    border-radius: 4px;
-    background: var(--surface);
-  }
-
-  :where(.app-chrome) .plan li {
-    padding: 2px 0;
   }
 
   :where(.app-chrome) .readiness {

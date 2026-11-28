@@ -7,6 +7,7 @@ import {
   isLogicExerciseId,
   isModuleId,
   isModuleRow,
+  isReactionCardModule,
   isReactionModule,
   isPatternId,
   LESSON_IDS,
@@ -15,6 +16,7 @@ import {
   NUMERIC_EXERCISES,
   PATTERN_IDS,
   patternOwner,
+  REACTION_CARD_MODULES,
   REACTION_MODULE_IDS,
   SET_SIZE,
   VERBAL_EXERCISES,
@@ -71,6 +73,11 @@ describe('logic exercise ids', () => {
       expect(isReactionModule(m), m).toBe((REACTION_MODULE_IDS as readonly string[]).includes(m));
       expect(isBandModule(m), m).toBe((BAND_MODULES as readonly string[]).includes(m));
     }
+  });
+
+  it('the card «Реакция и внимание» holds every module but number series, which went to «Счёт и логика» (spec §6.3, §6.6)', () => {
+    expect(REACTION_CARD_MODULES).toEqual(MODULE_IDS.filter((m) => m !== 'numseries'));
+    for (const m of BLOCK_MODULE_IDS) expect(isReactionCardModule(m), m).toBe(isModuleId(m) && m !== 'numseries');
   });
 
   it('keeps the set sizes of the exercise table', () => {

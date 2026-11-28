@@ -16,6 +16,7 @@ import {
 import { NORM_HINTS } from '../../src/engine/norms';
 import {
   action,
+  dayCard,
   E2E_URL,
   escapeUntil,
   expect,
@@ -24,11 +25,14 @@ import {
   goTo,
   lineCount,
   pauseWithEscape,
+  postponeCheck,
   primary,
   screenIs,
   shot,
+  startCard,
   startDiagnostic,
   startExercise,
+  startTraining,
   test,
 } from './fixtures';
 
@@ -312,7 +316,8 @@ test('the top bar: four sections, the current one underlined, Tab, Enter and Spa
   const bar = page.locator('header:has(nav[aria-label="Разделы"])');
   await expect(bar).toBeVisible();
   await expect(page).toHaveTitle('Тренажёр отбора');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
+  // The app's name is in the window title only; the heading of «Сегодня» is the date (mockup frame 1а).
+  await expect(page.getByRole('heading', { name: 'Тренажёр отбора' })).toHaveCount(0);
 
   // Mockup frame 1а: 64 px high with a 1 px line at the bottom, the items 32 px apart from the left edge of the 640 px
   // column, 17 px of the interface font; the current one 600 in the text colour with the pen's 3 px line along the bottom.
@@ -366,7 +371,7 @@ test('the top bar: four sections, the current one underlined, Tab, Enter and Spa
   await endSession(page, 'exercises');
   await expect(page.locator('[data-nav="exercises"]')).toHaveAttribute('aria-current', 'page');
 
-  // A mouse click on «Сегодня» leaves the focus on the page: Enter starts the training there, as in 0.3.0 (U-R31).
+  // A mouse click on «Сегодня» leaves the focus on the page: Enter starts the card of the day there, as in 0.3.0 (U-R31).
   await goTo(page, 'settings');
   await goTo(page, 'home');
   await expect(page.locator('[data-nav="home"]')).not.toBeFocused();
@@ -379,8 +384,7 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   test.setTimeout(360_000);
   await openApp(page, E2E_URL);
   await installLook(page);
-  await expect(page.getByText('Фаза: база')).toBeVisible();
-  await shot(page, 'home');
+  await expect(dayCard(page, 'reaction')).toContainText('Первый замер: с ним будем сравнивать следующие.');
 
   await goTo(page, 'settings');
   await page.getByRole('button', { name: 'Проверить тайминги (3 с)' }).click();
@@ -517,8 +521,9 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   await expect(page.getByRole('table', { name: 'Результаты диагностики' })).toBeVisible();
   await primary(page);
   await screenIs(page, 'home');
-  await expect(page.locator('.readiness')).toBeVisible();
-  await shot(page, 'home-with-data');
+  // The check made the card done (mockup frame 1б, the done row); until task I3 there is no second card to expand.
+  await expect(dayCard(page, 'reaction')).toHaveAttribute('data-state', 'done');
+  await shot(page, 'home-one-done');
 
   await goTo(page, 'results');
   await expect(page.locator('.chart-point').first()).toBeVisible();
@@ -545,11 +550,72 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   await shot(fresh.page, 'settings-restore-preview');
   await fresh.close();
   expect(fresh.errors, 'console errors of the fresh page').toEqual([]);
+
+  // Two weeks later (the same history, 15 days older, in another fresh page): a regular check day.
+  const older = text.replace(/"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)"/g, (_, iso: string) => JSON.stringify(new Date(Date.parse(iso) - 15 * 86_400_000).toISOString()));
+  const later = await freshPage(browser);
+  await restoreBundle(later.page, older);
+  await expect(dayCard(later.page, 'reaction')).toContainText('Раз в две недели: те же упражнения, чтобы увидеть, что изменилось.');
+  await shot(later.page, 'home-check-day');
+  await later.close();
+  expect(later.errors, 'console errors of the later page').toEqual([]);
+});
+
+test('screens: «Сегодня» — the first day, the taper, a training day, started, all done (mockup frames 1а, 1б)', async ({ page }) => {
+  await openApp(page, E2E_URL);
+  const card = dayCard(page, 'reaction');
+  // The first day: «Проверка», the first one.
+  await expect(card).toHaveAttribute('data-state', 'todo');
+  await expect(card).toContainText('Первый замер: с ним будем сравнивать следующие.');
+  await shot(page, 'home-first-day');
+  // Keyboard only: Tab goes through the four items of the bar, then the link to the test date, the main button, the link
+  // under the card; Enter on a link never starts the card.
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Указать дату теста' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(card.locator('[data-action="primary"]')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(card.locator('[data-postpone]')).toBeFocused();
+
+  // Five days before the test: the line of the taper; put off, the check is a training of 9 minutes.
+  await goTo(page, 'settings');
+  await page.getByLabel('Дата теста').fill(await pageDate(page, 5));
+  await goTo(page, 'home');
+  await postponeCheck(page);
+  await expect(card.locator('.part-head span')).toHaveText('около 9 минут');
+  await expect(page.getByText('Последние дни перед тестом: тренировки короче. Тренируйся утром и высыпайся.')).toBeVisible();
+  await shot(page, 'home-taper');
+
+  // A usual training day of the first weeks (frame 1б: the card expanded, its rows).
+  await goTo(page, 'settings');
+  await page.getByRole('button', { name: 'Очистить' }).click();
+  await goTo(page, 'home');
+  await expect(card.locator('.part-head span')).toHaveText('около 15 минут');
+  await shot(page, 'home-both-todo');
+
+  // Enter on the page starts the card: the click on «Сегодня» left no focus on the bar (ruling U-R31). Left at the rule of
+  // its second exercise, the card is started: «Продолжить».
+  await page.keyboard.press('Enter');
+  await untilInstruction(page, 'szmr');
+  await endSession(page, 'home');
+  await expect(card).toHaveAttribute('data-state', 'started');
+  await expect(card.locator('[data-action]')).toHaveText(/^Продолжить/);
+  await shot(page, 'home-started');
+
+  // The rest of the card to its end: done, the line of its results, nothing left today.
+  await startCard(page);
+  await playSession(page);
+  await primary(page);
+  await screenIs(page, 'home');
+  await expect(card).toHaveAttribute('data-state', 'done');
+  await expect(page.getByText('На сегодня всё. До завтра.')).toBeVisible();
+  await shot(page, 'home-all-done');
 });
 
 test('screens: a training session with pause, wellbeing and done; schulte', async ({ page }) => {
   await openApp(page, E2E_URL);
-  await primary(page);
+  await startTraining(page);
   await playSession(page, { stopAt: 'instruction' });
   await pauseWithEscape(page);
   await shot(page, 'pause');
@@ -780,13 +846,16 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await openApp(page, '/?e2e=1&scale=0.3');
   await installMarkInk(page);
   await restoreBundle(page, await historyBundle(page, { sessions: trainingHistory() }));
-  const plan = page.getByRole('list', { name: 'План на сегодня' }).getByRole('listitem');
-  await expect(plan.first()).toHaveText(/^Прогон в формате теста: СЗМР, \d+\sсигналов \(около 3\sмин\)$/);
+  // No check in this history: put off, the card is a training; its first row is the long series (§8.2).
+  await postponeCheck(page);
+  const first = dayCard(page, 'reaction').locator('li').first();
+  await expect(first.locator('b')).toHaveText('Длинная серия: реакция с выбором');
+  await expect(first.locator('span')).toHaveText(/^\d+\sсигналов подряд$/);
   await shot(page, 'home-test-format-day');
 
   // The run opens the session: its instruction (the long series a badge, §8.4), its block, its summary with the bests of
   // the one earlier СЗМР run.
-  await primary(page);
+  await startCard(page);
   await playSession(page, { stopAt: 'instruction' });
   await expect(page.locator('[data-screen="instruction"]').getByRole('list', { name: 'Значки' })).toContainText(/^Длинная серия: /);
   await shot(page, 'instruction-test-format');
@@ -1045,17 +1114,11 @@ test('stimulus screens keep their computed styles', async ({ page }) => {
   await endSession(page, 'exercises');
 });
 
-test('screens: the overload phase on Home; memory grid, card and grid answer', async ({ page }) => {
+test('screens: memory grid, card and grid answer', async ({ page }) => {
   // Scale 0.625: 5 minutes × 0.625 = round(2.5) = 3 parts of 75 s (§6.4) reach the third block (digits → positions →
   // card), at 6 rows a part (round(10 × 0.625)).
   await openApp(page, '/?e2e=1&scale=0.625');
   await installLook(page);
-  await goTo(page, 'settings');
-  await page.getByLabel('Дата теста').fill(await pageDate(page, 20));
-  await goTo(page, 'home');
-  await expect(page.getByText('Фаза: перегрузка')).toBeVisible();
-  await shot(page, 'home-phase-overload');
-
   await startExercise(page, 'memory');
   await untilInstruction(page, 'memory', 'Клетки загораются');
   await expect(page.locator('[data-screen="instruction"] .instruction-part')).toHaveText('Часть 2 из 3');

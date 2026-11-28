@@ -1,6 +1,6 @@
 import { daysBetween, localDayNumber, signedDaysBetween } from './dates';
 import type { ModuleState } from './planner';
-import { MODULE_IDS, type ModuleId } from './types';
+import { REACTION_CARD_MODULES, type ModuleId } from './types';
 
 /** Training phases (§7.2): база, развитие, перегрузка, подводка. */
 export type PhaseId = 'base' | 'development' | 'overload' | 'taper';
@@ -20,8 +20,8 @@ export interface PhaseInfo {
   uncalibrated: ModuleId[];
 }
 
-/** The modules «База» calibrates: those of the card «Реакция и внимание», MODULE_IDS without number series (§6.3). */
-const CALIBRATED_MODULES: readonly ModuleId[] = MODULE_IDS.filter((m) => m !== 'numseries');
+/** The modules «База» calibrates: those of the card «Реакция и внимание» (§6.3), in MODULE_IDS order. */
+const CALIBRATED_MODULES: readonly ModuleId[] = REACTION_CARD_MODULES;
 
 /** «База» lasts at least this many days. */
 export const BASE_DAYS = 14;

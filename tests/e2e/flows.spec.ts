@@ -4,18 +4,23 @@ import type { ModuleId } from '../../src/engine/types';
 import { cancelPendingPresses, exportedFile, historyBundle, openApp, pageDate, playSeries, playSession, restoreBundle, type Screen } from './bot';
 import {
   action,
+  dayCard,
   E2E_URL,
   escapeUntil,
   expect,
   expectFitsWidth,
+  freshPage,
   goTo,
   lineCount,
   pauseWithEscape,
+  postponeCheck,
   primary,
   screenIs,
   shot,
+  startCard,
   startDiagnostic,
   startExercise,
+  startTraining,
   test,
 } from './fixtures';
 
@@ -71,10 +76,10 @@ async function reactionListening(page: Page): Promise<void> {
   await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => { requestAnimationFrame(() => { r(); }); })));
 }
 
-test('full training session at scale 0.02 reaches done and wellbeing', async ({ page }) => {
+test('full training session at scale 0.02 reaches done and wellbeing; Home then shows the card done', async ({ page }) => {
   await openApp(page, E2E_URL);
-  await expect(page.getByText('Серия: 0 дн.')).toBeVisible();
-  await primary(page);
+  // The first day is a check day: the check is put off, the card is a training (§6.5).
+  await startTraining(page);
   const titles: string[] = [];
   const screens = await playSession(page, { onScreen: checkSummaries(page, titles) });
   expect(screens).toContain('wellbeing');
@@ -93,35 +98,35 @@ test('full training session at scale 0.02 reaches done and wellbeing', async ({ 
   expect(titles.some((t) => t.includes('Числовые ряды')), 'no number-series block').toBe(false);
   await primary(page);
   await screenIs(page, 'home');
-  await expect(page.getByText('Серия: 1 дн.')).toBeVisible();
+  // The card is done, with the line of its results; one day is no series yet (§8.2, §7.9).
+  await expect(dayCard(page, 'reaction')).toHaveAttribute('data-state', 'done');
+  await expect(dayCard(page, 'reaction').locator('.done')).toHaveText(/^Сделано/);
+  await expect(page.getByText('На сегодня всё. До завтра.')).toBeVisible();
+  await expect(page.getByText(/^Тренируешься/)).toHaveCount(0);
 });
 
-test('a test date in 20 days shows the overload phase on Home', async ({ page }) => {
+test('9 days before the test Home shows the line of the taper; the card is shorter', async ({ page }) => {
+  const TAPER = 'Последние дни перед тестом: тренировки короче. Тренируйся утром и высыпайся.';
   await openApp(page, E2E_URL);
-  await expect(page.getByText('Фаза: база')).toBeVisible();
-  await expect(page.getByText('День 1 из 14: калибровка уровней и стартовая диагностика.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Указать дату теста' })).toBeVisible();
+  await expect(page.getByText(TAPER)).toHaveCount(0);
 
   await goTo(page, 'settings');
-  await page.getByLabel('Дата теста').fill(await pageDate(page, 20));
+  await page.getByLabel('Дата теста').fill(await pageDate(page, 9));
   await goTo(page, 'home');
-  await expect(page.getByText('Фаза: перегрузка')).toBeVisible();
-  await expect(page.getByText('До теста 20 дн.: модули реакции по 6 мин.')).toBeVisible();
-  // The reason counts the days, so there is no second countdown under the plan.
-  await expect(page.getByText(/До теста/)).toHaveCount(1);
-  // No module has 3 blocks yet, so there is no finisher; the main exercises are 6 minutes long, the short one 3 (§6.3).
-  await expect(page.getByRole('list', { name: 'План на сегодня' }).getByRole('listitem')).toHaveText([
-    'ПЗМР — 2 мин',
-    'Сложная реакция (СЗМР) — 6 мин',
-    'Go/No-Go — 6 мин',
-    'Память — 3 мин',
-  ]);
+  await expect(page.getByText('До теста 9 дней')).toBeVisible();
+  await expect(page.getByText(TAPER)).toBeVisible();
+  // The taper card: 1 + 3 + 3 + 2 minutes (§6.3).
+  await postponeCheck(page);
+  await expect(dayCard(page, 'reaction').locator('.part-head span')).toHaveText('около 9 минут');
 
-  // Clearing the date brings the first days' phase back at once.
+  // Clearing the date brings the usual card back at once.
   await goTo(page, 'settings');
   await page.getByRole('button', { name: 'Очистить' }).click();
   await goTo(page, 'home');
-  await expect(page.getByText('Фаза: база')).toBeVisible();
-  await expect(page.getByText(/До теста/)).toHaveCount(0);
+  await expect(page.getByText(TAPER)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Указать дату теста' })).toBeVisible();
+  await expect(dayCard(page, 'reaction').locator('.part-head span')).toHaveText('около 15 минут');
 });
 
 test('on day 21 the session starts with a test-format run that shows the personal best', async ({ page }) => {
@@ -142,9 +147,12 @@ test('on day 21 the session starts with a test-format run that shows the persona
     ],
   });
   await restoreBundle(page, text);
-  const plan = page.getByRole('list', { name: 'План на сегодня' }).getByRole('listitem');
-  await expect(plan.first()).toHaveText('Прогон в формате теста: ПЗМР, 50 сигналов (около 2 мин)');
-  await primary(page);
+  // No check in this history: put off, the card is a training, and its first row the long series (§8.2).
+  await postponeCheck(page);
+  const first = dayCard(page, 'reaction').locator('li').first();
+  await expect(first.locator('b')).toHaveText('Длинная серия: простая реакция');
+  await expect(first.locator('span')).toHaveText('50 сигналов подряд');
+  await startCard(page);
   // The session opens with the run: its instruction (the long series is a badge, §8.4), then its block and its summary.
   await playSession(page, { stopAt: 'instruction' });
   const instruction = page.locator('[data-screen="instruction"]');
@@ -164,22 +172,37 @@ test('on day 21 the session starts with a test-format run that shows the persona
   await screenIs(page, 'home');
 });
 
-test('diagnostic run writes results and home shows readiness', async ({ page }) => {
-  // Two whole diagnostics of ten segments each.
+/** The export `text` with every date and time moved `days` days back: the same history, as if it were that much older. */
+function olderBy(text: string, days: number): string {
+  return text.replace(/"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)"/g, (_, iso: string) => JSON.stringify(new Date(Date.parse(iso) - days * 86_400_000).toISOString()));
+}
+
+test('a check writes results, Home shows the card done; two weeks later the next one is compared with it', async ({ page, browser }) => {
+  // Two whole checks of ten segments each.
   test.setTimeout(480_000);
   await openApp(page, E2E_URL);
-  await expect(page.getByText('Пройди диагностику, чтобы увидеть индекс')).toBeVisible();
-  // First diagnostic = the baseline; the second is scored against it.
+  // First check = the baseline.
   await runDiagnostic(page);
   await expect(page.getByText('Первая диагностика — сравнивать пока не с чем')).toBeVisible();
   await primary(page);
   await screenIs(page, 'home');
-  await runDiagnostic(page);
-  // The second one is compared with the first.
-  await expect(page.getByRole('columnheader', { name: /^Прошлая \(№1, \d\d\.\d\d\.\d{4}\)$/ })).toBeVisible();
-  // Columns: Показатель, Результат, Прошлая, Изменение, Ориентир, Перезапуск. Both diagnostics have every value, so
-  // every row has a change (Δ = 0 in the shown rounding reads «без изменений», A-R3).
-  const rows = page.getByRole('table', { name: 'Результаты диагностики' }).locator('tbody tr');
+  // The check made the card of the day done (§6.6); nothing is left today.
+  await expect(dayCard(page, 'reaction')).toHaveAttribute('data-state', 'done');
+  await expect(dayCard(page, 'reaction')).toContainText('Проверка');
+  await expect(dayCard(page, 'reaction').locator('.done')).toHaveText(/^Сделано/);
+  await expect(page.getByText('На сегодня всё. До завтра.')).toBeVisible();
+
+  // Fifteen days later (the same history, moved back, in a fresh page): the check is due again, and the second one is
+  // compared with the first.
+  const later = await freshPage(browser);
+  await restoreBundle(later.page, olderBy(await exportedFile(page), 15));
+  await expect(dayCard(later.page, 'reaction')).toContainText('Раз в две недели: те же упражнения, чтобы увидеть, что изменилось.');
+  await runDiagnostic(later.page);
+  const next = later.page;
+  await expect(next.getByRole('columnheader', { name: /^Прошлая \(№1, \d\d\.\d\d\.\d{4}\)$/ })).toBeVisible();
+  // Columns: Показатель, Результат, Прошлая, Изменение, Ориентир, Перезапуск. Both checks have every value, so every row
+  // has a change (Δ = 0 in the shown rounding reads «без изменений», A-R3).
+  const rows = next.getByRole('table', { name: 'Результаты диагностики' }).locator('tbody tr');
   await expect(rows).toHaveCount(12);
   for (const row of await rows.all()) {
     const change = row.locator('td').nth(3);
@@ -188,30 +211,34 @@ test('diagnostic run writes results and home shows readiness', async ({ page }) 
     // A change reads at a glance: never broken over two lines.
     expect(await lineCount(change), await change.innerText()).toBe(1);
   }
-  await expect(page.getByText(/^Индекс: \d+ \(прошлый — \d+\)$/)).toBeVisible();
+  await expect(next.getByText(/^Индекс: \d+ \(прошлый — \d+\)$/)).toBeVisible();
   // At 1280×800 the six columns fit the screen: neither the results nor the session scroll sideways (A-R24), and
   // no header or cell wraps past two lines (in a 760 px column the labels, «Прошлая (№…)» and the norms take three).
   // Nobody pressed Escape: «Перезапуск» is «—» in every row (F11).
   for (const row of await rows.all()) await expect(row.locator('td').last()).toHaveText('—');
-  await expectFitsWidth(page.locator('[data-screen="done"]'), '«Сессия завершена»');
-  await expectFitsWidth(page.locator('.session'), '.session');
-  for (const cell of await page.getByRole('table', { name: 'Результаты диагностики' }).locator('th, td').all()) {
+  await expectFitsWidth(next.locator('[data-screen="done"]'), '«Сессия завершена»');
+  await expectFitsWidth(next.locator('.session'), '.session');
+  for (const cell of await next.getByRole('table', { name: 'Результаты диагностики' }).locator('th, td').all()) {
     expect(await lineCount(cell), await cell.innerText()).toBeLessThanOrEqual(2);
   }
   // The table from its header row: «На главную» has the focus, which scrolls the screen to the bottom.
-  await page.getByRole('table', { name: 'Результаты диагностики' }).evaluate((el) => { el.scrollIntoView({ block: 'start' }); });
-  await shot(page, 'done-diagnostic-compare');
-  await primary(page);
-  await screenIs(page, 'home');
+  await next.getByRole('table', { name: 'Результаты диагностики' }).evaluate((el) => { el.scrollIntoView({ block: 'start' }); });
+  await shot(next, 'done-diagnostic-compare');
+  await primary(next);
+  await screenIs(next, 'home');
+  await expect(dayCard(next, 'reaction')).toHaveAttribute('data-state', 'done');
 
-  const readiness = page.locator('.readiness');
+  // The readiness index of the two checks is on «Результаты» (until task U8a the 0.3.0 Progress screen).
+  await goTo(next, 'results');
+  const readiness = next.locator('.readiness');
   await expect(readiness).toBeVisible();
   for (const ability of ['Реакция', 'Внимание', 'Переключение', 'Память', 'Логика']) {
-    const value = readiness.locator('div').filter({ has: page.getByText(ability, { exact: true }) }).locator('dd');
+    const value = readiness.locator('div').filter({ has: next.getByText(ability, { exact: true }) }).locator('dd');
     await expect(value, ability).toHaveText(/^\d+$/);
   }
-  await expect(page.getByText(/^Общий индекс: \d+$/)).toBeVisible();
-  await expect(page.getByText('Пора пройти контрольную диагностику')).toHaveCount(0);
+  await expect(next.getByText(/^Общий индекс: \d+$/)).toBeVisible();
+  await later.close();
+  expect(later.errors, 'console errors of the later page').toEqual([]);
 });
 
 test('free training of rdo shows the assessment and compares with the previous session', async ({ page }) => {
@@ -416,7 +443,7 @@ test('settings layout pult changes key hints to arrows', async ({ page }) => {
   await goTo(page, 'settings');
   await page.getByRole('radio', { name: 'Пульт (стрелки и цифры)' }).check();
   await goTo(page, 'home');
-  await primary(page);
+  await startTraining(page);
   await playSession(page, { stopAt: 'instruction' });
   await expect(page.locator('[data-screen="instruction"]').getByRole('list', { name: 'Клавиши' })).toHaveText('↓');
   await expect(page.locator('[data-screen="instruction"]')).not.toContainText('Пробел');
@@ -434,7 +461,8 @@ test('on a remote-control day the bot presses the arrows', async ({ page }) => {
   // A training yesterday with a block of the card «Реакция и внимание»: today is the second training day, the remote
   // control's for a keyboard user (F9, T-R64, §6.6).
   await restoreBundle(page, await historyBundle(page, { sessions: [{ daysAgo: 1, blocks: [{}] }] }));
-  await expect(page.getByText('Сегодня раскладка: пульт (стрелки и цифры). Основная — клавиатура.')).toBeVisible();
+  // Home names no keys of the day (§8.2): the rule of the exercise does.
+  await expect(page.getByText(/раскладка/)).toHaveCount(0);
   await startExercise(page, 'pzmr');
   await playSession(page, { stopAt: 'instruction' });
   const instruction = page.locator('[data-screen="instruction"]');
@@ -452,7 +480,7 @@ test('on a remote-control day the bot presses the arrows', async ({ page }) => {
 
 test('focus loss mid-block shows repeat message', async ({ page }) => {
   await openApp(page, E2E_URL);
-  await primary(page);
+  await startTraining(page);
   await playSession(page, { stopAt: 'reaction' });
   await waitForStimuli(page, 1);
   await cancelPendingPresses(page);
@@ -470,7 +498,7 @@ test('focus loss mid-block shows repeat message', async ({ page }) => {
 test('escape pauses and the pause menu resumes or ends the session', async ({ page }) => {
   // Scale 0.3: the warm-up block has 5 signals, so one signal shown is still 20 % (free) and two are 40 % (counted).
   await openApp(page, '/?e2e=1&scale=0.3');
-  await primary(page);
+  await startTraining(page);
   await playSession(page, { stopAt: 'instruction' });
   await pauseWithEscape(page);
   await expect(page.getByText('Уже сохранённые блоки не пропадут.')).toBeVisible();
@@ -505,6 +533,10 @@ test('escape pauses and the pause menu resumes or ends the session', async ({ pa
   await pauseWithEscape(page);
   await action(page, 'exit');
   await screenIs(page, 'home');
+  // Left on the way, the card is started: «Продолжить», without the warm-up it played (Review Focus 4).
+  await expect(dayCard(page, 'reaction')).toHaveAttribute('data-state', 'started');
+  await expect(dayCard(page, 'reaction').locator('[data-action]')).toHaveText(/^Продолжить/);
+  await expect(dayCard(page, 'reaction').locator('li b').first()).not.toHaveText('Разминка');
 });
 
 test('in a diagnostic the second Esc is ignored and the results say «да»', async ({ page }) => {

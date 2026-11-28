@@ -4,8 +4,8 @@ import { block, session } from '../data/repository.contract';
 import { MemoryRepository } from '../data/memoryRepository';
 import { rebuildCaches } from '../data/export';
 import { MODULE_IDS, type BlockFlag } from '../engine/types';
-import { parseResults, type DiagnosticResults } from '../engine/diagnostic';
-import { readinessOfLatest } from '../engine/readiness';
+import { EMPTY_RESULTS, parseResults, type DiagnosticResults } from '../engine/diagnostic';
+import { readiness, readinessOfLatest } from '../engine/readiness';
 import { trend, type Trend } from '../engine/trend';
 import { pastBlocks } from '../session/pastBlocks';
 import {
@@ -17,6 +17,7 @@ import {
   loadProgressModel,
   overload28d,
   rdoBias,
+  readinessOf,
   readaptCosts,
   ruDate,
   sessionLines,
@@ -976,5 +977,52 @@ describe('interrupted blocks by week (F11)', () => {
     expect(model.discards).toHaveLength(8);
     expect(model.discards[0]).toEqual({ week: '12.10–18.10', manual: 1, counted: 1, focus: 1 });
     expect((await loadProgressModel(new MemoryRepository(), new Date(2026, 9, 16, 12))).discards.every((w) => w.manual + w.counted + w.focus === 0)).toBe(true);
+  });
+});
+
+describe('readinessOf (moved from Home with the readiness index, spec §8.2)', () => {
+  const EMPTY: DiagnosticResults = EMPTY_RESULTS;
+  const diagnostic = (number: number, results: Partial<DiagnosticResults> | string): DiagnosticRow => ({
+    id: `d${String(number)}`,
+    sessionId: `s${String(number)}`,
+    number,
+    at: `2026-10-0${String(number)}T10:00:00.000Z`,
+    resultsJson: typeof results === 'string' ? results : JSON.stringify({ ...EMPTY, ...results }),
+  });
+
+  it('null before the first diagnostic', () => {
+    expect(readinessOf([])).toBeNull();
+  });
+
+  it('a metric missing in the first diagnostic gets its baseline from a later one (M2)', () => {
+    const first = diagnostic(1, { pzmrMedianRt: 300 });
+    const second = diagnostic(2, { pzmrMedianRt: 300, rdoMeanAbsErrorMs: 40 });
+    const third = diagnostic(3, { pzmrMedianRt: 300, rdoMeanAbsErrorMs: 30 });
+    const r = readinessOf([first, second, third]);
+    const expected = readiness({ ...EMPTY, pzmrMedianRt: 300, rdoMeanAbsErrorMs: 30 }, { ...EMPTY, pzmrMedianRt: 300, rdoMeanAbsErrorMs: 40 });
+    expect(r?.abilities).toEqual(expected.abilities);
+    // rdo 30 vs its own baseline 40 → better than 60.
+    expect(r?.abilities.reaction).toBeGreaterThan(60);
+  });
+
+  it('leaves out the parts the latest diagnostic is the baseline of, and says so (W2-R31)', () => {
+    const w1 = { pzmrMedianRt: 300, gonogoScore: 80, numseriesCorrect: 10 };
+    const r = readinessOf([diagnostic(1, w1), diagnostic(2, { ...w1, pzmrMedianRt: 240, memorySpan: 6, stroopInterferenceMs: 100 })]);
+    expect(r).toEqual({ ...readiness({ ...EMPTY, ...w1, pzmrMedianRt: 240 }, { ...EMPTY, ...w1 }), unreliable: [], deferred: true });
+    expect(readinessOf([diagnostic(1, { ...w1, memorySpan: 6 })])?.deferred).toBe(false);
+  });
+
+  it('carries the unreliable modules of the latest diagnostic (I1)', () => {
+    expect(readinessOf([diagnostic(1, { pzmrMedianRt: 300, unreliable: ['pzmr'] })])?.unreliable).toEqual(['pzmr']);
+    expect(readinessOf([diagnostic(1, { unreliable: ['pzmr'] }), diagnostic(2, { pzmrMedianRt: 300 })])?.unreliable).toEqual([]);
+  });
+
+  it('no abilities when the latest row cannot be read', () => {
+    expect(readinessOf([diagnostic(1, { pzmrMedianRt: 300 }), diagnostic(2, 'broken')])).toEqual({
+      abilities: { reaction: null, attention: null, switching: null, memory: null, logic: null },
+      overall: null,
+      unreliable: [],
+      deferred: false,
+    });
   });
 });

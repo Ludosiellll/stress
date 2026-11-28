@@ -28,7 +28,7 @@ import {
   type TrainingExtras,
 } from './planner';
 import { localDayIso } from './dates';
-import { MODULE_IDS, type ModuleId } from './types';
+import { MODULE_IDS, REACTION_CARD_MODULES, type ModuleId } from './types';
 
 const TODAY = '2026-10-14';
 
@@ -219,7 +219,8 @@ describe('the card «Реакция и внимание» (§6.3)', () => {
   });
 
   it('the two pools hold every module of the card: all but number series, which went to «Счёт и логика»', () => {
-    expect([...MAIN_POOL, ...SHORT_POOL].sort()).toEqual(MODULE_IDS.filter((m) => m !== 'numseries').sort());
+    expect([...MAIN_POOL, ...SHORT_POOL].sort()).toEqual([...REACTION_CARD_MODULES].sort());
+    expect(REACTION_CARD_MODULES).not.toContain('numseries');
   });
 });
 

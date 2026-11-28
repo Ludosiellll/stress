@@ -1,6 +1,6 @@
 import type { Ability } from '../../engine/readiness';
 import { moduleTitles } from '../../modules/registry';
-import type { HomeModel } from '../homeModel';
+import type { ReadinessView } from '../progressModel';
 
 const ABILITIES: readonly (readonly [Ability, string])[] = [
   ['reaction', 'Реакция'],
@@ -17,8 +17,8 @@ function abilityText(value: number | null): string {
   return value === null ? 'нет данных' : String(Math.round(value));
 }
 
-/** Readiness index by ability; shared by Home and Progress. */
-export default function ReadinessBlock({ readiness }: { readiness: HomeModel['readiness'] }) {
+/** Readiness index by ability, on «Прогресс». */
+export default function ReadinessBlock({ readiness }: { readiness: ReadinessView }) {
   return (
     <section aria-labelledby="readiness-title">
       <h2 id="readiness-title">Индекс готовности</h2>

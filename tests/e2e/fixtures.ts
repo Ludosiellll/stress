@@ -124,9 +124,37 @@ export async function startExercise(page: Page, module: ModuleId): Promise<void>
   await page.locator(`[data-exercise="${module}"]`).click();
 }
 
-/** From Home: the control diagnostic, the second action of Home; leaving it returns to Home. */
+/** A card of «Сегодня» by its `data-part` (spec §8.14). */
+export function dayCard(page: Page, part: 'logic' | 'reaction'): Locator {
+  return page.locator(`[data-screen="home"] [data-part="${part}"]`);
+}
+
+/** From Home: starts the card by its button (the only `data-action` in a card); leaving the session returns to Home. */
+export async function startCard(page: Page, part: 'logic' | 'reaction' = 'reaction'): Promise<void> {
+  await dayCard(page, part).locator('[data-action]').click();
+}
+
+/** On a check day: «Не сегодня — обычная тренировка» (`data-postpone`), and Home shows the training instead. */
+export async function postponeCheck(page: Page): Promise<void> {
+  const link = dayCard(page, 'reaction').locator('[data-postpone]');
+  await link.click();
+  await expect(link).toHaveCount(0);
+}
+
+/**
+ * From Home: the training of the card «Реакция и внимание»; on a day the check is due (the first day of a fresh page) it
+ * is put off first.
+ */
+export async function startTraining(page: Page): Promise<void> {
+  await expect(dayCard(page, 'reaction')).toBeVisible();
+  if ((await dayCard(page, 'reaction').locator('[data-postpone]').count()) > 0) await postponeCheck(page);
+  await startCard(page);
+}
+
+/** From Home on a day the check is due (the first day of a fresh page): «Проверка»; leaving it returns to Home. */
 export async function startDiagnostic(page: Page): Promise<void> {
-  await page.locator('[data-screen="home"] [data-action="secondary"]').click();
+  await expect(dayCard(page, 'reaction').locator('[data-postpone]')).toBeVisible();
+  await startCard(page);
 }
 
 /** Nothing inside the element sticks out sideways: its scrollWidth is within its clientWidth (A-R24). */
