@@ -178,13 +178,21 @@
   line-height: 22px;
 }
 
-/* A long rule (and with it up to six keys) takes the room the large type would: the screen still fits 1280 × 720. */
+/*
+ * A long rule (and with it up to six keys, «Часть k из n» and two badges) takes the room the large type would: the
+ * longest real rule, 362 characters with six keys, still fits 1280 × 720 (§9.7 p. 5; the gallery's e2e checks it).
+ */
 :where(.app-chrome) .dev.instruction:has(.dev-rule.is-long) {
-  padding-top: 48px;
+  padding-top: 32px;
+  padding-bottom: 16px;
 }
 
 :where(.app-chrome) .dev.instruction:has(.dev-rule.is-long) .keycaps {
-  margin: 24px 0 20px;
+  margin: 20px 0 16px;
+}
+
+:where(.app-chrome) .dev.instruction:has(.dev-rule.is-long) .badges {
+  margin-bottom: 12px;
 }
 
 :where(.app-chrome) .dev.instruction:has(.dev-rule.is-long) .btn-row {

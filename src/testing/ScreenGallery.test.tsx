@@ -48,6 +48,30 @@ describe('ScreenGallery (`?e2e=1&probe=gallery:{name}`)', () => {
     };
     expect(['result-device-better', 'result-device-worse-flag', 'result-device-details', 'result-long-run'].map(verdictOf)).toEqual(['better', 'worse', 'usual', 'usual']);
 
+    // The tips, difficulties and flags are those the real rules give for the stored parts (§7.4, §7.5, §7.7).
+    const card = (name: string): { tip: string; next: string | null; flag: string | null; rows: string[] } => {
+      render(<ScreenGallery name={name} />);
+      const text = (sel: string): string | null => document.querySelector(sel)?.textContent ?? null;
+      const out = { tip: text('.panel .tip') ?? '', next: text('.panel .next'), flag: text('.panel .flag'), rows: [...document.querySelectorAll('.kv')].map((r) => r.textContent) };
+      cleanup();
+      return out;
+    };
+    const better = card('result-device-better');
+    expect(better.tip).toBe('2 раза нажал не ту клавишу. Лучше чуть медленнее, но точно.');
+    expect(better.rows).toContain('Не та клавиша: 2');
+    expect(better.next).toBe('Дальше будет чуть сложнее.');
+    const details = card('result-device-details');
+    expect(details.tip).toMatch(/^Несовпадение цвета и слова замедляет тебя на 130\sмс\./);
+    expect(details.rows).toContain('Не та клавиша: 1');
+    expect(details.rows).toContain('Несовпадение замедляет: на 130\u00a0мс');
+    expect(details.next).toBe('Сложность останется такой же.');
+    expect(details.flag).toBe('Одна часть была прервана и считается неудачной.');
+    // No card shows «Первые тренировки» (calibration) together with an «обычно».
+    for (const name of ['result-device-better', 'result-device-worse-flag', 'result-device-details', 'result-long-run']) {
+      const c = card(name);
+      expect([c.flag, ...c.rows].some((t) => t?.startsWith('Первые тренировки') === true), name).toBe(false);
+    }
+
     render(<ScreenGallery name="result-device-worse-flag" />);
     expect(document.querySelector('.panel .flag')?.textContent).toBe('В одной из частей компьютер притормозил — она в результат не вошла.');
     cleanup();
@@ -60,10 +84,22 @@ describe('ScreenGallery (`?e2e=1&probe=gallery:{name}`)', () => {
     expect(document.querySelector('.instruction-part')?.textContent).toBe('Часть 3 из 7');
     cleanup();
 
+    // The longest real rule: the mouse plan of «Реакция с выбором» with six colours, with the mouse badge.
     render(<ScreenGallery name="instruction-long-rule" />);
     expect(document.querySelector('.dev-rule')?.classList.contains('is-long')).toBe(true);
+    expect(document.querySelector('.dev-rule')?.textContent.length).toBeGreaterThanOrEqual(362);
     expect(within(screen.getByRole('list', { name: 'Клавиши' })).getAllByRole('listitem')).toHaveLength(6);
+    expect(within(screen.getByRole('list', { name: 'Значки' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Сегодня кнопки: мышь']);
     cleanup();
+
+    // Between parts: «Часть 3 из 7», two badges, six or three keys.
+    for (const [name, keys] of [['instruction-long-rule-part', 6], ['instruction-three-keys-part', 3]] as const) {
+      render(<ScreenGallery name={name} />);
+      expect(document.querySelector('.instruction-part')?.textContent).toBe('Часть 3 из 7');
+      expect(within(screen.getByRole('list', { name: 'Значки' })).getAllByRole('listitem')).toHaveLength(2);
+      expect(within(screen.getByRole('list', { name: 'Клавиши' })).getAllByRole('listitem')).toHaveLength(keys);
+      cleanup();
+    }
 
     render(<ScreenGallery name="card-done-device" />);
     expect([...document.querySelectorAll('.day-verdict')].map((v) => v.textContent)).toEqual(['Как обычно', 'Лучше обычного', 'Слабее обычного', 'Первый результат']);

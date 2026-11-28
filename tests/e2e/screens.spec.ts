@@ -1356,14 +1356,20 @@ test('screens: the device text screens from the gallery — results, rules, the 
   await expect(card.locator('details')).toHaveAttribute('open');
   await screenIs(page, 'result');
 
-  // The rules: two badges, «Часть 3 из 7» above, the longest rule with six keys (it fits 1280 × 720 too), a table.
-  for (const name of ['instruction-device-badges', 'instruction-part-label', 'instruction-long-rule', 'instruction-table']) {
+  // The rules: two badges, «Часть 3 из 7» above, the longest real rule (six keys on the mouse layout) first and between
+  // parts, the worst rule with three keys between parts, a table. At 1280 × 720 each shows the whole rule and the main
+  // button without a scroll.
+  for (const name of ['instruction-device-badges', 'instruction-part-label', 'instruction-long-rule', 'instruction-long-rule-part', 'instruction-three-keys-part', 'instruction-table']) {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openGallery(page, name);
-    await expect(page.locator('[data-screen="instruction"] [data-action="primary"]')).toBeFocused();
+    const start = page.locator('[data-screen="instruction"] [data-action="primary"]');
+    await expect(start).toBeFocused();
     await shot(page, name);
     await page.setViewportSize({ width: 1280, height: 720 });
+    if (name.startsWith('instruction-long-rule') || name === 'instruction-three-keys-part') await shot(page, `${name}-720`);
     await expectFitsViewport(page, name);
+    await expect(page.locator('[data-screen="instruction"] .dev-rule')).toBeInViewport({ ratio: 1 });
+    await expect(start).toBeInViewport({ ratio: 1 });
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 
