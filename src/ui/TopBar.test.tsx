@@ -28,6 +28,25 @@ describe('TopBar (spec §8.1, §9.5)', () => {
     expect(onGo).toHaveBeenCalledExactlyOnceWith('exercises');
   });
 
+  it('a pointer click leaves the focus on the page, so Enter there is the section\'s again (U-R31)', () => {
+    render(<TopBar current="settings" onGo={vi.fn()} />);
+    const home = screen.getByRole('button', { name: 'Сегодня' });
+    home.focus();
+    fireEvent.click(home, { detail: 1 });
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('Enter and a keyboard click (detail 0) keep the focus on the item', () => {
+    const onGo = vi.fn();
+    render(<TopBar current="home" onGo={onGo} />);
+    const results = screen.getByRole('button', { name: 'Результаты' });
+    results.focus();
+    fireEvent.keyDown(results, { key: 'Enter' });
+    fireEvent.click(results, { detail: 0 });
+    expect(document.activeElement).toBe(results);
+    expect(onGo.mock.calls).toEqual([['results'], ['results']]);
+  });
+
   it('Enter and Space on an item go to its section; a held key, a modifier and other keys do not', () => {
     const onGo = vi.fn();
     render(<TopBar current="home" onGo={onGo} />);
@@ -87,5 +106,11 @@ describe('the look of the bar (spec §9.5, mockup frame 1а)', () => {
     expect(rule(':where(.app-chrome) .tab')).toMatch(/color: var\(--text-soft\);/);
     expect(rule(":where(.app-chrome) .tab[aria-current='page']")).toMatch(/color: var\(--text\);/);
     expect(rule(":where(.app-chrome) .tab[aria-current='page']")).toMatch(/font-weight: 600;/);
+  });
+
+  it('a locked bar looks disabled: every item, the current one too, in the soft text colour (U-R31)', () => {
+    expect(rule(':where(.app-chrome) .tab:disabled')).toMatch(/color: var\(--text-soft\);/);
+    // Declared after the current item's rule, at the same specificity: it wins over its text colour.
+    expect(paper.indexOf(':where(.app-chrome) .tab:disabled')).toBeGreaterThan(paper.indexOf(":where(.app-chrome) .tab[aria-current='page']"));
   });
 });

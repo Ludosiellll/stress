@@ -365,9 +365,16 @@ test('the top bar: four sections, the current one underlined, Tab, Enter and Spa
   await expect(bar).toHaveCount(0);
   await endSession(page, 'exercises');
   await expect(page.locator('[data-nav="exercises"]')).toHaveAttribute('aria-current', 'page');
+
+  // A mouse click on «Сегодня» leaves the focus on the page: Enter starts the training there, as in 0.3.0 (U-R31).
+  await goTo(page, 'settings');
+  await goTo(page, 'home');
+  await expect(page.locator('[data-nav="home"]')).not.toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.session')).toBeVisible();
 });
 
-test('screens: home, settings, free, a diagnostic with every block view, progress, restore preview', async ({ page, browser }) => {
+test('screens: home, settings, exercises, a diagnostic with every block view, results, restore preview', async ({ page, browser }) => {
   // A whole diagnostic of ten segments with waits for the shots, then an export and a fresh page.
   test.setTimeout(360_000);
   await openApp(page, E2E_URL);

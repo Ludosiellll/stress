@@ -105,7 +105,10 @@ export function primary(page: Page): Promise<void> {
 /** A section with its navigation item. */
 const SECTIONS = ['home', 'results', 'exercises', 'settings'] as const satisfies readonly NavId[];
 
-/** Goes to a section by its item in the top bar (spec §8.1) and waits for it; from any section, in one step. */
+/**
+ * Goes to a section by its item in the top bar (spec §8.1) and waits for it; from any section, in one step. It clicks
+ * even when the section is already shown (the click then only keeps it).
+ */
 export async function goTo(page: Page, where: NavId): Promise<void> {
   await expect(page.locator(SECTIONS.map((id) => `[data-screen="${id}"]`).join(', '))).toBeVisible();
   await page.locator(`[data-nav="${where}"]`).click();

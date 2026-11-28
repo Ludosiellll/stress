@@ -94,6 +94,18 @@ describe('App', () => {
     }
   });
 
+  it('after a mouse click on «Сегодня», Enter still starts the training (U-R31)', async () => {
+    await renderApp();
+    go('Настройки');
+    await screen.findByText(/Версия приложения/);
+    const home = within(screen.getByRole('navigation', { name: 'Разделы' })).getByRole('button', { name: 'Сегодня' });
+    home.focus();
+    fireEvent.click(home, { detail: 1 });
+    await settleUntil(() => screen.queryByRole('button', { name: 'Начать тренировку' }) !== null, 'Home');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Enter' });
+    expect(await screen.findByRole('region', { name: 'Сессия' })).toBeTruthy();
+  });
+
   it('Enter on Home opens the session screen, which starts with the pre-session check; no bar in a session', async () => {
     await renderApp();
     fireEvent.keyDown(document.body, { key: 'Enter' });

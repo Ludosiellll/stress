@@ -255,7 +255,9 @@
   box-shadow: inset 0 -3px 0 var(--pen);
 }
 
+/* A locked bar (Settings while a restore writes) looks disabled: every item soft, the current one too. */
 :where(.app-chrome) .tab:disabled {
+  color: var(--text-soft);
   cursor: default;
 }
 

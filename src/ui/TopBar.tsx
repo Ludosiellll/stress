@@ -43,7 +43,12 @@ export default function TopBar({ current, onGo, locked = false }: TopBarProps) {
             {...dataNav(section)}
             aria-current={section === current ? 'page' : undefined}
             disabled={locked}
-            onClick={() => { onGo(section); }}
+            onClick={(e) => {
+              // A pointer click (detail > 0) leaves the focus on the page, as on first open, so Enter there belongs to
+              // the section again (on «Сегодня»: start the training, U-R31); a keyboard click keeps it on the item.
+              if (e.detail > 0) e.currentTarget.blur();
+              onGo(section);
+            }}
             onKeyDown={(e) => { onKeyDown(e, section); }}
           >
             <span>{label}</span>
