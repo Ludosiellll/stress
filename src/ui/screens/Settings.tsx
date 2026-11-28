@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { exportBundle, toCsv } from '../../data/export';
 import type { Settings as SettingsRow } from '../../data/rows';
 import type { AudioStressorParams } from '../../engine/audio/stressors';
@@ -227,11 +227,13 @@ export default function Settings({
     };
   }, [restoring, onNavLock]);
 
-  useEffect(() => {
+  // In the commit that shows the line, before the screen is drawn: the line is never seen under the tabs, however slow
+  // the phone is (an effect after the drawing left it there for a moment — CI caught that moment).
+  useLayoutEffect(() => {
     if (phone && exportMessage !== null) revealAboveTabs(exportLine.current);
   }, [phone, exportMessage]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (phone && reportMessage !== null) revealAboveTabs(reportLine.current);
   }, [phone, reportMessage]);
 

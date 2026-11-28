@@ -193,3 +193,51 @@ for (const size of [
     expect(errors).toEqual([]);
   });
 }
+
+/**
+ * A slow phone (CI run 46171133264 met this moment): React posts its scheduled work through a MessageChannel, and here
+ * every such message waits, so the time between the commit that shows a line and any work scheduled after it is long.
+ * The line must stand above the tabs at its very first measurement, with no waiting: it is scrolled in the commit that
+ * shows it, not after the screen is drawn.
+ */
+test('a slow phone at 360 × 640: the line of a save, a report and a refused restore stands above the tabs the moment it appears', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.addInitScript(() => {
+    const Native = window.MessageChannel;
+    class SlowChannel extends Native {
+      constructor() {
+        super();
+        const port = this.port2;
+        const post = port.postMessage.bind(port) as (message: unknown) => void;
+        Object.defineProperty(port, 'postMessage', {
+          value: (message: unknown): void => {
+            setTimeout(() => {
+              post(message);
+            }, 150);
+          },
+        });
+      }
+    }
+    window.MessageChannel = SlowChannel;
+  });
+  await openPhone(page);
+  await tab(page, 'settings');
+  const settings = page.locator('[data-screen="settings"]');
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Сохранить копию данных' }).tap();
+  await download;
+  await expectAboveTabs(page, settings.getByRole('status').filter({ hasText: COPY_SAVED }), 'slow: the copy saved');
+
+  await page.evaluate(() => { window.scrollTo(0, 0); });
+  const report = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Сохранить отчёт об ошибке' }).tap();
+  await report;
+  await expectAboveTabs(page, settings.getByText(/^Отчёт сохранён: /), 'slow: the report saved');
+
+  await page.evaluate(() => { window.scrollTo(0, 0); });
+  const bad = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Восстановить из копии' }).tap();
+  await (await bad).setFiles({ name: 'notes.json', mimeType: 'application/json', buffer: Buffer.from('{"not":"a copy"}', 'utf8') });
+  await expectAboveTabs(page, settings.getByRole('alert'), 'slow: the restore refused');
+});

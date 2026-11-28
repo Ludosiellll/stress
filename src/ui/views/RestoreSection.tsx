@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { parseExportBundle, type ExportBundle } from '../../data/bundleSchema';
 import { previewImport, reasonText, type ImportPreview, type ImportReport } from '../../data/importBundle';
 import { RESTORE_NOTE_PHONE } from '../../session/wording/phone';
@@ -132,8 +132,9 @@ export default function RestoreSection({ busy, onBusy, lead }: RestoreSectionPro
   };
 
   // On the phone the preview with its buttons, a refusal and the result are scrolled above the tab bar as they appear
-  // (review A5, Minor 1): the last line of the section is the one to see.
-  useEffect(() => {
+  // (review A5, Minor 1): the last line of the section is the one to see. In the commit that shows it, before the screen
+  // is drawn, so it is never seen under the tabs.
+  useLayoutEffect(() => {
     if (phone && (state.kind === 'preview' || state.kind === 'invalid' || state.kind === 'failed' || state.kind === 'done')) {
       revealAboveTabs(section.current?.lastElementChild ?? null);
     }
