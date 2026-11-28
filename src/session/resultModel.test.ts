@@ -1211,6 +1211,8 @@ describe('the pinned export files of 0.2.0 and 0.3.0 (Review Focus 1, U-R13)', (
     for (const m of BAND_MODULES) expect(keys.filter((k) => k.startsWith(`${m}|main|`)), m).toEqual([`${m}|main|none`]);
     // Today: the warm-up of a 0.2.0 training (its first part, «Простая реакция» without a flag) enters «обычно» of the
     // exercise as a separate part of pzmr|main|none, next to the free ones, and gets a card of its own.
+    // This pins what the stored rows give today. Task U8a must change it (ruling U-R13): an old unflagged warm-up may
+    // not enter the charts or «Лучший результат» of the exercise.
     const trainings = file.sessions.filter((s) => s.kind === 'training');
     for (const s of trainings) {
       const first = file.blocks.find((b) => b.sessionId === s.id);
