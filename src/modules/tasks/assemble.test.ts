@@ -11,7 +11,6 @@ import { setActiveBanks, type BankSet } from '../verbal/source';
 import { assembleSet } from './assemble';
 import { definitionOf, patternsOf } from './registry';
 import { generateTask } from './select';
-import { stubPattern } from './stub';
 import type { PatternDef, TaskItem } from './types';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -73,7 +72,7 @@ function toyKind(id: PatternId, dMin: number, dMax: number, form: ((rng: Rng) =>
  * Toy «Выводы»: l_cat [1000; 1100], l_order [800; 900], l_rel [800; 900], the banks l_curated [850; 950] and l_wordorder
  * [800; 900] (their records stay the fixture's). l_rel draws R5 when `r5` says so (always by default), else R4.
  */
-function useToyInference(r5: (rng: Rng) => boolean = () => true, over: Partial<Record<PatternId, PatternDef>> = {}): void {
+function useToyInference(r5: (rng: Rng) => boolean = () => true): void {
   const rel = (rng: Rng): string => {
     relBuilds++;
     return r5(rng) ? 'R5' : 'R4';
@@ -85,7 +84,7 @@ function useToyInference(r5: (rng: Rng) => boolean = () => true, over: Partial<R
     toyKind('l_curated', 850, 950, null),
     toyKind('l_wordorder', 800, 900, null),
   ]) {
-    toys.set(d.id, over[d.id] ?? d);
+    toys.set(d.id, d);
   }
 }
 
@@ -231,14 +230,18 @@ describe('assembleSet: bank records', () => {
 
 describe('assembleSet: the R5 form of l_rel (Р14)', () => {
   it('at most one l_rel task of the form R5 in a set: 200 sets of twelve l_rel places at the target 900 (the real tables)', () => {
-    // How often the real tables give R5 is theirs to decide; the toy test below pins that the rule is exercised.
+    // How often the real tables give R5 is theirs to decide; the toy test below pins that the rule is exercised. Some
+    // sets must hold an R5, or the bound is never tested here.
+    let withR5 = 0;
     for (let k = 0; k < 200; k++) {
       const rng = createRng(deriveSeed(k, 'r5-test'));
       const slots = Array.from({ length: 12 }, () => slot('l_rel', 900, rng.int(0, 2 ** 31 - 1)));
       const tasks = assembleSet(slots, { blockSeed: k, lastShown: NEVER, flagged: [] });
       expect(tasks.filter(isR5).length).toBeLessThanOrEqual(1);
       expect(tasks).toEqual(expected(slots, { blockSeed: k, lastShown: NEVER, flagged: [] }));
+      if (tasks.some(isR5)) withR5++;
     }
+    expect(withR5).toBeGreaterThan(0);
   });
 
   it('a toy l_rel that draws R5 half of the time: one R5 a set, every second one drawn again from deriveSeed(seed, "r5:" + k)', () => {
@@ -319,16 +322,6 @@ describe('assembleSet: a place its kind cannot fill (L-R15, L-R35)', () => {
     // One task for place 1, one for place 2, then exactly 32 redraws.
     expect(relBuilds).toBe(1 + 1 + 32);
     expect(assembleSet(slots, O)).toEqual(tasks);
-  });
-
-  it('a stub kind is never a replacement, while the stub of the place itself is not caught', () => {
-    // The stub l_cat has the nearest range; it is passed over for l_rel (R4 here).
-    const stub = Object.assign(stubPattern('l_cat', 'generator'), { dMin: 1000, dMax: 1100 });
-    useToyInference(() => false, { l_cat: stub });
-    setActiveBanks({ ...FIXTURE_BANKS, syllogisms: [] });
-    const tasks = assembleSet([slot('l_order', 1000, 1), slot('l_curated', 1000, 2), slot('l_wordorder', 1000, 3)], O);
-    expect(kindsOf(tasks)).toEqual(['l_order', 'l_rel', 'l_wordorder']);
-    expect(() => assembleSet([slot('l_cat', 1000, 1)], O)).toThrow('не реализовано');
   });
 
   it('with no unflagged record left in the exercise, a record already in the set comes again: the least repeated, the oldest place first', () => {

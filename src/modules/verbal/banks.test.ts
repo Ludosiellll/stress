@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { FIXTURE_BANKS } from '../../../tests/fixtures/banks';
+import { EXERCISE_D_RANGE } from '../../engine/logicPace';
+import { composeSet } from '../../engine/logicSet';
+import { createRng, deriveSeed } from '../../engine/rng';
+import { SET_SIZE, type PatternId } from '../../engine/types';
+import { buildMock } from '../mock/compose';
+import { assembleSet } from '../tasks/assemble';
+import { definitionOf, patternsOf } from '../tasks/registry';
+import type { TaskItem } from '../tasks/types';
 import type { AnalogyItem, AntonymItem, CuratedSyllogism, KnowledgeItem, OddWordItem, ProverbPairItem, ProverbTwoItem, WordOrderItem, WordPairItem } from './bankTypes';
 import { lintBanks, minimumProblems, soundAlike } from './lint';
-import { FULL_BANKS, type BankSet } from './source';
+import { FULL_BANKS, activeBanks, type BankSet } from './source';
 
 /** The small banks with one more record in one bank (or the bank replaced), linted; messages sorted. */
 function lintAdded<K extends keyof BankSet>(bank: K, ...records: BankSet[K]): string[] {
@@ -57,6 +65,42 @@ describe('lintBanks: the banks pass', () => {
     expect(lintBanks(set)).toEqual([]);
     for (const [bank, records] of Object.entries(set) as [keyof BankSet, BankSet[keyof BankSet]][]) {
       expect(lintBanks({ ...FIXTURE_BANKS, [bank]: [...FIXTURE_BANKS[bank], ...records] })).toEqual([]);
+    }
+  });
+});
+
+describe('FULL_BANKS: the banks of the release', () => {
+  const NEVER = (): ReadonlyMap<number, string> => new Map();
+  /** The ids of the bank records among the tasks (TaskItem.id is «kind:record»), in their order. */
+  const recordsOf = (tasks: readonly TaskItem[]): string[] => tasks.filter((t) => definitionOf(t.pattern)?.source === 'bank').map((t) => t.id);
+
+  it('are the banks the tasks read: nothing put the small banks in their place', () => {
+    expect(activeBanks()).toBe(FULL_BANKS);
+  });
+
+  it('meet every minimum of §3.2', () => {
+    expect(minimumProblems(FULL_BANKS)).toEqual([]);
+  });
+
+  it('give 200 tests of «Как на тесте» without a repeated record (§5.1)', () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      const records = recordsOf(buildMock(seed, { lastShown: NEVER, flagged: [] }));
+      expect(records.length).toBeGreaterThan(0);
+      expect(new Set(records).size, `test ${String(seed)}`).toBe(records.length);
+    }
+  });
+
+  it.each(['words', 'proverbs', 'inference'] as const)('give 100 sets of %s without a repeated record, targets over the whole range', (exercise) => {
+    const patterns = patternsOf(exercise).map((d) => ({ id: d.id, dMin: d.dMin, dMax: d.dMax, lesson: d.lesson }));
+    const stats = new Map<PatternId, { n: number; correct: number; sinceLast: number }>(patterns.map((m, k) => [m.id, { n: 6, correct: 3, sinceLast: k }]));
+    const { min, max } = EXERCISE_D_RANGE[exercise];
+    for (let k = 0; k < 100; k++) {
+      const rng = createRng(deriveSeed(k, 'full-banks:' + exercise));
+      const structTarget = min + Math.round(((max - min) * k) / 99);
+      const slots = composeSet({ size: SET_SIZE[exercise], structTarget, rng, patterns, stats, due: [], lessonsSeen: new Set() });
+      const records = recordsOf(assembleSet(slots, { blockSeed: k, lastShown: NEVER, flagged: [] }));
+      expect(records.length).toBeGreaterThan(0);
+      expect(new Set(records).size, `${exercise}, set ${String(k)}`).toBe(records.length);
     }
   });
 });

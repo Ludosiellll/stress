@@ -494,7 +494,8 @@ interface ChainRow extends Row {
 
 /**
  * L-R27: on stages 1–3 the trap is a drawn variant, and a stage is selected by the D of the trap (as m_addsub stage 5
- * by its middle D), so that both variants sit inside the window over the stage's whole band.
+ * by its middle D). The trap does not come over the whole band of stage 1: at targets 931–959 its D 1010 is above
+ * target + 50, so a user meets it from target 960.
  */
 const CHAIN_ROWS: readonly ChainRow[] = [
   { stage: 0, d: 850, base: 850, t: 12, steps: 2, muldiv: [0, 0] },

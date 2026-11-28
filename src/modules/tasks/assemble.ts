@@ -12,7 +12,6 @@ import { pickBankItem } from '../verbal/pick';
 import { BANK_OF, activeBanks, bankPatternOf } from '../verbal/source';
 import { definitionOf, patternsOf } from './registry';
 import { generateTask } from './select';
-import { isStub } from './stub';
 import type { PatternDef, TaskItem } from './types';
 
 /**
@@ -27,13 +26,12 @@ const isR5 = (task: TaskItem): boolean => task.pattern === 'l_rel' && task.param
  * The other kinds of the exercise of `slot`, in the order they are tried when the place cannot be filled by its own
  * kind: first the kinds that are neither the kind of the task before nor the kind of the place after (no two tasks of
  * one kind in a row), then the nearest D range to the target of the place (0 inside it), then the order of PATTERN_IDS.
- * Stub kinds are left out: their generator is not written yet (task L22 removes this filter with stub.ts).
  */
 function replacementsFor(slot: SetSlot, prev: PatternId | null, next: PatternId | null): PatternDef[] {
   const neighbour = (d: PatternDef): number => (d.id === prev || d.id === next ? 1 : 0);
   const gap = (d: PatternDef): number => Math.max(d.dMin - slot.targetD, slot.targetD - d.dMax, 0);
   return patternsOf(patternOwner(slot.pattern))
-    .filter((d) => d.id !== slot.pattern && !isStub(d))
+    .filter((d) => d.id !== slot.pattern)
     .sort((a, b) => neighbour(a) - neighbour(b) || gap(a) - gap(b));
 }
 
@@ -45,13 +43,13 @@ function replacementsFor(slot: SetSlot, prev: PatternId | null, next: PatternId 
  * place's own targetD with rng = createRng(slot.seed), lastShown(pattern), and the flagged records and the records
  * already in the set excluded; lastShown only orders the records and excludes nothing. A place its kind cannot fill —
  * its bank has no such record left, or 32 redraws stay R5 — is completed in this order (L-R35): (1) the first other kind
- * of its exercise that can fill it by the same rules (replacementsFor: no stub kinds), with the same targetD, seed and
- * option seed; (2) a bank record already in this set, the one repeated least so far and then the one of the oldest
- * place; (3) a flagged record, in bank order, of the kind of the place first and then of the other kinds in the order of
- * (1). So a set is never short and never crashes for want of records: RangeError only for an exercise with no record
- * and no generator at all, and for a number-series family (their sets are composeSeriesSet). It never catches an error
- * of the place's own generator (a stub in a set is a programming error), never reads a task's own targetD back as a
- * target, and never changes the order or the number of places.
+ * of its exercise that can fill it by the same rules (replacementsFor), with the same targetD, seed and option seed;
+ * (2) a bank record already in this set, the one repeated least so far and then the one of the oldest place; (3) a
+ * flagged record, in bank order, of the kind of the place first and then of the other kinds in the order of (1). So a
+ * set is never short and never crashes for want of records: RangeError only for an exercise with no record and no
+ * generator at all, and for a number-series family (their sets are composeSeriesSet). It never catches an error of the
+ * place's own generator, never reads a task's own targetD back as a target, and never changes the order or the number
+ * of places.
  */
 export function assembleSet(
   slots: readonly SetSlot[],

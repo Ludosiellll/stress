@@ -4,7 +4,7 @@
  */
 import { R0, updateRating, type Rating } from './elo';
 import { itemEffectiveDifficulty } from './itemLimit';
-import { EXERCISE_D_RANGE, PACE_MAX, PACE_MAX_SERIES, desiredPace, paceAfterSet } from './logicPace';
+import { EXERCISE_D_RANGE, PACE_MAX, PACE_MAX_SERIES, desiredPace, paceAfterSet, type PaceState } from './logicPace';
 import { LOGIC_EXERCISE_IDS, patternOwner, type LogicExerciseId, type PatternId, type SeriesRatingKey } from './types';
 
 export interface ExerciseState {
@@ -86,8 +86,9 @@ function seriesRating(ratings: ReadonlyMap<SeriesRatingKey, Rating>): { rating: 
 /**
  * One set over the state of its exercise (Р11): the items in order of their answers move the rating by updateRating
  * against their D_eff (number series: the rating of the item's family or s_replace); then the pace moves by paceAfterSet
- * with the desired pace of the rating after the set (number series: desired 8, maximum 8). The set counts and its start
- * becomes lastTrainedAt. RangeError for a set of another exercise and for a series set with an item that is not a series.
+ * with the desired pace of the rating after the set (number series: desired 8, maximum 8); a set without items keeps the
+ * pace and its window (L-R6). The set counts and its start becomes lastTrainedAt. RangeError for a set of another
+ * exercise and for a series set with an item that is not a series.
  */
 export function applySet(
   prev: ExerciseState,
@@ -101,6 +102,8 @@ export function applySet(
   const ordered = [...items].sort((a, b) => compareTime(a.at, b.at));
   const successes = ordered.map(isSuccess);
   const paceState = { pace: prev.pace, window: prev.paceWindow };
+  /** paceAfterSet with this desired pace and maximum; an empty set leaves the pace alone (L-R6). */
+  const paceAfter = (desired: number, max: number): PaceState => (ordered.length === 0 ? paceState : paceAfterSet(paceState, successes, desired, max));
   const counted = { exercise: prev.exercise, lastTrainedAt: set.startedAt, sets: prev.sets + 1 };
 
   if (set.exercise === 'numseries') {
@@ -110,13 +113,13 @@ export function applySet(
       if (!isSeriesKey(key)) throw new RangeError(`applySet: ${key} is not a number-series pattern`);
       ratings.set(key, updateRating(ratings.get(key) ?? { rating: R0, n: 0 }, effectiveDOf(it), isSuccess(it)));
     }
-    const pace = paceAfterSet(paceState, successes, PACE_MAX_SERIES, PACE_MAX_SERIES);
+    const pace = paceAfter(PACE_MAX_SERIES, PACE_MAX_SERIES);
     return { state: { ...counted, ...seriesRating(ratings), pace: pace.pace, paceWindow: pace.window }, seriesRatings: ratings };
   }
 
   let rating: Rating = { rating: prev.rating, n: prev.n };
   for (const it of ordered) rating = updateRating(rating, effectiveDOf(it), isSuccess(it));
-  const pace = paceAfterSet(paceState, successes, desiredPace(rating.rating, EXERCISE_D_RANGE[set.exercise]), PACE_MAX);
+  const pace = paceAfter(desiredPace(rating.rating, EXERCISE_D_RANGE[set.exercise]), PACE_MAX);
   return { state: { ...counted, rating: rating.rating, n: rating.n, pace: pace.pace, paceWindow: pace.window }, seriesRatings };
 }
 

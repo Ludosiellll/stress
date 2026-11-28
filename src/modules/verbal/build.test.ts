@@ -4,7 +4,6 @@ import { createRng, deriveSeed } from '../../engine/rng';
 import type { PatternId } from '../../engine/types';
 import { checkAnswer, encodeAnswer } from '../tasks/answer';
 import { PATTERNS } from '../tasks/registry';
-import { isStub } from '../tasks/stub';
 import type { TaskItem } from '../tasks/types';
 import type { BankBase } from './bankTypes';
 import { bankTask, bankTaskFrom } from './build';
@@ -290,7 +289,6 @@ describe('DEFS: the nine bank patterns (spec §2.13, §3.1)', () => {
       const { base, exercise } = TABLE[id];
       expect(def).toEqual({ id, exercise, title, tipName, advice, lesson: null, dMin: base, dMax: base + 300, source: 'bank', build: null });
       expect(PATTERNS[id]).toBe(def);
-      expect(isStub(def)).toBe(false);
     }
     expect(Object.keys(DEFS).sort()).toEqual(Object.keys(NAMES).sort());
   });

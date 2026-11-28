@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createRng } from '../../engine/rng';
-import { ALL_PATTERN_IDS, LESSON_IDS, LOGIC_EXERCISE_IDS, PATTERN_IDS, patternOwner, type PatternId } from '../../engine/types';
+import { EXERCISE_D_RANGE } from '../../engine/logicPace';
+import { ALL_PATTERN_IDS, LESSON_IDS, LOGIC_EXERCISE_IDS, PATTERN_IDS, patternOwner, type LessonId, type PatternId } from '../../engine/types';
 import { DEFS as MENTAL } from '../arith/mental';
 import { DEFS as WRITTEN } from '../arith/written';
 import { DEFS as PAIRS } from '../details/pairs';
@@ -20,9 +20,9 @@ import { DEFS as PROFIT } from '../problems/price';
 import { DEFS as TWO_CONDITIONS } from '../problems/twocond';
 import { DEFS as UNITS } from '../problems/units';
 import { DEFS as WORK } from '../problems/work';
+import { LESSONS } from '../lessons';
 import { DEFS as BANKS } from '../verbal/patterns';
 import { PATTERNS, definitionOf, patternsOf } from './registry';
-import { isStub, stubPattern } from './stub';
 import type { PatternDef } from './types';
 
 const FAMILIES: ReadonlySet<string> = new Set(ALL_FAMILIES);
@@ -30,7 +30,7 @@ const FAMILIES: ReadonlySet<string> = new Set(ALL_FAMILIES);
 const TASK_PATTERNS: readonly PatternId[] = ALL_PATTERN_IDS.filter((p) => !FAMILIES.has(p));
 /** The nine patterns whose tasks come from banks (spec §3.1). */
 const BANK_PATTERNS: ReadonlySet<string> = new Set(['v_antonym', 'v_pair', 'v_odd', 'v_analogy', 'pr_pair', 'pr_two', 'l_curated', 'l_wordorder', 'k_fact']);
-const LESSONS: ReadonlySet<string> = new Set(LESSON_IDS);
+const LESSON_SET: ReadonlySet<string> = new Set(LESSON_IDS);
 const DEFS: readonly PatternDef[] = Object.values(PATTERNS);
 
 /**
@@ -54,7 +54,7 @@ function definitionProblems(def: PatternDef): string[] {
   }
   need(def.dMin <= def.dMax, 'dMin is above dMax');
   need(def.dMin % 10 === 0 && def.dMax % 10 === 0, 'dMin and dMax must be multiples of 10');
-  need(def.lesson === null || LESSONS.has(def.lesson), 'unknown lesson');
+  need(def.lesson === null || LESSON_SET.has(def.lesson), 'unknown lesson');
   return problems;
 }
 
@@ -92,21 +92,17 @@ describe('PATTERNS', () => {
     }
   });
 
-  it('every stub left is a stub: a generator stub throws «не реализовано» (§13.2)', () => {
-    for (const def of DEFS.filter(isStub)) {
-      expect(def).toMatchObject({ title: '', tipName: '', advice: '', lesson: null, dMin: 0, dMax: 0 });
-      const build = def.build;
-      if (build !== null) expect(() => build(createRng(1), 1000)).toThrow(/^не реализовано$/);
-    }
+  it('no definition is a stub: all 58 have their names, a D range in tens and a known lesson (G10)', () => {
+    expect(DEFS).toHaveLength(58);
+    expect(DEFS.flatMap(definitionProblems)).toEqual([]);
   });
 
-  it('every finished definition has its names, a D range in tens and a known lesson (G10)', () => {
-    expect(DEFS.filter((def) => !isStub(def)).flatMap(definitionProblems)).toEqual([]);
-  });
-
-  it('the check of finished definitions catches what it should', () => {
+  it('the check of a definition catches what it should', () => {
     const good: PatternDef = {
-      ...stubPattern('p_reverse', 'generator'),
+      id: 'p_reverse',
+      exercise: 'percent',
+      source: 'generator',
+      build: () => null,
       title: 'обратный процент',
       tipName: 'на обратный процент',
       advice: 'Новая цена — это 100 % минус скидка; дели на эту долю.',
@@ -157,5 +153,28 @@ describe('patternsOf', () => {
       return defs.map((d) => d.id);
     });
     expect(all).toEqual(TASK_PATTERNS);
+  });
+});
+
+describe('EXERCISE_D_RANGE', () => {
+  it('is the lowest dMin and the highest dMax of the kinds of patternsOf for each of the eight exercises (§4.2)', () => {
+    const exercises = LOGIC_EXERCISE_IDS.filter((e) => e !== 'numseries');
+    expect(Object.keys(EXERCISE_D_RANGE).sort()).toEqual([...exercises].sort());
+    const fromRegistry = Object.fromEntries(
+      exercises.map((e) => {
+        const defs = patternsOf(e);
+        return [e, { min: Math.min(...defs.map((d) => d.dMin)), max: Math.max(...defs.map((d) => d.dMax)) }];
+      }),
+    );
+    expect(fromRegistry).toEqual(EXERCISE_D_RANGE);
+  });
+});
+
+describe('LESSONS against the registry', () => {
+  it('has the lesson of every kind that names one, and each lesson lists exactly the kinds that name it (§4.8)', () => {
+    for (const def of DEFS) if (def.lesson !== null) expect(Object.keys(LESSONS)).toContain(def.lesson);
+    const byKind = (id: LessonId): PatternId[] => DEFS.filter((d) => d.lesson === id).map((d) => d.id).sort();
+    const listed = Object.fromEntries(LESSON_IDS.map((id) => [id, [...LESSONS[id].patterns].sort()]));
+    expect(Object.fromEntries(LESSON_IDS.map((id) => [id, byKind(id)]))).toEqual(listed);
   });
 });

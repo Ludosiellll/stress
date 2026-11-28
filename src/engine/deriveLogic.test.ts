@@ -230,6 +230,18 @@ describe('applySet', () => {
     expect(state.lastTrainedAt).toBe(iso(50));
   });
 
+  it('a set without items keeps the pace and its window (L-R6), yet counts and sets lastTrainedAt', () => {
+    // With these windows paceAfterSet would move the pace: up for rating 2500 and the series, down for rating 1000.
+    const window = outcomes(10);
+    const up: ExerciseState = { ...defaultExerciseState('mental'), rating: 2500, n: 500, pace: 0, paceWindow: window, sets: 2 };
+    const down: ExerciseState = { ...defaultExerciseState('mental'), pace: 3, paceWindow: window };
+    const series: ExerciseState = { ...defaultExerciseState('numseries'), pace: 7, paceWindow: window };
+    for (const prev of [up, down, series]) {
+      const { state } = applySet(prev, new Map(), set('e', prev.exercise, 30), []);
+      expect(state).toEqual({ ...prev, sets: prev.sets + 1, lastTrainedAt: iso(30) });
+    }
+  });
+
   it('rejects a set of another exercise and a series set with an item that is not a series', () => {
     expect(() => applySet(defaultExerciseState('mental'), new Map(), set('a', 'percent', 0), [])).toThrow(RangeError);
     expect(() =>
