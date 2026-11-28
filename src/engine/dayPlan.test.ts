@@ -158,6 +158,17 @@ describe('planDay: «Проверка» (§6.5)', () => {
     expect(planDay(input({ phase: taper, testDate, diagnosticDates: [daysAgo(1)] })).reaction.mode).toBe('training');
   });
 
+  it('no check on the test day itself: the card is the short training of the taper (ruling U-R40)', () => {
+    const testDay = phase('taper', { reason: 'taper', daysToTest: 0 });
+    // A rehearsal would be due (one check, three days ago), and with no check at all the first one would.
+    for (const diagnosticDates of [[daysAgo(3)], []]) {
+      const day = planDay(input({ phase: testDay, testDate: TODAY, diagnosticDates, moduleStates: TRAINED }));
+      expect(day.reaction).toMatchObject({ mode: 'training', state: 'todo', minutes: 9 });
+    }
+    // The day before, the rehearsal is offered.
+    expect(planDay(input({ phase: phase('taper', { reason: 'taper', daysToTest: 1 }), testDate: shift(-1), diagnosticDates: [daysAgo(3)] })).reaction.mode).toBe('check');
+  });
+
   it('«Не сегодня — обычная тренировка»: postponed today it is a training; the next day the check is back', () => {
     const due = { diagnosticDates: [daysAgo(20)] };
     expect(planDay(input({ ...due, checkPostponedOn: TODAY })).reaction.mode).toBe('training');
@@ -237,13 +248,18 @@ describe('planDay: what was done today (§6.6)', () => {
 
   it('done when a training finished today, whatever is left (a 0.3.0 training before the upgrade too)', () => {
     const day = planDay(input({ ...FULL, todaySessions: [session('old', 'training', `${TODAY}T07:00:00`, `${TODAY}T07:30:00`)], todayBlocks: [part('old', 'numseries')] }));
-    expect(day.reaction).toMatchObject({ mode: 'training', state: 'done' });
+    // A done card has nothing left to plan (ruling U-R40).
+    expect(day.reaction).toMatchObject({ mode: 'training', state: 'done', minutes: 0, exercises: [] });
+    expect(day.reaction.plan.segments).toEqual([]);
+    expect(day.reaction.plan).toMatchObject({ kind: 'training', phase: 'development' });
     expect(day.next).toBeNull();
   });
 
   it('done when a check finished today; the card is the check, even after a postponement', () => {
     const finished = [session('d', 'diagnostic', `${TODAY}T07:00:00`, `${TODAY}T07:40:00`)];
-    expect(planDay(input({ diagnosticDates: [`${TODAY}T07:40:00`], todaySessions: finished })).reaction).toMatchObject({ mode: 'check', state: 'done' });
+    const check = planDay(input({ diagnosticDates: [`${TODAY}T07:40:00`], todaySessions: finished })).reaction;
+    expect(check).toMatchObject({ mode: 'check', state: 'done', minutes: 0, exercises: [] });
+    expect(check.plan).toMatchObject({ kind: 'diagnostic', segments: [] });
     // A check due, a training finished today: the training is what was done.
     const trained = [session('t', 'training', `${TODAY}T07:00:00`, `${TODAY}T07:20:00`)];
     expect(planDay(input({ diagnosticDates: [], todaySessions: trained })).reaction).toMatchObject({ mode: 'training', state: 'done' });

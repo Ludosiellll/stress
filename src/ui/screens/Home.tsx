@@ -17,6 +17,8 @@ export interface HomeProps {
 }
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** How often an open Home looks whether the local day changed. */
+const DAY_CHECK_MS = 60_000;
 
 /** The test date at the top right: the days left with their number in the numbers' type, or the link to set it. */
 function TestLine({ test, onSettings }: { test: HomeModel['test']; onSettings: () => void }) {
@@ -40,15 +42,19 @@ function TestLine({ test, onSettings }: { test: HomeModel['test']; onSettings: (
 /**
  * «Сегодня» (spec §8.2, §6.6; mockup frames 1а–1в): the date and the test, the cards of the day, the lines under them.
  * The card Enter starts is expanded; Enter on the page starts it (not from a focused control, §8.13). «Не сегодня —
- * обычная тренировка» writes today to the setting and reads the day again. A window left open past midnight reads the
- * new day when it gets the focus back (Review Focus 4). Nothing takes the focus: Tab starts at the top bar.
+ * обычная тренировка» writes today to the setting and reads the day again; if it cannot, the screen says so (U-R40). A
+ * window left open past midnight reads the new day when it gets the focus back, within a minute even without a focus
+ * event (the computer slept with the window in front), and on Enter, which then starts nothing until the new day is on
+ * screen (Review Focus 4, U-R40). Nothing takes the focus: Tab starts at the top bar.
  */
 export default function Home({ onStart, onSettings }: HomeProps) {
   const { repo } = useApp();
-  const [model, setModel] = useState<HomeModel | null>(null);
+  /** The model on screen and the local day it was read for. */
+  const [shown, setShown] = useState<{ day: string; model: HomeModel } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [today, setToday] = useState(() => localDate());
   const [attempt, setAttempt] = useState(0);
+  const model = shown?.model ?? null;
 
   useEffect(() => {
     const refresh = (): void => {
@@ -56,9 +62,11 @@ export default function Home({ onStart, onSettings }: HomeProps) {
     };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
+    const minute = setInterval(refresh, DAY_CHECK_MS);
     return () => {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
+      clearInterval(minute);
     };
   }, []);
 
@@ -67,7 +75,7 @@ export default function Home({ onStart, onSettings }: HomeProps) {
     loadHomeModel(repo, today).then(
       (m) => {
         if (!live) return;
-        setModel(m);
+        setShown({ day: today, model: m });
         setError(null);
       },
       (e: unknown) => {
@@ -92,12 +100,21 @@ export default function Home({ onStart, onSettings }: HomeProps) {
       },
       (e: unknown) => {
         void logEvent(repo, 'error', `Главная: не удалось отложить проверку: ${errorText(e)}`);
+        setShown(null);
+        setError(errorText(e));
       },
     );
   };
 
   useKeyDown((e) => {
     if (!isEnter(e) || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || fromControl(e)) return;
+    // Another local day than the one on screen: read it first, start nothing.
+    const now = localDate();
+    if (now !== today || shown?.day !== today) {
+      e.preventDefault();
+      setToday(now);
+      return;
+    }
     const next = cards.find((c) => c.part === model?.next);
     if (next === undefined) return;
     e.preventDefault();

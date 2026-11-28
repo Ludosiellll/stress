@@ -333,11 +333,13 @@
 
 /*
  * An expanded card: a row per exercise, its name in a column of its own — 196 px as in the mockup, wider when a name
- * needs it («Нажать или удержаться», «Длинная серия: …»), the same for every row (a subgrid), so no name wraps.
+ * needs it («Нажать или удержаться») up to 260 px, beyond which a name wraps («Длинная серия: …») instead of squeezing
+ * the line; the same for every row (a subgrid). fit-content() caps the column (min() takes no max-content), the name's
+ * min-width keeps the 196 px.
  */
 :where(.app-chrome) .inside {
   display: grid;
-  grid-template-columns: minmax(196px, max-content) minmax(0, 1fr);
+  grid-template-columns: fit-content(260px) minmax(0, 1fr);
   column-gap: 16px;
   margin: 14px 0 24px;
   padding: 0;
@@ -353,6 +355,7 @@
 }
 
 :where(.app-chrome) .inside b {
+  min-width: 196px;
   font-weight: 500;
 }
 

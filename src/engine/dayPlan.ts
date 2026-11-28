@@ -131,22 +131,30 @@ function isPartOf(s: Segment, b: DayBlock): boolean {
   }
 }
 
+/** A done card has nothing left to do: its plan keeps its kind and settings, no segments, no minutes (ruling U-R40). */
+function done(p: DayPart): DayPart {
+  return { ...p, plan: { ...p.plan, segments: [] }, state: 'done', minutes: 0, exercises: [] };
+}
+
 /**
  * The card «Реакция и внимание» (§6.3–§6.6). A training or a check finished today does it, and the card is what was done.
- * Otherwise it is a check when one is due (isDiagnosticDue, or a rehearsal of the taper) and was not put off today,
- * and a training if not: planTraining over the states before today with the seed of the day, minus the segments with a
- * part stored in a training today. Nothing left: done; something stored: started, and the rest gets the seed of a
- * continued card, so it never replays the trials of the session left. A check is never started: it starts again.
+ * Otherwise it is a check when one is due (isDiagnosticDue, or a rehearsal of the taper) and was not put off today —
+ * never on the test day itself, whose card is the short training of the taper (ruling U-R40) — and a training if not:
+ * planTraining over the states before today with the seed of the day, minus the segments with a part stored in a
+ * training today. Nothing left: done; something stored: started, and the rest gets the seed of a continued card, so it
+ * never replays the trials of the session left. A check is never started: it starts again.
  */
 function planReaction(i: DayInput): DayPart {
   const today = localDayNumber(i.today);
   const sessions = i.todaySessions.filter((s) => localDayNumber(s.startedAt) === today);
   const finished = sessions.filter((s) => s.endedAt !== null && (s.kind === 'training' || s.kind === 'diagnostic')).at(-1);
-  const due = isDiagnosticDue(i.diagnosticDates.at(-1) ?? null, i.today) || isRehearsalDue(i.phase, i.diagnosticDates, i.testDate, i.today);
+  const testDay = i.testDate !== null && localDayNumber(i.testDate) === today;
+  const due = !testDay && (isDiagnosticDue(i.diagnosticDates.at(-1) ?? null, i.today) || isRehearsalDue(i.phase, i.diagnosticDates, i.testDate, i.today));
   const check = finished === undefined ? due && i.checkPostponedOn !== i.today : finished.kind === 'diagnostic';
   if (check) {
     const plan = planDiagnostic(i.diagnosticDates.length + 1, i.diagnosticsStarted + 1);
-    return { part: 'reaction', mode: 'check', plan, state: finished === undefined ? 'todo' : 'done', minutes: CHECK_MINUTES, exercises: ['check'] };
+    const card: DayPart = { part: 'reaction', mode: 'check', plan, state: 'todo', minutes: CHECK_MINUTES, exercises: ['check'] };
+    return finished === undefined ? card : done(card);
   }
 
   const training = new Set(sessions.filter((s) => s.kind === 'training').map((s) => s.id));
@@ -154,16 +162,18 @@ function planReaction(i: DayInput): DayPart {
   const extras = { testFormatRuns: i.testFormatRuns, layout: i.layout.primary, layoutRotation: i.layout.rotation, trainingDay: i.layout.trainingDay };
   const plan = planTraining(i.moduleStates, i.today, hashString(`${i.today}:${String(i.sessionsBefore)}`), i.phase, extras);
   const left = plan.segments.filter((s) => !parts.some((b) => isPartOf(s, b)));
-  const state = finished !== undefined || left.length === 0 ? 'done' : parts.length > 0 ? 'started' : 'todo';
-  const seed = state === 'started' ? deriveSeed(plan.seed, `resume:${String(sessions.length)}`) : plan.seed;
-  return {
+  const isDone = finished !== undefined || left.length === 0;
+  const started = !isDone && parts.length > 0;
+  const seed = started ? deriveSeed(plan.seed, `resume:${String(sessions.length)}`) : plan.seed;
+  const card: DayPart = {
     part: 'reaction',
     mode: 'training',
     plan: { ...plan, seed, segments: left },
-    state,
+    state: started ? 'started' : 'todo',
     minutes: left.reduce((sum, s) => sum + segmentMinutes(s, i.phase.phase), 0),
     exercises: left.map((s) => s.module),
   };
+  return isDone ? done(card) : card;
 }
 
 /** The first card not done, «Счёт и логика» first; null when every card is done. */

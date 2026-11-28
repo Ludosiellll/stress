@@ -89,8 +89,10 @@ export function doneLine(outcomes: readonly Pick<ExerciseOutcome, 'exercise' | '
 export const POSTPONE_LABEL = 'Не сегодня — обычная тренировка';
 const CHECK_NOTE = 'Раз в две недели: те же упражнения, чтобы увидеть, что изменилось.';
 const FIRST_CHECK_NOTE = 'Первый замер: с ним будем сравнивать следующие.';
+/** A check offered in the taper as a rehearsal, the last one less than two weeks old (ruling U-R40). */
+const REHEARSAL_NOTE = 'Перед тестом: те же упражнения, чтобы увидеть, что изменилось.';
 
-/** What a day card says (§8.2); `firstCheck`: no check is stored yet; `outcomes`: the results of a done card. */
+/** What a day card says (§8.2). */
 export interface CardTexts {
   title: string;
   minutesText: string;
@@ -103,19 +105,21 @@ export interface CardTexts {
 
 /**
  * The texts of a day card. A training: its rows and names from the plan. «Проверка»: «10 упражнений, около 30 минут»,
- * one line of why (the first check says it is the first), the link that puts it off — the same line stands for its
- * names when the card is collapsed. A done card: the line of §7.9; a done check says «Сделано» until task U7 gives it
- * the top line of the check's result.
+ * one line of why — the first check says it is the first, a rehearsal of the taper (`rehearsal`: the last check is less
+ * than two weeks old) that it comes before the test — and the link that puts it off; the same line stands for its names
+ * when the card is collapsed. A done card: the line of §7.9 and no minutes (it has nothing left); a done check says
+ * «Сделано» until task U7 gives it the top line of the check's result. `firstCheck`: no check is stored yet;
+ * `outcomes`: the results of a done card.
  */
-export function cardTexts(part: DayPart, o: { firstCheck: boolean; outcomes: readonly ExerciseOutcome[] }): CardTexts {
+export function cardTexts(part: DayPart, o: { firstCheck: boolean; rehearsal: boolean; outcomes: readonly ExerciseOutcome[] }): CardTexts {
   const done = part.state === 'done';
   const doneText = done ? (part.mode === 'check' ? DONE : doneLine(o.outcomes)) : null;
   if (part.mode === 'check') {
-    const note = o.firstCheck ? FIRST_CHECK_NOTE : CHECK_NOTE;
+    const note = o.firstCheck ? FIRST_CHECK_NOTE : o.rehearsal ? REHEARSAL_NOTE : CHECK_NOTE;
     const exercises = count(part.plan.segments.length, 'упражнение', 'упражнения', 'упражнений');
     return {
       title: TITLES.check,
-      minutesText: `${exercises}, ${minutesText(part.minutes)}`,
+      minutesText: done ? '' : `${exercises}, ${minutesText(part.minutes)}`,
       rows: [],
       compactLine: note,
       notes: [note],
@@ -125,7 +129,7 @@ export function cardTexts(part: DayPart, o: { firstCheck: boolean; outcomes: rea
   }
   return {
     title: TITLES[part.mode],
-    minutesText: minutesText(part.minutes),
+    minutesText: done ? '' : minutesText(part.minutes),
     rows: part.plan.segments.map(cardRow),
     compactLine: compactLine(part.plan.segments),
     notes: [],

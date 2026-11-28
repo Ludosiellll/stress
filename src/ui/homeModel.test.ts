@@ -284,7 +284,9 @@ describe('loadHomeModel (spec §8.2, §11.5)', () => {
       ['szmr', 'worse'],
       ['gonogo', 'first'],
     ]);
-    expect(m.cards.reaction).toMatchObject({ state: 'done', doneLine: 'Сделано · слабее обычного: Реакция с выбором' });
+    expect(m.cards.reaction).toMatchObject({ state: 'done', doneLine: 'Сделано · слабее обычного: Реакция с выбором', minutesText: '', rows: [] });
+    // A done card has nothing left to start (U-R40).
+    expect(m.cards.reaction.plan.segments).toEqual([]);
   });
 
   it('«Проверка» every two weeks: its line; put off today — a training; done today — «Сделано»', async () => {
@@ -299,6 +301,31 @@ describe('loadHomeModel (spec §8.2, §11.5)', () => {
     m = await loadHomeModel(repo, TODAY);
     expect(m.cards.reaction).toMatchObject({ mode: 'check', state: 'done', doneLine: 'Сделано', postponeLabel: null, expanded: false });
     expect(m).toMatchObject({ next: null, allDoneLine: 'На сегодня всё. До завтра.' });
+  });
+
+  it('a rehearsal of the taper says it comes before the test; a check due after two weeks says why it is regular (U-R40)', async () => {
+    const repo = new MemoryRepository();
+    await check(repo, 'c0', 20);
+    await check(repo, 'c1', 3, 2);
+    await repo.saveSettings({ testDate: dayOf(-5) });
+    expect((await loadHomeModel(repo, TODAY)).cards.reaction).toMatchObject({
+      mode: 'check',
+      notes: ['Перед тестом: те же упражнения, чтобы увидеть, что изменилось.'],
+      compactLine: 'Перед тестом: те же упражнения, чтобы увидеть, что изменилось.',
+    });
+    const regular = new MemoryRepository();
+    await check(regular, 'c0', 15);
+    await regular.saveSettings({ testDate: dayOf(-5) });
+    expect((await loadHomeModel(regular, TODAY)).cards.reaction.notes).toEqual(['Раз в две недели: те же упражнения, чтобы увидеть, что изменилось.']);
+  });
+
+  it('the test day itself: no check, the short training of the taper (U-R40)', async () => {
+    const repo = new MemoryRepository();
+    await repo.saveSettings({ testDate: TODAY });
+    expect((await loadHomeModel(repo, TODAY)).cards.reaction).toMatchObject({ mode: 'training', title: 'Реакция и внимание', minutesText: `около 9${NB}минут` });
+    await check(repo, 'c1', 3);
+    expect((await loadHomeModel(repo, TODAY)).cards.reaction.mode).toBe('training');
+    expect((await loadHomeModel(repo, dayOf(1))).cards.reaction.mode).toBe('check');
   });
 
   it('an abandoned check: the next one keeps its number but gets new seeds (I5)', async () => {

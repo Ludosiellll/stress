@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRepository } from '../../data/memoryRepository';
 import { block, session } from '../../data/repository.contract';
@@ -137,13 +137,15 @@ describe('Home: the day (spec §8.2; mockup frames 1а, 1б)', () => {
     expect(onStart.mock.calls[0]?.[0]).toMatchObject({ kind: 'training' });
   });
 
-  it('a failed postponement is logged; the card stays as it was', async () => {
+  it('a failed «Не сегодня» shows the error state, logged; «Повторить» reads the day again (U-R40)', async () => {
     const { repo } = await renderHome();
     vi.spyOn(repo, 'saveSettings').mockRejectedValueOnce(new Error('диск занят'));
     fireEvent.click(screen.getByRole('button', { name: 'Не сегодня — обычная тренировка' }));
-    await vi.waitFor(async () => {
-      expect((await repo.listLog(5)).some((r) => r.level === 'error' && r.message.includes('диск занят'))).toBe(true);
-    });
+    await settleUntil(() => shownScreen() === 'load-error', 'the error state');
+    expect(screen.getByRole('alert').textContent).toBe('Не удалось загрузить данные: диск занят');
+    expect((await repo.listLog(5)).some((r) => r.level === 'error' && r.message.includes('диск занят'))).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    await settleUntil(() => shownScreen() === 'home', 'Home');
     expect(screen.getByRole('region', { name: 'Проверка' })).toBeTruthy();
   });
 
@@ -223,6 +225,35 @@ describe('Home day change (Review Focus 4)', () => {
     await settleUntil(() => screen.queryByRole('heading', { level: 1 })?.textContent === 'Суббота, 28 ноября', 'the new day');
     expect(card('reaction')?.getAttribute('data-state')).toBe('todo');
     expect(screen.queryByText('На сегодня всё. До завтра.')).toBeNull();
+  });
+
+  it('the computer slept past midnight with Home in front: within a minute the new day is read, no focus event (U-R40)', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: new Date(2026, 10, 27, 23, 50) });
+    const repo = new MemoryRepository();
+    await check(repo);
+    await repo.createSession(session('t', new Date(2026, 10, 27, 22, 0).toISOString(), { endedAt: new Date(2026, 10, 27, 22, 20).toISOString() }));
+    await renderHome(repo);
+    expect(card('reaction')?.getAttribute('data-state')).toBe('done');
+    vi.setSystemTime(new Date(2026, 10, 28, 7, 30));
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+      await Promise.resolve();
+    });
+    await settleUntil(() => screen.queryByRole('heading', { level: 1 })?.textContent === 'Суббота, 28 ноября', 'the new day');
+    expect(card('reaction')?.getAttribute('data-state')).toBe('todo');
+  });
+
+  it('Enter on another local day reads the new day first and starts nothing; the next Enter starts its card (U-R40)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 27, 23, 50) });
+    const repo = new MemoryRepository();
+    await check(repo);
+    const { onStart } = await renderHome(repo);
+    vi.setSystemTime(new Date(2026, 10, 28, 0, 10));
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(onStart).not.toHaveBeenCalled();
+    await settleUntil(() => screen.queryByRole('heading', { level: 1 })?.textContent === 'Суббота, 28 ноября', 'the new day');
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(onStart.mock.calls[0]).toEqual([(await loadHomeModel(repo, '2026-11-28')).cards.reaction.plan, null]);
   });
 });
 

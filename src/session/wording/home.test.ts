@@ -106,7 +106,7 @@ describe('the card «Реакция и внимание» (spec §8.2)', () => {
   });
 
   it('a training card: its title, minutes, rows and names; no notes, no link', () => {
-    expect(cardTexts(reaction({}), { firstCheck: false, outcomes: [] })).toEqual({
+    expect(cardTexts(reaction({}), { firstCheck: false, rehearsal: false, outcomes: [] })).toEqual({
       title: 'Реакция и внимание',
       minutesText: `около 15${NB}минут`,
       rows: DAY.map(cardRow),
@@ -120,7 +120,7 @@ describe('the card «Реакция и внимание» (spec §8.2)', () => {
   it('«Проверка»: ten exercises, about 30 minutes, the line of every two weeks or of the first one, the link', () => {
     const check = reaction({ mode: 'check', plan: planDiagnostic(2, 2), minutes: 30, exercises: ['check'] });
     const regular = 'Раз в две недели: те же упражнения, чтобы увидеть, что изменилось.';
-    expect(cardTexts(check, { firstCheck: false, outcomes: [] })).toEqual({
+    expect(cardTexts(check, { firstCheck: false, rehearsal: false, outcomes: [] })).toEqual({
       title: 'Проверка',
       minutesText: `10${NB}упражнений, около 30${NB}минут`,
       rows: [],
@@ -129,17 +129,24 @@ describe('the card «Реакция и внимание» (spec §8.2)', () => {
       doneLine: null,
       postponeLabel: 'Не сегодня — обычная тренировка',
     });
-    const first = cardTexts({ ...check, plan: planDiagnostic(1, 1) }, { firstCheck: true, outcomes: [] });
+    const first = cardTexts({ ...check, plan: planDiagnostic(1, 1) }, { firstCheck: true, rehearsal: false, outcomes: [] });
     expect(first.notes).toEqual(['Первый замер: с ним будем сравнивать следующие.']);
     expect(POSTPONE_LABEL).toBe('Не сегодня — обычная тренировка');
   });
 
+  it('a rehearsal of the taper (the last check less than two weeks old) says why: before the test (ruling U-R40)', () => {
+    const check = reaction({ mode: 'check', plan: planDiagnostic(3, 3), minutes: 30, exercises: ['check'] });
+    const rehearsal = 'Перед тестом: те же упражнения, чтобы увидеть, что изменилось.';
+    expect(cardTexts(check, { firstCheck: false, rehearsal: true, outcomes: [] })).toMatchObject({ notes: [rehearsal], compactLine: rehearsal, postponeLabel: POSTPONE_LABEL });
+  });
+
   it('a done card: the line of §7.9 instead of the rest; a done check has no link', () => {
-    const done = cardTexts(reaction({ state: 'done', plan: plan([]), minutes: 0, exercises: [] }), { firstCheck: false, outcomes: [outcome('szmr', 'better')] });
-    expect(done).toMatchObject({ doneLine: 'Сделано · всё как обычно или лучше', postponeLabel: null });
+    const done = cardTexts(reaction({ state: 'done', plan: plan([]), minutes: 0, exercises: [] }), { firstCheck: false, rehearsal: false, outcomes: [outcome('szmr', 'better')] });
+    expect(done).toMatchObject({ doneLine: 'Сделано · всё как обычно или лучше', postponeLabel: null, minutesText: '' });
     // Until task U7 a done check says «Сделано» (then: «Сделано · {верхняя строка результата проверки}»).
-    const check = cardTexts(reaction({ mode: 'check', state: 'done', plan: planDiagnostic(1, 1), minutes: 30, exercises: ['check'] }), { firstCheck: true, outcomes: [] });
-    expect(check).toMatchObject({ doneLine: 'Сделано', postponeLabel: null });
+    const check = cardTexts(reaction({ mode: 'check', state: 'done', plan: { ...planDiagnostic(1, 1), segments: [] }, minutes: 0, exercises: [] }), { firstCheck: true, rehearsal: false, outcomes: [] });
+    // A done card has nothing left: no minutes or exercises to name (ruling U-R40).
+    expect(check).toMatchObject({ doneLine: 'Сделано', postponeLabel: null, minutesText: '' });
   });
 
   it('the card names and the button labels', () => {
@@ -203,7 +210,7 @@ describe('the glossary lint on the strings of Home (spec §12.4)', () => {
       dateLine('2026-11-27'),
       ...[null, '2026-11-20', '2026-11-27', '2026-12-20'].map((d) => testText(d, '2026-11-27').text),
       ...Object.values(CARD_NAMES),
-      ...[cardTexts(reaction({ plan: plan(late) }), { firstCheck: false, outcomes: [] }), cardTexts(check, { firstCheck: true, outcomes: [] }), cardTexts(check, { firstCheck: false, outcomes: [] })].flatMap((c) => [
+      ...[cardTexts(reaction({ plan: plan(late) }), { firstCheck: false, rehearsal: false, outcomes: [] }), cardTexts(check, { firstCheck: true, rehearsal: false, outcomes: [] }), cardTexts(check, { firstCheck: false, rehearsal: false, outcomes: [] }), cardTexts(check, { firstCheck: false, rehearsal: true, outcomes: [] })].flatMap((c) => [
         c.title,
         c.minutesText,
         c.compactLine,

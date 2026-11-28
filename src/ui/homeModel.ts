@@ -5,7 +5,7 @@ import { planDay, type DayInput, type DayPart, type PartId, type PartMode } from
 import { deriveModuleStates } from '../engine/derive';
 import { trainingDayNumber } from '../engine/layouts';
 import { currentPhase, firstSessionAt, type PhaseInfo } from '../engine/phases';
-import type { ModuleState, SessionPlan } from '../engine/planner';
+import { isDiagnosticDue, type ModuleState, type SessionPlan } from '../engine/planner';
 import { computeStreak } from '../engine/streak';
 import { BLOCK_MODULE_IDS, isLogicExerciseId, isReactionCardModule, type BlockModuleId, type ModuleId, type SessionKind } from '../engine/types';
 import { sessionOutcomes, type ExerciseOutcome } from '../session/resultModel';
@@ -84,7 +84,8 @@ interface DayReading {
   sessions: SessionRow[];
   today: SessionRow[];
   blocks: BlockLevelRow[];
-  checks: number;
+  /** `at` of every stored check, in time order. */
+  checks: readonly string[];
   settings: Settings;
 }
 
@@ -131,7 +132,7 @@ async function readDay(repo: Repository, today: string): Promise<DayReading> {
     logic: null,
     mock: null,
   };
-  return { input, sessions, today: todays, blocks, checks: diagnostics.length, settings };
+  return { input, sessions, today: todays, blocks, checks: input.diagnosticDates, settings };
 }
 
 /** The input of the plan of the day (planDay) for the local day `today` (YYYY-MM-DD), read from the repository. */
@@ -140,12 +141,13 @@ export async function loadDayInput(repo: Repository, today: string): Promise<Day
 }
 
 /** A day card from its part of the plan; `next` is the card Enter starts, the expanded one. */
-function cardModel(part: DayPart, next: PartId | null, o: { firstCheck: boolean; outcomes: readonly ExerciseOutcome[] }): DayCardModel {
+function cardModel(part: DayPart, next: PartId | null, o: { firstCheck: boolean; rehearsal: boolean; outcomes: readonly ExerciseOutcome[] }): DayCardModel {
   return { part: part.part, mode: part.mode, state: part.state, expanded: part.part === next, plan: part.plan, ...cardTexts(part, o) };
 }
 
 /**
- * Everything «Сегодня» shows at the local date `today` (YYYY-MM-DD): the plan of the day (planDay) and its words. A done
+ * Everything «Сегодня» shows at the local date `today` (YYYY-MM-DD): the plan of the day (planDay) and its words; a check
+ * offered while the last one is less than two weeks old is a rehearsal of the taper and says so (U-R40). A done
  * training card says how its results went, by the verdicts sessionOutcomes gives today's trainings — the ones their
  * result cards showed (Review Focus 2); only then are the full blocks read. The series of days counts the sessions of
  * both cards and the checks that finished or stored a block, on the day they started (§6.6).
@@ -161,7 +163,7 @@ export async function loadHomeModel(repo: Repository, today: string): Promise<Ho
   return {
     dateLine: dateLine(today),
     test: testText(day.settings.testDate, today),
-    cards: { logic: null, reaction: cardModel(r, plan.next, { firstCheck: day.checks === 0, outcomes }) },
+    cards: { logic: null, reaction: cardModel(r, plan.next, { firstCheck: day.checks.length === 0, rehearsal: !isDiagnosticDue(day.checks.at(-1) ?? null, today), outcomes }) },
     next: plan.next,
     streakLine: streakLine(computeStreak(trained, today)),
     taperLine: day.input.phase.phase === 'taper' ? TAPER_LINE : null,
