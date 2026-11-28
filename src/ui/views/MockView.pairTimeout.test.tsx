@@ -6,6 +6,7 @@ import type { MockAnswer, StepOf } from '../../session/steps';
 import { ProfileContext } from '../profile';
 import type { Profile } from '../../engine/types';
 import MockView from './MockView';
+import { NEXT_GUARD_MS } from './TaskSetView';
 
 /**
  * The end of the test with a «выбери две» answer half changed (review of the test screens, the one shared fix of task A4):
@@ -126,6 +127,31 @@ for (const profile of ['desktop', 'mobile'] satisfies Profile[]) {
       const given = onSubmit.mock.calls[0]?.[0][0]?.given ?? null;
       expect(given).not.toBeNull();
       expect(checkAnswer(PICK2.answer, given, 'mock').result).toBe('wrong');
+    });
+
+    it('a half pair with nothing recorded is still given at the end (it counts wrong), as before', () => {
+      const onSubmit = show(profile);
+      tapOption(2);
+      pass(LIMIT);
+      const given = onSubmit.mock.calls[0]?.[0][0]?.given ?? null;
+      expect(given).not.toBeNull();
+      expect(checkAnswer(PICK2.answer, given, 'mock').result).toBe('wrong');
+    });
+
+    it('«Ответить» on a pair emptied on purpose erases the recorded answer', () => {
+      const onSubmit = show(profile);
+      tapOption(2);
+      tapOption(5);
+      answer();
+      backToFirst();
+      tapOption(2);
+      tapOption(5);
+      expect(document.querySelectorAll('.choices li[aria-checked="true"]')).toHaveLength(0);
+      // A tap, not the second tap of a double tap (the phone's guard after a task change).
+      pass(NEXT_GUARD_MS);
+      answer();
+      pass(LIMIT);
+      expect(onSubmit.mock.calls[0]?.[0][0]?.given).toBeNull();
     });
   });
 }

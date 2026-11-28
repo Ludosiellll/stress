@@ -1,4 +1,5 @@
 import type { Ref } from 'react';
+import { patternOwner } from '../../engine/types';
 import { EXERCISES } from '../../modules/registry';
 import type { AnswerSpec, Prompt, TaskItem } from '../../modules/tasks/types';
 import type { StepOf } from '../../session/steps';
@@ -60,6 +61,15 @@ export interface TaskSetPhoneProps {
   onSkip: () => void;
   onNext: () => void;
   onPause: () => void;
+}
+
+/**
+ * «Логические выводы» on the phone: the question stands above the statements it asks about (review A3 m1) — a conclusion
+ * with its statements, in a set of the exercise or in «Как на тесте» (whose tasks are of the exercise `mock`). One rule
+ * for the set (TaskSetPhone) and the test (MockPhone), so the two cannot drift.
+ */
+export function asksFirst(task: TaskItem): boolean {
+  return (task.exercise === 'inference' || patternOwner(task.pattern) === 'inference') && task.prompt.kind === 'choice' && task.prompt.context.length > 0;
 }
 
 /** A task text this long is set at 20/28 instead of 22/32 (phone spec §8 «Шрифт»). */
@@ -141,7 +151,7 @@ export default function TaskSetPhone({
     promptLength(task.prompt) > LONG_TASK ? 'is-long' : null,
     task.pattern === 'd_names' ? 'is-names' : null,
     // «Логические выводы»: the question over its statements, read first and never under the options (review A3 m1).
-    task.exercise === 'inference' && task.prompt.kind === 'choice' && task.prompt.context.length > 0 ? 'is-ask-first' : null,
+    asksFirst(task) ? 'is-ask-first' : null,
     steps.length > 0 ? 'has-note' : null,
     side ? 'has-side' : null,
   ]

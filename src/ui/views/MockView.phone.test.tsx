@@ -13,6 +13,7 @@ import { FIXTURE_BANKS } from '../../../tests/fixtures/banks';
 import { keysFor } from '../keypad';
 import { ProfileContext } from '../profile';
 import MockView from './MockView';
+import { NEXT_GUARD_MS } from './TaskSetView';
 
 /**
  * «Как на тесте» on the phone (phone spec §4.13, D5, D7, D9; plan A4; mockup a-mock-item, a-mock-strip, a-mock-finish):
@@ -72,8 +73,13 @@ function show(s: StepOf<'mock_block'> = step(), phone = true) {
 }
 
 const act$ = (id: string): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>(`[data-action="${id}"]`);
+/**
+ * A tap, NEXT_GUARD_MS after the one before: a finger, not the second tap of a double tap (MockView.taps.phone.test.tsx
+ * covers those).
+ */
 function tap(el: Element | null): void {
   if (el === null) throw new Error('nothing to tap');
+  pass(NEXT_GUARD_MS);
   act(() => {
     fireEvent.click(el);
   });
@@ -224,7 +230,7 @@ describe('«Все задания» (§4.13; frame a-mock-strip)', () => {
     const p = panel() as HTMLElement;
     expect(p.closest('[data-screen="mock"]')).toBe(s.root());
     expect(p.querySelector('h2')?.textContent).toBe('Все задания');
-    expect(p.querySelector('.mock-time')?.textContent).toBe('Осталось 15:00');
+    expect(p.querySelector('.mock-time')?.textContent).toMatch(/^Осталось 14:5\d$/u);
     expect([...p.querySelectorAll('.ph-legend li')].map((l) => l.textContent)).toEqual(['есть ответ · 1', 'пропущено · 1', 'не открывал', 'сейчас']);
     expect(cells().map((c) => c.tagName)).toEqual(['BUTTON', 'BUTTON', 'BUTTON', 'BUTTON']);
     expect(cells().map((c) => c.dataset.state)).toEqual(['answered', 'skipped', 'blank', 'blank']);
@@ -283,8 +289,10 @@ describe('«Все задания» (§4.13; frame a-mock-strip)', () => {
     const s = show();
     typeKeys('4');
     openAll();
-    pass(30_250);
-    expect(panel()?.querySelector('.mock-time')?.textContent).toBe('Осталось 14:30');
+    const before = Number(s.root().dataset.leftMs);
+    pass(30_000);
+    expect(Number(s.root().dataset.leftMs)).toBe(before - 30_000);
+    expect(panel()?.querySelector('.mock-time')?.textContent).toMatch(/^Осталось 14:[23]\d$/u);
     press('Enter');
     expect(panel()).toBeNull();
     expect(item()).toBe(1);
@@ -311,7 +319,8 @@ describe('«Все задания» (§4.13; frame a-mock-strip)', () => {
     tap(inPanel('secondary'));
     tap(inAsk('secondary'));
     expect(s.onSubmit).toHaveBeenCalledTimes(1);
-    expect(s.onSubmit.mock.calls[0]?.[1]).toBe(10_000);
+    // Ten seconds and the five taps, each NEXT_GUARD_MS after the one before.
+    expect(s.onSubmit.mock.calls[0]?.[1]).toBe(10_000 + 5 * NEXT_GUARD_MS);
   });
 
   it('every task answered: the question comes by itself, «Вернуться к ответам» and «Закончить» (the main one)', () => {
@@ -325,7 +334,7 @@ describe('«Все задания» (§4.13; frame a-mock-strip)', () => {
     typeKeys('4');
     answer();
     const q = ask() as HTMLElement;
-    expect(q.textContent).toContain('На все задания есть ответ. Осталось 15:00.');
+    expect(q.textContent).toMatch(/На все задания есть ответ\. Осталось 14:5\d\./u);
     expect([...q.querySelectorAll('.btn-row button')].map((b) => b.textContent)).toEqual(['Вернуться к ответам', 'Закончить']);
     expect(inAsk('primary')?.textContent).toBe('Закончить');
     tap(inAsk('secondary'));

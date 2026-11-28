@@ -71,20 +71,25 @@ export function holdScreenOn(nav: Navigator = navigator, o: HoldOptions = {}): (
   const doc = o.doc ?? (typeof document === 'undefined' ? null : document);
   let held = true;
   let sentinel: WakeLockSentinel | null = null;
+  /** A request is on its way: no second one until it is answered. */
+  let asking = false;
   const ask = (): void => {
+    asking = true;
     lock.request('screen').then(
       (s) => {
+        asking = false;
         if (held) sentinel = s;
         else void s.release().catch(() => undefined);
       },
       (e: unknown) => {
+        asking = false;
         log(`Экран может погаснуть во время теста: ${reasonOf(e)}`);
       },
     );
   };
   // The system releases the lock while the page is hidden: asked again when it is shown.
   const onVisible = (): void => {
-    if (held && doc?.visibilityState === 'visible' && (sentinel === null || sentinel.released)) ask();
+    if (held && !asking && doc?.visibilityState === 'visible' && (sentinel === null || sentinel.released)) ask();
   };
   ask();
   doc?.addEventListener('visibilitychange', onVisible);

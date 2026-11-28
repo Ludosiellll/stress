@@ -1,4 +1,4 @@
-import { useContext, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { checkAnswer, encodeChoice, encodeGiven } from '../../modules/tasks/answer';
 import type { Prompt, TaskItem } from '../../modules/tasks/types';
 import type { MockAnswer, StepOf } from '../../session/steps';
@@ -28,7 +28,7 @@ import MockStrip from './MockStrip';
 import OptionList from './OptionList';
 import Sheet from './Sheet';
 import TaskPrompt from './TaskPrompt';
-import { e2eAnswer } from './TaskSetView';
+import { NEXT_GUARD_MS, e2eAnswer } from './TaskSetView';
 
 export interface MockViewProps {
   step: StepOf<'mock_block'>;
@@ -92,6 +92,10 @@ function Header({ text }: { text: string }) {
  * is Space, «Ответить» Enter; «Все задания» is a screen of its own over the task, the only way by touch to another task
  * without recording (↑ ↓ of an outer keyboard still move); the system Back is Esc, as here. While «Все задания» is open,
  * Enter goes back to the task and no other key but Esc works. The screen is kept on while the test is on screen.
+ * A double tap never acts twice (review A4): for NEXT_GUARD_MS (A3's guard) after a question comes up or goes, or «Все
+ * задания» opens or closes, a tap on any control on screen does nothing; after a new task comes by «Ответить» or
+ * «Пропустить», a tap on those two buttons does nothing (the keypad, the row and the options take it at once). Keys and
+ * the clock are not guarded.
  */
 export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }: MockViewProps) {
   const { items, limitMs } = step;
@@ -114,6 +118,9 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
   /** The phone: the screen «Все задания» is open. */
   const [all, setAll] = useState(false);
 
+  /** The phone: when the screen last changed under the finger (a question, «Все задания»), and when the task did. */
+  const screenAt = useRef(Number.NEGATIVE_INFINITY);
+  const taskAt = useRef(Number.NEGATIVE_INFINITY);
   const times = useRef<number[]>(items.map(() => 0));
   const visits = useRef<number[]>(items.map((_, i) => (i === 0 ? 1 : 0)));
   const startedAt = useRef(0);
@@ -272,15 +279,30 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
   }, [limitMs]);
 
   // The phone: the screen stays on while the test is on screen (§4.13); a failure is one line of the app's log.
+  const repo = app?.repo;
   useEffect(() => {
     if (!phone) return undefined;
-    const repo = app?.repo;
     return holdScreenOn(navigator, {
       log: (line) => {
         if (repo !== undefined) void logEvent(repo, 'warn', line);
       },
     });
-  }, [phone, app]);
+  }, [phone, repo]);
+
+  // The phone: the moments the guard of a double tap counts from (performance.now, as the set's guard).
+  const screenShown = `${ask?.kind ?? ''}|${String(all)}`;
+  const lastScreen = useRef(screenShown);
+  useLayoutEffect(() => {
+    if (lastScreen.current === screenShown) return;
+    lastScreen.current = screenShown;
+    screenAt.current = performance.now();
+  }, [screenShown]);
+  const lastIndex = useRef(index);
+  useLayoutEffect(() => {
+    if (lastIndex.current === index) return;
+    lastIndex.current = index;
+    taskAt.current = performance.now();
+  }, [index]);
 
   // Options have no field: the heading takes the focus, so the keys go to the window, not to a button.
   useEffect(() => {
@@ -369,6 +391,9 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
   else if (ask?.kind === 'finish') question = { text: allAnsweredLine(leftMs), main: MOCK_LABELS.finish, second: MOCK_LABELS.backToAnswers };
 
   if (phone) {
+    /** A tap this soon after the screen changed is the second tap of a double tap: it was meant for what stood there. */
+    const screenFresh = (): boolean => performance.now() - screenAt.current < NEXT_GUARD_MS;
+    const taskFresh = (): boolean => performance.now() - taskAt.current < NEXT_GUARD_MS;
     return (
       <MockPhone
         rootRef={root}
@@ -388,7 +413,7 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
         all={all}
         question={question}
         onKey={(k) => {
-          if (locked || ask !== null || all) return;
+          if (locked || ask !== null || all || screenFresh()) return;
           setHint(null);
           setDraft(applyKey(draft, k));
         }}
@@ -398,39 +423,48 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
           setDraft(text);
         }}
         onCount={(c) => {
-          if (locked || ask !== null || all) return;
+          if (locked || ask !== null || all || screenFresh()) return;
           setHint(null);
           setDraft(draft === String(c) ? '' : String(c));
         }}
         onToggle={(place) => {
-          if (locked || ask !== null || all || options === null) return;
+          if (locked || ask !== null || all || options === null || screenFresh()) return;
           setHint(null);
           if (chosen.includes(place)) setChosen(chosen.filter((c) => c !== place));
           else setChosen(options.kind === 'pick2' ? [...chosen, place] : [place]);
         }}
         onAnswer={() => {
+          if (!all && !screenFresh() && !taskFresh()) answerNow();
+        }}
+        onEnter={() => {
           if (!all) answerNow();
         }}
         onSkip={() => {
-          if (!locked && ask === null && !all) skip();
+          if (!locked && ask === null && !all && !screenFresh() && !taskFresh()) skip();
         }}
         onOpenAll={() => {
           if (!locked && ask === null) setAll(true);
         }}
         onCloseAll={() => {
-          setAll(false);
+          if (!screenFresh()) setAll(false);
         }}
         onCell={(i) => {
-          if (locked || ask !== null) return;
+          if (locked || ask !== null || screenFresh()) return;
           if (i !== index) goTo(i);
           setAll(false);
         }}
         onFinish={() => {
-          if (!locked && ask === null) openFinish();
+          if (!locked && ask === null && !screenFresh()) openFinish();
         }}
-        onAskMain={askMain}
-        onAskSecond={askSecond}
-        onAskClose={closeAsk}
+        onAskMain={() => {
+          if (!screenFresh()) askMain();
+        }}
+        onAskSecond={() => {
+          if (!screenFresh()) askSecond();
+        }}
+        onAskClose={() => {
+          if (!screenFresh()) closeAsk();
+        }}
       />
     );
   }

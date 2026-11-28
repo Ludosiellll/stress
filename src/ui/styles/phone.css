@@ -1960,3 +1960,40 @@
   font-size: 15px;
   line-height: 22px;
 }
+
+/*
+ * A low screen (360 × 640) in the test: a typed task in 20 / 28, as A3's options and pairs, and «Задание i из n» on one
+ * cell with nothing under it, so a long task needs the sheet to scroll far less often (review A4, Minor 1).
+ */
+@media (max-height: 700px) {
+  :root[data-profile="mobile"] .mock.in-keypad .sheet .task,
+  :root[data-profile="mobile"] .mock.in-keypad .sheet .task p,
+  :root[data-profile="mobile"] .mock.in-letter .sheet .task,
+  :root[data-profile="mobile"] .mock.in-letter .sheet .task p {
+    font-size: 20px;
+    line-height: 28px;
+  }
+
+  :root[data-profile="mobile"] .mock.is-phone .ph-mock-place {
+    margin-bottom: 0;
+  }
+
+  /* The task right under «Задание i из n», no empty cell between them; half a cell under the task. */
+  :root[data-profile="mobile"] .mock.is-phone .sheet-main > .ph-mock-place + * {
+    margin-top: 0;
+  }
+
+  :root[data-profile="mobile"] .mock.is-phone .ph-mock .sheet {
+    padding-bottom: 12px;
+  }
+
+  :root[data-profile="mobile"] .mock.is-phone .ph-mock-place h2,
+  :root[data-profile="mobile"] .mock.is-phone .mock-note {
+    font-size: 15px;
+    line-height: 24px;
+  }
+
+  :root[data-profile="mobile"] .mock.is-phone .ph-mock .ph-mock-head {
+    padding-bottom: 4px;
+  }
+}

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { keysFor } from '../../../src/ui/keypad';
 import { wrongNumber } from '../bot';
 import { expect } from './fixtures';
@@ -192,9 +192,9 @@ async function mockOnScreen(page: Page): Promise<MockOnScreen> {
   });
 }
 
-/** Waits until the screen has moved on from task `item` (another task, or a question). */
-async function movedFrom(page: Page, item: number): Promise<void> {
-  await page.waitForFunction(
+/** Whether the screen has moved on from task `item` (another task, a question, or the end). */
+function movedFrom(page: Page, item: number): Promise<boolean> {
+  return page.evaluate(
     ([sel, from]) => {
       const el = document.querySelector(sel);
       return el === null || el.querySelector('[role="alertdialog"]') !== null || el.getAttribute('data-item') !== String(from);
@@ -203,12 +203,27 @@ async function movedFrom(page: Page, item: number): Promise<void> {
   );
 }
 
+/**
+ * Taps `target` until `done` holds (and not again once it does): for NEXT_GUARD_MS after the screen changes, the test
+ * takes a tap on the control under the finger for the second tap of a double tap and ignores it (review A4), so the
+ * first tap after a change may be lost; the check before every tap keeps a tap that worked from being repeated.
+ */
+export async function tapUntil(target: Locator, done: () => Promise<boolean>, what: string): Promise<void> {
+  await expect(async () => {
+    if (!(await done())) await target.tap({ timeout: 2_000 });
+    await expect.poll(done, { timeout: 600, message: what }).toBe(true);
+  }).toPass({ timeout: 15_000 });
+}
+
 /** Enters the answer of the task on screen by touch (right, or `wrong`) without «Ответить». */
 async function enterMockAnswer(page: Page, t: MockOnScreen, wrong: boolean): Promise<void> {
   const root = page.locator(MOCK);
   switch (t.input) {
     case 'keypad': {
-      for (const key of keysFor(wrong ? wrongNumber(t.answer) : t.answer)) await root.locator(`.keypad [data-key="${key}"]`).tap();
+      const [first, ...rest] = keysFor(wrong ? wrongNumber(t.answer) : t.answer);
+      const field = root.getByRole('textbox', { name: 'Ответ' });
+      if (first !== undefined) await tapUntil(root.locator(`.keypad [data-key="${first}"]`), async () => (await field.inputValue()) !== '', `task ${String(t.item)}: the first key`);
+      for (const key of rest) await root.locator(`.keypad [data-key="${key}"]`).tap();
       break;
     }
     case 'letter':
@@ -216,15 +231,18 @@ async function enterMockAnswer(page: Page, t: MockOnScreen, wrong: boolean): Pro
       break;
     case 'count': {
       const n = Number(t.answer);
-      await root.locator(`[data-count="${String(wrong ? (n + 1) % (t.pairs + 1) : n)}"]`).tap();
+      const button = root.locator(`[data-count="${String(wrong ? (n + 1) % (t.pairs + 1) : n)}"]`);
+      await tapUntil(button, async () => (await button.getAttribute('aria-pressed')) === 'true', `task ${String(t.item)}: the row`);
       break;
     }
     case 'choice':
     case 'pick2': {
       const right = t.answer.split(',').map(Number);
       const places = wrong ? right.map((k) => (k % t.options) + 1) : right;
-      for (const place of places) await root.locator(`.choices li:nth-child(${String(place)})`).tap();
-      await expect(root.locator('.choices li[aria-checked="true"]')).toHaveCount(places.length);
+      const checked = root.locator('.choices li[aria-checked="true"]');
+      for (const [i, place] of places.entries()) {
+        await tapUntil(root.locator(`.choices li:nth-child(${String(place)})`), async () => (await checked.count()) === i + 1, `task ${String(t.item)}: option ${String(place)}`);
+      }
       break;
     }
   }
@@ -233,12 +251,15 @@ async function enterMockAnswer(page: Page, t: MockOnScreen, wrong: boolean): Pro
 /** Opens «Все задания» and taps the cell of task `item`; waits for that task. */
 export async function openTaskFromAll(page: Page, item: number): Promise<void> {
   const root = page.locator(MOCK);
-  await root.locator('[data-action="all"]').tap();
   const panel = root.locator('[data-panel="all"]');
-  await expect(panel).toBeVisible();
-  await panel.locator('.strip-cell').nth(item - 1).tap();
-  await expect(panel).toHaveCount(0);
+  await tapUntil(root.locator('[data-action="all"]'), () => panel.isVisible(), '«Все задания» opens');
+  await tapUntil(panel.locator('.strip-cell').nth(item - 1), async () => (await panel.count()) === 0, `the cell of task ${String(item)}`);
   await expect(root).toHaveAttribute('data-item', String(item));
+}
+
+export interface TouchMockEnd {
+  /** The last «Ответить» tapped twice at once: the question that comes up by itself must stay open. */
+  doubleTapLast?: boolean;
 }
 
 /**
@@ -246,11 +267,12 @@ export async function openTaskFromAll(page: Page, item: number): Promise<void> {
  * the row «0…N» or the options, then «Ответить»; the first `skipFirst` tasks skipped with «Пропустить» and, after the
  * next answer, opened again from «Все задания» and answered; the `leaveBlank` ones skipped every time; the `wrongAt`
  * ones answered wrong. Then «Все задания» → «Закончить» and the question's «Закончить» (with tasks left), or, when
- * every task has its answer, the question that came by itself and its «Закончить». Returns how each task was answered,
- * in the order answered.
+ * every task has its answer, the question that came by itself and its «Закончить». Every tap that follows a change of
+ * the screen is repeated until it takes (tapUntil). Returns how each task was answered, in the order answered.
  */
-export async function playMockByTouch(page: Page, o: TouchMockOptions = {}): Promise<TouchInput[]> {
+export async function playMockByTouch(page: Page, o: TouchMockOptions & TouchMockEnd = {}): Promise<TouchInput[]> {
   const root = page.locator(MOCK);
+  const ask = root.getByRole('alertdialog');
   const blank = new Set(o.leaveBlank ?? []);
   const answered = new Set<number>();
   const skipped: number[] = [];
@@ -260,28 +282,50 @@ export async function playMockByTouch(page: Page, o: TouchMockOptions = {}): Pro
     if (t.asking || answered.size + blank.size >= t.of) break;
     if (blank.has(t.item) || (t.item <= (o.skipFirst ?? 0) && !answered.has(t.item) && !skipped.includes(t.item))) {
       if (!blank.has(t.item)) skipped.push(t.item);
-      await root.locator('[data-action="skip"]').tap();
-      await movedFrom(page, t.item);
+      await tapUntil(root.locator('[data-action="skip"]'), () => movedFrom(page, t.item), `«Пропустить» on task ${String(t.item)}`);
       continue;
     }
     await o.onTask?.(t.item, t.input);
     await enterMockAnswer(page, t, o.wrongAt?.includes(t.item) === true);
-    await root.locator('.ph-dock [data-action="primary"]').tap();
-    await movedFrom(page, t.item);
+    const answer = root.locator('.ph-dock [data-action="primary"]');
+    const last = blank.size === 0 && answered.size === t.of - 1;
+    if (last && o.doubleTapLast === true) {
+      // A double tap: the second tap lands on «Закончить» of the question that came up under the finger. Both clicks go in
+      // one task of the page, only microtasks between them, so the two are as close as a finger's; the pair is repeated
+      // while the guard of the new task still holds the first (no question came up; the second then finds none).
+      await expect
+        .poll(
+          () =>
+            page.evaluate(async (sel) => {
+              const el = document.querySelector(sel);
+              el?.querySelector<HTMLElement>('.ph-dock [data-action="primary"]')?.click();
+              // React draws the update of a click in a microtask: let it, and nothing else, run before the second tap.
+              for (let k = 0; k < 5; k++) await Promise.resolve();
+              const main = el?.querySelector<HTMLElement>('[role="alertdialog"] [data-action="primary"]') ?? null;
+              main?.click();
+              return main !== null;
+            }, MOCK),
+          { message: 'the last «Ответить», tapped twice' },
+        )
+        .toBe(true);
+      await expect(ask, 'the question stays open after the second tap').toBeVisible();
+      await expect(page.locator('.session [data-screen="mock-result"]')).toHaveCount(0);
+    } else {
+      await tapUntil(answer, () => movedFrom(page, t.item), `«Ответить» on task ${String(t.item)}`);
+    }
     answered.add(t.item);
     inputs.push(t.input);
     // A task skipped first: back to it through «Все задания», unless the question is up.
     const back = skipped.find((i) => !answered.has(i));
     if (back !== undefined && !(await mockOnScreen(page)).asking && (await root.getAttribute('data-item')) !== String(back)) await openTaskFromAll(page, back);
   }
-  const ask = root.getByRole('alertdialog');
   if (!(await mockOnScreen(page)).asking) {
-    await root.locator('[data-action="all"]').tap();
-    await root.locator('[data-panel="all"] [data-action="secondary"]').tap();
-    await expect(ask).toBeVisible();
+    const panel = root.locator('[data-panel="all"]');
+    await tapUntil(root.locator('[data-action="all"]'), () => panel.isVisible(), '«Все задания» opens');
+    await tapUntil(panel.locator('[data-action="secondary"]'), () => ask.isVisible(), '«Закончить» on «Все задания»');
   }
   // With tasks left, «Закончить» is the second button of the question; with every answer given, its main one.
-  await ask.locator(blank.size > 0 ? '[data-action="secondary"]' : '[data-action="primary"]').tap();
-  await expect(page.locator('.session [data-screen="mock-result"]')).toBeVisible();
+  const result = page.locator('.session [data-screen="mock-result"]');
+  await tapUntil(ask.locator(blank.size > 0 ? '[data-action="secondary"]' : '[data-action="primary"]'), () => result.isVisible(), '«Закончить» of the question');
   return inputs;
 }

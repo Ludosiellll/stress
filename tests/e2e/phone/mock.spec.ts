@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { shot } from '../fixtures';
 import { back, backUntil, expect, hide, openPhone, show, tab, test } from './fixtures';
-import { playMockByTouch } from './touch';
+import { playMockByTouch, tapUntil } from './touch';
 
 /**
  * «Как на тесте» on the phone by touch (phone spec §4.13, §5, §8, §9; plan A4, Review Focus 1 and 4; mockup frames
@@ -85,6 +85,8 @@ async function expectNoKeys(page: Page, what: string): Promise<void> {
 
 test('«Как на тесте» by touch: the start, twelve tasks — the first skipped and opened again from «Все задания», one wrong, one left —, «Закончить» from below, the result with its scale, the mistakes, home', async ({ page }) => {
   await stubWakeLock(page);
+  // The page's clock: the minute of the test under the e2e scale is the page's, not the runner's (review A4, Minor 4).
+  await page.clock.install();
   await openPhone(page);
   await tab(page, 'exercises');
   await page.locator('[data-exercise="mock"]').tap();
@@ -132,16 +134,14 @@ test('«Как на тесте» by touch: the start, twelve tasks — the first
         await expect(panel.locator('[data-action="primary"]')).toHaveText(`К заданию ${String(item)}`);
         await shots(page, 'phone-a-mock-strip', () => expectTouchable(page, panel, '«Все задания»'));
         // «Закончить» asks from below; «Вернуться» is the main one and goes back to the cells.
-        await panel.locator('[data-action="secondary"]').tap();
         const ask = mock.getByRole('alertdialog');
+        await tapUntil(panel.locator('[data-action="secondary"]'), () => ask.isVisible(), '«Закончить» on «Все задания»');
         await expect(ask.locator('h2')).toHaveText('Закончить?');
         await expect(ask.locator('p')).toHaveText(/^Без ответа осталось \d+ задани(е|я|й)\.$/u);
         await expect(ask.locator('[data-action="primary"]')).toHaveText('Вернуться');
         await shots(page, 'phone-a-mock-finish', () => expectTouchable(page, ask, 'the question «Закончить?»'));
-        await ask.locator('[data-action="primary"]').tap();
-        await expect(ask).toHaveCount(0);
-        await panel.locator('[data-action="primary"]').tap();
-        await expect(panel).toHaveCount(0);
+        await tapUntil(ask.locator('[data-action="primary"]'), async () => (await ask.count()) === 0, '«Вернуться»');
+        await tapUntil(panel.locator('[data-action="primary"]'), async () => (await panel.count()) === 0, '«К заданию»');
         await expect(mock).toHaveAttribute('data-item', String(item));
       }
     },
@@ -213,8 +213,7 @@ test('Back asks, hiding keeps the clock: «Назад» on a task asks «Пре�
   await expect(mock.locator('[data-panel="all"]')).toBeVisible();
   await back(page);
   await expect(ask).toBeVisible();
-  await ask.locator('[data-action="secondary"]').tap();
-  await expect(mock).toHaveCount(0);
+  await tapUntil(ask.locator('[data-action="secondary"]'), async () => (await mock.count()) === 0, '«Прервать»');
   await expect(page.locator('.session [data-screen="mock-result"]')).toHaveCount(0);
   expect(await wake(page)).toEqual({ requests: 1, releases: 1 });
 });
@@ -240,11 +239,13 @@ test('fifty tasks (the gallery): «Все задания» holds 5 × 10 cells o
     const small = await cells.evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().width < 44 || el.getBoundingClientRect().height < 44).length);
     expect(small, `${String(size.width)} × ${String(size.height)}: cells under 44 px`).toBe(0);
     await expectTouchable(page, panel.locator('.ph-dock'), '«Все задания», its buttons');
+    // What the learner first sees (review A4, Minor 2), then the cells scrolled to the last row.
+    await shot(page, size.width === 390 ? 'phone-a-mock-strip-50' : 'phone-a-mock-strip-50-360');
     await cells.last().scrollIntoViewIfNeeded();
     await expectTouchable(page, panel.locator('.strip-cell').last().locator('xpath=..'), 'the cells 26–50, scrolled to');
     await expect(cells.nth(0)).toHaveAttribute('data-state', 'skipped');
     await expect(panel.locator('.ph-legend li').nth(1)).toHaveText('пропущено · 1');
-    await shot(page, size.width === 390 ? 'phone-a-mock-strip-50' : 'phone-a-mock-strip-50-360');
+    if (size.width === 360) await shot(page, 'phone-a-mock-strip-50-360-scrolled');
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?e2e=1&profile=mobile&probe=gallery:mock-result-phone');
@@ -252,4 +253,50 @@ test('fifty tasks (the gallery): «Все задания» holds 5 × 10 cells o
   await expect(result.locator('.keyline')).toHaveText('27 из 50 · в прошлый раз 24');
   await expect(result.locator('.dash li').first()).toHaveText('Не задерживайся: если за полминуты решения нет — нажми „Пропустить“ и иди дальше. Вернёшься в конце.');
   await shots(page, 'phone-a-mock-result-50', () => expectTouchable(page, result.locator('.btn-row'), 'the result of fifty'));
+});
+
+test('a double tap on the last «Ответить»: the question «На все задания есть ответ» stays open; its «Закончить» then ends the test', async ({ page }) => {
+  await page.clock.install();
+  await openPhone(page);
+  await tab(page, 'exercises');
+  await page.locator('[data-exercise="mock"]').tap();
+  await page.locator('.session [data-screen="intro"] [data-action="primary"]').tap();
+  await playMockByTouch(page, { doubleTapLast: true });
+  await expect(page.locator('.session [data-screen="mock-result"] .keyline')).toHaveText('12 из 12');
+});
+
+/** A long task of the test is set in 20 / 28 on a low screen; this many characters is a long one (TaskSetPhone, LONG_TASK). */
+const LONG_TASK = 140;
+
+test('360 × 640: every typed task of the fifty (the gallery) keeps its keypad and buttons in the window; a task up to 140 characters needs no scroll of the sheet', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto('/?e2e=1&profile=mobile&probe=gallery:mock-test');
+  const mock = page.locator('.session [data-screen="mock"]');
+  await expect(mock).toHaveAttribute('data-item', '1');
+  let typed = 0;
+  for (let i = 1; i <= 50; i++) {
+    await expect(mock).toHaveAttribute('data-item', String(i));
+    const t = await mock.evaluate((el) => {
+      const sheet = el.querySelector('.ph-mock .sheet');
+      return {
+        typed: el.classList.contains('in-keypad') || el.classList.contains('in-letter'),
+        over: sheet === null ? 0 : sheet.scrollHeight - sheet.clientHeight,
+        // What the sheet says under «Задание i из n».
+        length: [...(el.querySelector('.ph-mock .sheet-main')?.children ?? [])].slice(1).reduce((n, c) => n + c.textContent.length, 0),
+      };
+    });
+    if (t.typed) {
+      typed++;
+      await expectTouchable(page, mock.locator('.ph-mock .ph-dock'), `task ${String(i)}`);
+      if (t.length <= LONG_TASK) expect(t.over, `task ${String(i)} (${String(t.length)} characters): the sheet scrolls`).toBeLessThanOrEqual(1);
+    }
+    // ↓ of an outer keyboard: to the next task without recording (it listens from the task after the screen came up).
+    if (i < 50) {
+      await expect(async () => {
+        await page.keyboard.press('ArrowDown');
+        await expect(mock).toHaveAttribute('data-item', String(i + 1), { timeout: 500 });
+      }).toPass({ timeout: 10_000 });
+    }
+  }
+  expect(typed).toBeGreaterThan(10);
 });

@@ -1,5 +1,4 @@
 import { useId, type Ref } from 'react';
-import { patternOwner } from '../../engine/types';
 import type { AnswerSpec, Prompt, TaskItem } from '../../modules/tasks/types';
 import { phoneInput } from '../../session/taskSet';
 import { MINUTE_LEFT_LINE, MOCK_LABELS, mockTimeLeft, type MockCell } from '../../session/wording/mock';
@@ -14,6 +13,7 @@ import OptionList from './OptionList';
 import PhoneField from './PhoneField';
 import Sheet from './Sheet';
 import TaskPrompt from './TaskPrompt';
+import { asksFirst } from './TaskSetPhone';
 
 type Options = Extract<Prompt, { kind: 'choice' } | { kind: 'pick2' }>;
 
@@ -50,7 +50,10 @@ export interface MockPhoneProps {
   onType: (text: string) => void;
   onCount: (n: number) => void;
   onToggle: (place: number) => void;
+  /** «Ответить» tapped. */
   onAnswer: () => void;
+  /** Enter in the field (an outer keyboard, «Готово» of the system one): answers as «Ответить», with no tap guard. */
+  onEnter: () => void;
   onSkip: () => void;
   onOpenAll: () => void;
   onCloseAll: () => void;
@@ -119,6 +122,7 @@ export default function MockPhone({
   onCount,
   onToggle,
   onAnswer,
+  onEnter,
   onSkip,
   onOpenAll,
   onCloseAll,
@@ -138,9 +142,6 @@ export default function MockPhone({
   const allId = useId();
   const askId = useId();
   const asked = question === null ? null : splitQuestion(question.text);
-  // «Логические выводы»: the question over its statements, as in a set (TaskSetPhone).
-  const askFirst =
-    (task.exercise === 'inference' || patternOwner(task.pattern) === 'inference') && task.prompt.kind === 'choice' && task.prompt.context.length > 0;
 
   return (
     <div
@@ -161,7 +162,7 @@ export default function MockPhone({
           <TimeLeft leftMs={leftMs} />
         </div>
         <div className="ph-body">
-          <Sheet className={askFirst ? 'is-task is-ask-first' : 'is-task'}>
+          <Sheet className={asksFirst(task) ? 'is-task is-ask-first' : 'is-task'}>
             <div className="sheet-main">
               <div className="ph-mock-place">
                 <h2 ref={headingRef} tabIndex={-1} className="ask">
@@ -180,7 +181,7 @@ export default function MockPhone({
         <div className="ph-dock">
           {typed ? (
             // A fresh field for each kind of input, as in a set: the system keyboard opens for a letter and closes for the keypad.
-            <PhoneField key={input} spec={task.answer} value={draft} hint={hint} disabled={off} onChange={onType} onSubmit={onAnswer} />
+            <PhoneField key={input} spec={task.answer} value={draft} hint={hint} disabled={off} onChange={onType} onSubmit={onEnter} />
           ) : (
             <p className="sheet-hint" aria-live="polite">
               {hint ?? ''}

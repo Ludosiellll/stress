@@ -48,6 +48,18 @@ describe('holdScreenOn (§4.13)', () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  it('shown again while the first request is still open: no second request, the one lock is let go at the release', async () => {
+    const { n, request, given } = nav();
+    const release = holdScreenOn(n, { native: null, doc: document });
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(request).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(given).toHaveLength(1);
+    release();
+    expect(given[0]?.release).toHaveBeenCalledTimes(1);
+  });
+
   it('a release before the lock came lets it go as soon as it comes', async () => {
     const { n, given } = nav();
     const release = holdScreenOn(n, { native: null });

@@ -67,7 +67,7 @@ const TICK_MS = 250;
  * The phone: a tap on «Дальше» this soon after the feedback of a mistake came up is the second tap of a double tap on
  * «Ответить», which stood in the same place: it does not skip the feedback (plan Review Focus 4).
  */
-const NEXT_GUARD_MS = 400;
+export const NEXT_GUARD_MS = 400;
 
 const optionsOf = (prompt: Prompt): Options | null => (prompt.kind === 'choice' || prompt.kind === 'pick2' ? prompt : null);
 
