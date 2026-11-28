@@ -51,10 +51,10 @@ import { diagnosticBlockSeed, trainingBlockSeed } from './blocks';
 import { SessionController, type DiscardOutcome, type SessionStartOptions } from './controller';
 import type { InstructionView } from './instructionView';
 import { appendPast } from './pastBlocks';
-import { buildResultHistory, exerciseOutcome, restPart } from './resultModel';
+import { buildResultHistory, exerciseOutcome, restPart, sessionOutcomes } from './resultModel';
 import { MEMORY_SPAN_INSTRUCTION, rdoSpeedNote, type LegacyCheckDone, type Step, type StepOf } from './steps';
 import { restLine } from './wording/rest';
-import { resultCard } from './wording/result';
+import { resultCard, resultTitle, verdictWord } from './wording/result';
 
 // The real function, observed: a test can make one call throw inside the commit (A-R19).
 vi.mock('./pastBlocks', async (importOriginal) => {
@@ -2069,6 +2069,49 @@ describe('SessionController — results (§7.1, §7.9, §11.4)', () => {
     const [, second] = await repo.listSessions();
     const minutes = Math.max(1, Math.round((Date.parse(second?.endedAt ?? '') - Date.parse(second?.startedAt ?? '')) / MIN));
     expect(view.title).toBe(`Готово · ${String(minutes)} ${minutes === 1 ? 'минута' : minutes < 5 ? 'минуты' : 'минут'}`);
+  });
+
+  it('the end of a continued card shows the whole day: the warm-up and the exercises played before the break (§7.9, U-R41)', async () => {
+    const repo = new MemoryRepository();
+    const clock = new Clock();
+    // Earlier the same day: a free exercise (another card) — never on this card.
+    const free = await begin({ kind: 'free', seed: 9, segments: [segment('rdo', 1)] }, { repo, clock });
+    await drive(free);
+    clock.advance(10 * MIN);
+    // The card: the warm-up (1 minute, 2 parts), «Реакция с выбором» (2 minutes, 3 parts), «Нажать или удержаться».
+    const plan: SessionPlan = {
+      kind: 'training',
+      seed: 42,
+      phase: 'base',
+      segments: [
+        { module: 'pzmr', budgetMs: MIN, purpose: 'warmup' },
+        { module: 'szmr', budgetMs: 2 * MIN, purpose: 'reaction' },
+        { module: 'gonogo', budgetMs: 1, purpose: 'attention' },
+      ],
+    };
+    const first = await begin(plan, { repo, clock, otherCard: 'logic' });
+    for (let i = 0; i < 3; i++) {
+      clock.advance(30_000);
+      await playReaction(first);
+      if (first.c.step.kind === 'rest') await first.c.continueAfterRest();
+    }
+    // The warm-up and one part of «Реакция с выбором» are stored; the window is closed. Later «Продолжить» plays the
+    // rest of the plan: what has a stored part today is not played again (§6.6).
+    expect(expectStep(first.c, 'reaction_block').module).toBe('szmr');
+    clock.advance(20 * MIN);
+    const rest = await begin({ ...plan, seed: 43, segments: [plan.segments[2] as Segment] }, { repo, clock, otherCard: 'logic' });
+    await drive(rest);
+    const { view } = expectStep(rest.c, 'done');
+    if (view.kind !== 'card') throw new Error(`expected the end of a card, got ${view.kind}`);
+    // The rows of the day in order of play, with the verdicts of the function the home uses (Review Focus 2).
+    const trainings = (await repo.listSessions()).filter((x) => x.kind === 'training');
+    const day = sessionOutcomes(await repo.listBlocks(), await repo.listSessions(), trainings.map((x) => x.id));
+    expect(day.map((o) => o.exercise)).toEqual(['szmr', 'gonogo']);
+    expect(view.view.rows).toEqual([
+      { name: 'Разминка', verdict: 'Первый результат' },
+      ...day.map((o) => ({ name: resultTitle(o), verdict: verdictWord(o.verdict) })),
+    ]);
+    expect(view.view.otherCardLine).toBe('Ещё не сделано: „Счёт и логика“ — можно в любое время.');
   });
 
   it('a diagnostic shows no result: between its parts the rest or the rule, at the end its results as in 0.3.0 (§7.10, §11.4)', async () => {

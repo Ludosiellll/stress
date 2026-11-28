@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent } from 'react';
 
-const CONTROLS = 'button, a, input, select, textarea, [role="radio"]';
+const CONTROLS = 'button, a, input, select, textarea, summary, [role="radio"]';
 
-/** The key event comes from a focused control, which handles Enter or Space itself. */
+/** The key event comes from a focused control, which handles Enter or Space itself (a <summary> opens its <details>). */
 export function fromControl(e: KeyboardEvent): boolean {
   return e.target instanceof Element && e.target.closest(CONTROLS) !== null;
 }

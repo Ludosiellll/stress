@@ -601,6 +601,19 @@ test('escape pauses and the pause menu resumes or ends the session', async ({ pa
   await expect(dayCard(page, 'reaction')).toHaveAttribute('data-state', 'started');
   await expect(dayCard(page, 'reaction').locator('[data-action]')).toHaveText(/^Продолжить/);
   await expect(dayCard(page, 'reaction').locator('li b').first()).not.toHaveText('Разминка');
+
+  // «Продолжить» plays the rest of the card; its end names the whole day, the warm-up and «Реакция с выбором» before the
+  // break included (§7.9, U-R41). The warm-up counted as 0 has no hit to rate: «Без оценки».
+  await startCard(page);
+  await playSession(page, { timeoutMs: 240_000 });
+  await screenIs(page, 'done');
+  const rows = page.locator('[data-screen="done"]').getByRole('list', { name: 'Результаты' }).getByRole('listitem');
+  await expect(rows.first()).toHaveText(/^Разминка Без оценки$/);
+  await expect(rows.nth(1)).toHaveText(/^Реакция с выбором /);
+  expect(await rows.count()).toBeGreaterThan(2);
+  await primary(page);
+  await screenIs(page, 'home');
+  await expect(dayCard(page, 'reaction')).toHaveAttribute('data-state', 'done');
 });
 
 test('in a diagnostic the second Esc is ignored and the results say «да»', async ({ page }) => {

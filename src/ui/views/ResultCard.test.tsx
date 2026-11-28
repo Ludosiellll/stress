@@ -107,6 +107,20 @@ describe('ResultCard', () => {
     expect(onContinue).not.toHaveBeenCalled();
   });
 
+  it('Enter on «Подробнее» opens it, as a browser does, and does not leave the card (fromControl)', async () => {
+    const onContinue = vi.fn();
+    const { container } = card({ onContinue });
+    await nextTask();
+    const summary = container.querySelector('summary') as HTMLElement;
+    summary.focus();
+    // The default of Enter on a focused <summary> toggles its <details>: the card must not take the key.
+    expect(fireEvent.keyDown(summary, { key: 'Enter', code: 'Enter' })).toBe(true);
+    expect(onContinue).not.toHaveBeenCalled();
+    fireEvent.click(summary);
+    expect(container.querySelector('details')?.open).toBe(true);
+    expect(onContinue).not.toHaveBeenCalled();
+  });
+
   it('the button goes on too; a held Enter on it does not press it again', () => {
     const onContinue = vi.fn();
     card({ onContinue });

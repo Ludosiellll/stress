@@ -56,7 +56,7 @@ import {
   type PastBlocks,
   type SegmentSetup,
 } from './pastBlocks';
-import { buildResultHistory, exerciseOutcome, restPart, type ExerciseOutcome, type ResultHistory, type WarmupToday } from './resultModel';
+import { buildResultHistory, exerciseOutcome, restPart, sessionOutcomes, type ExerciseOutcome, type ResultHistory, type WarmupToday } from './resultModel';
 import { blockRow, errorLogRow, logicItemRows, sessionRow, trialRows, wellbeingRow } from './rowsBuild';
 import { SaveQueue, type SaveOutcome, type Write } from './saveQueue';
 import { testFormatMetrics, type TestFormatMetrics } from './testFormat';
@@ -197,6 +197,27 @@ interface HistoryRead {
   results: Map<string, ResultEntry[]>;
   past: PastBlocks;
   levelBlocks: ReadonlyMap<ModuleId, number>;
+  dayBefore: DayBefore;
+}
+
+/**
+ * What a card of the day already holds from its sessions started earlier on the same local day (a card continued after
+ * a break, §6.6): their results, by sessionOutcomes as the home's line counts them, and their warm-up.
+ */
+interface DayBefore {
+  outcomes: ExerciseOutcome[];
+  warmup: CardWarmup | null;
+}
+
+const NOTHING_BEFORE: DayBefore = Object.freeze({ outcomes: [], warmup: null });
+
+/** The local day of a stored date; null when it cannot be read. */
+function dayOf(iso: string): string | null {
+  try {
+    return localDayIso(iso);
+  } catch {
+    return null;
+  }
 }
 
 /** RTs as summaryJson.cleanHitRts keeps them: 0.1 ms (Справочник F3). */
@@ -358,6 +379,8 @@ export class SessionController {
   private warmup: CardWarmup | null = null;
   /** Today's warm-up still to go to the result of the next exercise (§7.6, flag 7 §7.7). */
   private warmupFor: WarmupToday | null = null;
+  /** The same card's sessions earlier today (none without the history read at start, Р18). */
+  private dayBefore: DayBefore;
   /** The strategy lesson (F13) was shown in this session: never again, even if its card block was not stored. */
   private lessonShown = false;
   /** The instruction the lesson on screen comes before. */
@@ -423,6 +446,7 @@ export class SessionController {
     this.ratings = ratings;
     this.earlierDiagnostics = earlierDiagnostics;
     this.results = read?.results ?? null;
+    this.dayBefore = read?.dayBefore ?? NOTHING_BEFORE;
     this.past = read?.past ?? null;
     this.levelBlocks = read?.levelBlocks ?? null;
     this.otherCard = o.otherCard ?? null;
@@ -444,7 +468,7 @@ export class SessionController {
       o.repo.getModuleStates(),
       o.repo.getRatings(),
       diagnostic ? SessionController.readOrLog(o.repo, o.now, 'earlier diagnostics', () => SessionController.earlierDiagnostics(o.repo)) : [],
-      diagnostic ? null : SessionController.readOrLog(o.repo, o.now, 'block history', () => SessionController.blockHistory(o.repo)),
+      diagnostic ? null : SessionController.readOrLog(o.repo, o.now, 'block history', () => SessionController.blockHistory(o.repo, o.plan.kind, o.now())),
     ]);
     const c = new SessionController(o, scale, states, ratings, earlier, read);
     if (diagnostic || read !== null || (await c.readLevelFloors())) await c.open();
@@ -459,9 +483,10 @@ export class SessionController {
   async retryHistory(): Promise<void> {
     this.take('history_error');
     await this.exclusive(async () => {
-      const read = await SessionController.readOrLog(this.repo, this.now, 'block history', () => SessionController.blockHistory(this.repo));
+      const read = await SessionController.readOrLog(this.repo, this.now, 'block history', () => SessionController.blockHistory(this.repo, this.plan.kind, this.now()));
       if (read !== null) {
         this.results = read.results;
+        this.dayBefore = read.dayBefore;
         this.past = read.past;
         this.levelBlocks = read.levelBlocks;
       } else if (!(await this.readLevelFloors())) {
@@ -524,7 +549,7 @@ export class SessionController {
    * It gives the past results (buildResultHistory) and the past blocks, as the commit of a block appends them (T-R19),
    * and the level-moving blocks of each module (T-R38).
    */
-  private static async blockHistory(repo: Repository): Promise<HistoryRead> {
+  private static async blockHistory(repo: Repository, kind: SessionPlan['kind'], now: Date): Promise<HistoryRead> {
     const [blocks, sessions] = await Promise.all([repo.listBlocks(), repo.listSessions()]);
     const past = pastBlocks([], sessions);
     const levelBlocks = new Map<ModuleId, number>();
@@ -534,7 +559,25 @@ export class SessionController {
       appendPast(past, row, kind);
       if (isCountedSession(kind) && movesLevel(row.flags) && isModuleId(row.module)) levelBlocks.set(row.module, (levelBlocks.get(row.module) ?? 0) + 1);
     }
-    return { results: ownResults(buildResultHistory(blocks, sessions)), past, levelBlocks };
+    return { results: ownResults(buildResultHistory(blocks, sessions)), past, levelBlocks, dayBefore: SessionController.dayBefore(blocks, sessions, past, kind, now) };
+  }
+
+  /**
+   * The sessions of the same card started earlier on this local day (§7.9: the end of a continued card names the whole
+   * day, as the home's line does): their results by sessionOutcomes, the function the home uses, in order of play, and
+   * the warm-up played in them — dayForm of today's warm-ups on the band of the first one. Nothing for a session of no
+   * card, or on a day without such sessions.
+   */
+  private static dayBefore(blocks: readonly BlockRow[], sessions: readonly SessionRow[], past: PastBlocks, kind: SessionPlan['kind'], now: Date): DayBefore {
+    const today = Number.isNaN(now.getTime()) ? null : localDayIso(now.toISOString());
+    if (partOf(kind) === null || today === null) return NOTHING_BEFORE;
+    const ids = new Set(sessions.filter((x) => x.kind === kind && dayOf(x.startedAt) === today).map((x) => x.id));
+    if (ids.size === 0) return NOTHING_BEFORE;
+    const warmup = blocks.find((b) => ids.has(b.sessionId) && b.flags.includes('warmup'));
+    return {
+      outcomes: sessionOutcomes(blocks, sessions, [...ids]),
+      warmup: warmup === undefined ? null : warmupToday(warmupDays(past), today, bandIndex(reactionModules.pzmr, warmup.lBefore), true),
+    };
   }
 
   get step(): Step {
@@ -1185,7 +1228,10 @@ export class SessionController {
     if (part === null) return { kind: 'none' };
     const startedAt = this.session?.startedAt ?? this.now().toISOString();
     const endedAt = this.endedAt ?? this.now().toISOString();
-    const model = cardDone({ part, outcomes: this.outcomes, warmup: this.warmup, startedAt, endedAt, otherCard: this.otherCard });
+    // A continued card names the whole day (§7.9): the results and the warm-up of its earlier sessions first.
+    const outcomes = [...this.dayBefore.outcomes, ...this.outcomes];
+    const warmup = this.warmup ?? this.dayBefore.warmup;
+    const model = cardDone({ part, outcomes, warmup, startedAt, endedAt, otherCard: this.otherCard });
     return { kind: 'card', view: cardDoneView(model) };
   }
 
