@@ -16,7 +16,6 @@ import {
   testFormatRuns,
   testFormatRunsAt,
   warmupDays,
-  withBlock,
   type SegmentSetup,
 } from './pastBlocks';
 import type { TestFormatMetrics } from './testFormat';
@@ -56,17 +55,6 @@ describe('pastBlocks', () => {
     const rows: BlockRow[] = [block('a', 't', '2026-10-10T09:01:00')];
     appendPast(pastBlocks(rows, sessions), block('c', 't', '2026-10-15T09:01:00'), 'training');
     expect(rows).toHaveLength(1);
-  });
-
-  it('withBlock: the history with a block about to be stored, the history itself unchanged (T-R50)', () => {
-    const a = block('a', 't', '2026-10-10T09:01:00');
-    const past = pastBlocks([a], sessions);
-    const c = block('c', 'now', '2026-10-15T09:01:00');
-    const next = withBlock(past, c, 'free');
-    expect(next.blocks).toEqual([a, c]);
-    expect(next.kinds.get('now')).toBe('free');
-    expect(past.blocks).toEqual([a]);
-    expect(past.kinds.has('now')).toBe(false);
   });
 });
 

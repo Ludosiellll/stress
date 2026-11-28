@@ -70,7 +70,7 @@ function soundAt(b: number): AudioStressorParams | null {
 /** ПЗМР: simple reaction to a red circle with one key. */
 export const pzmr: ReactionModule<PzmrParams> = {
   id: 'pzmr',
-  title: 'ПЗМР',
+  title: 'Простая реакция',
   lNorm: L_NORM.pzmr,
   blockSize: BLOCK_SIZE,
   bands: BANDS,

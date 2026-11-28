@@ -262,7 +262,7 @@ describe('Progress after the load bands (F3, spec §3.1.6)', () => {
       for (const [id, h] of [['a', 100], ['b', 50], ['c', 10]] as const) await segment(repo, id, h);
       await renderProgress(repo);
       const shown = screen.getByText(/после смены клавиш/);
-      expect(shown.textContent).toBe('Сложная реакция (СЗМР) — после смены клавиш: точность −6\u00a0%, время +35\u00a0мс в первом блоке');
+      expect(shown.textContent).toBe('Реакция с выбором — после смены клавиш: точность −6\u00a0%, время +35\u00a0мс в первом блоке');
       expect(shown.closest('section')?.getAttribute('aria-labelledby')).toBe('levels-title');
     });
 
@@ -290,7 +290,7 @@ describe('Progress with an unreliable measurement', () => {
     expect([...card.querySelectorAll('circle > title')].map((t) => t.textContent)).toEqual(['№1: 320', '№2: 300 (замер ненадёжен)']);
     expect(within(card).getByText('Замер ненадёжен (пропуски кадров): №2')).toBeTruthy();
     expect(within(chartOf('СЗМР, медиана, мс')).queryByText(/Замер ненадёжен/)).toBeNull();
-    expect(screen.getByText('В последней диагностике замер ненадёжен: ПЗМР. Индекс учитывает эти значения.')).toBeTruthy();
+    expect(screen.getByText('В последней диагностике замер ненадёжен: Простая реакция. Индекс учитывает эти значения.')).toBeTruthy();
   });
 });
 
@@ -366,8 +366,8 @@ describe('Progress edge cases', () => {
     expect(rows).toHaveLength(11);
     const cells = (r: HTMLElement): string[] => within(r).getAllByRole('cell').map((c) => c.textContent);
     // A number never breaks from its unit (A-R22).
-    expect(cells(rows[0] as HTMLElement)).toEqual(['ПЗМР', '1 — начальная (ур. 3,5; формат теста — 8)', '262\u00a0мс / 262\u00a0мс', 'средний', 'ур. 4 (+0,5)']);
-    expect(cells(rows[1] as HTMLElement)).toEqual(['Сложная реакция (СЗМР)', '—', 'ещё не тренировался', '—', '—']);
+    expect(cells(rows[0] as HTMLElement)).toEqual(['Простая реакция', '1 — начальная (ур. 3,5; формат теста — 8)', '262\u00a0мс / 262\u00a0мс', 'средний', 'ур. 4 (+0,5)']);
+    expect(cells(rows[1] as HTMLElement)).toEqual(['Реакция с выбором', '—', 'ещё не тренировался', '—', '—']);
     // Only the number column is right-aligned; «Ориентир» and «Цель» are text (A-R12).
     const first = within(rows[0] as HTMLElement).getAllByRole('cell');
     expect(first.map((c) => c.classList.contains('num'))).toEqual([false, false, true, false, false]);
@@ -442,20 +442,20 @@ describe('Progress edge cases', () => {
     const at = headings.indexOf('Прогоны в формате теста');
     expect(at).toBeGreaterThan(headings.indexOf('Форма дня'));
     expect(at).toBeLessThan(headings.indexOf('Контрольные диагностики'));
-    expect(headings.slice(at + 1, at + 7)).toEqual(['ПЗМР: среднее, мс', 'ПЗМР: SD, мс', 'СЗМР: среднее, мс', 'СЗМР: SD, мс', 'РДО: отклонение, мс', 'РДО: SD, мс']);
-    const mean = chartOf('ПЗМР: среднее, мс');
+    expect(headings.slice(at + 1, at + 7)).toEqual(['Простая реакция: среднее, мс', 'Простая реакция: SD, мс', 'Реакция с выбором: среднее, мс', 'Реакция с выбором: SD, мс', 'Поймай момент: отклонение, мс', 'Поймай момент: SD, мс']);
+    const mean = chartOf('Простая реакция: среднее, мс');
     expect(within(mean).getByText('меньше — лучше')).toBeTruthy();
     expect([...mean.querySelectorAll('circle > title')].map((t) => t.textContent)).toEqual([expect.stringMatching(/: 262$/), expect.stringMatching(/: 250$/)]);
     // A run without an SD is a gap.
-    expect(chartOf('ПЗМР: SD, мс').querySelectorAll('circle')).toHaveLength(1);
+    expect(chartOf('Простая реакция: SD, мс').querySelectorAll('circle')).toHaveLength(1);
 
     const table = screen.getByRole('table', { name: 'Лучшие результаты' });
     expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Формат', 'Среднее', 'SD', 'Ошибки', 'Фальстарты', 'Прогонов']);
     const rows = within(table).getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent));
     expect(rows).toEqual([
-      ['ПЗМР', '250\u00a0мс', '31\u00a0мс', '0', '0', '2'],
-      ['СЗМР', '401\u00a0мс', '55\u00a0мс', '2', '0', '1'],
-      ['РДО', '18\u00a0мс', '22\u00a0мс', '4', '0', '1'],
+      ['Простая реакция', '250\u00a0мс', '31\u00a0мс', '0', '0', '2'],
+      ['Реакция с выбором', '401\u00a0мс', '55\u00a0мс', '2', '0', '1'],
+      ['Поймай момент', '18\u00a0мс', '22\u00a0мс', '4', '0', '1'],
     ]);
     expect(table.nextElementSibling?.textContent).toBe('У РДО в колонке «Среднее» — среднее отклонение от отметки.');
   });
@@ -491,16 +491,16 @@ describe('Progress edge cases', () => {
       const t = new Date(Date.now() - d * 86_400_000);
       return `${String(t.getDate()).padStart(2, '0')}.${String(t.getMonth() + 1).padStart(2, '0')}`;
     };
-    for (const title of ['ПЗМР: среднее, мс', 'ПЗМР: SD, мс']) {
+    for (const title of ['Простая реакция: среднее, мс', 'Простая реакция: SD, мс']) {
       expect(within(chartOf(title)).getByText(`Замер ненадёжен (пропуски кадров): ${dm(1)}`)).toBeTruthy();
     }
-    expect(within(chartOf('СЗМР: среднее, мс')).getByText(`Замер ненадёжен (пропуски кадров): ${dm(2)}`)).toBeTruthy();
+    expect(within(chartOf('Реакция с выбором: среднее, мс')).getByText(`Замер ненадёжен (пропуски кадров): ${dm(2)}`)).toBeTruthy();
     const table = screen.getByRole('table', { name: 'Лучшие результаты' });
     const rows = within(table).getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent));
     // The best of ПЗМР is the run without dropped frames; СЗМР has none, but its run is counted.
     expect(rows).toEqual([
-      ['ПЗМР', '262\u00a0мс', '30\u00a0мс', '1', '0', '2'],
-      ['СЗМР', '—', '—', '—', '—', '1'],
+      ['Простая реакция', '262\u00a0мс', '30\u00a0мс', '1', '0', '2'],
+      ['Реакция с выбором', '—', '—', '—', '—', '1'],
     ]);
     expect(table.nextElementSibling?.textContent).toBe('Прогоны с пропусками кадров не входят в лучший результат.');
   });
@@ -528,7 +528,7 @@ describe('Progress edge cases', () => {
     const szmrRow = within(table).getAllByRole('row')[2] as HTMLElement;
     // Only band 2: neither the 380 of the old rows nor the 400 of band 1 is its best.
     expect(within(szmrRow).getAllByRole('cell').map((c) => c.textContent).slice(0, 3)).toEqual([
-      'Сложная реакция (СЗМР)',
+      'Реакция с выбором',
       '3 — формат теста (ур. 9,5; формат теста — 8)',
       '455\u00a0мс / 455\u00a0мс',
     ]);
@@ -646,11 +646,11 @@ describe('Progress: noise band and trend (F7)', () => {
       await repo.addBlock(block(`w${String(d)}`, `s${String(d)}`, day(d), { flags: ['warmup'], summaryJson: JSON.stringify({ cleanHitRts: [mean] }) }), [], []);
     }
     await renderProgress(repo);
-    for (const title of ['СЗМР: среднее, мс', 'Разминка ПЗМР: медиана по дням, мс']) {
+    for (const title of ['Реакция с выбором: среднее, мс', 'Разминка ПЗМР: медиана по дням, мс']) {
       const card = chartOf(title);
       expect(card.querySelector('p.chart-trend')?.textContent).toMatch(/^Тренд: −\d+\u00a0мс за 3 недели — /);
       expect(card.querySelectorAll('polygon.chart-band')).toHaveLength(1);
     }
-    expect(chartOf('СЗМР: SD, мс').querySelector('p.chart-trend')?.textContent).toBe('Тренд: 0\u00a0мс за 3 недели — в пределах шума (шум ±0\u00a0мс)');
+    expect(chartOf('Реакция с выбором: SD, мс').querySelector('p.chart-trend')?.textContent).toBe('Тренд: 0\u00a0мс за 3 недели — в пределах шума (шум ±0\u00a0мс)');
   });
 });

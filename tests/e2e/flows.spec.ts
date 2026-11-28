@@ -134,7 +134,7 @@ async function reactionListening(page: Page): Promise<void> {
   await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => { requestAnimationFrame(() => { r(); }); })));
 }
 
-test('full training session at scale 0.02: one result per exercise, none for the warm-up, wellbeing, the end of the card; Home then shows the card done', async ({ page }) => {
+test('full training session at scale 0.02: one result per exercise, none for the warm-up, the end of the card right after the last result; Home then shows the card done', async ({ page }) => {
   await openApp(page, E2E_URL);
   // The first day is a check day: the check is put off, the card is a training (§6.5).
   await startTraining(page);
@@ -146,8 +146,8 @@ test('full training session at scale 0.02: one result per exercise, none for the
       await collectRules(page, rules)(kind);
     },
   });
-  expect(screens).toContain('wellbeing');
-  expect(screens.indexOf('wellbeing')).toBeLessThan(screens.lastIndexOf('done'));
+  // No wellbeing form (§10.6): the end of the card comes right after the last result.
+  expect(screens.filter((k) => k !== 'none').slice(-2)).toEqual(['result', 'done']);
   // Number series left the card «Реакция и внимание» (§6.3): a training has no series screen.
   expect(screens).not.toContain('series');
   // The first day's plan («База», no history): the ПЗМР warm-up, СЗМР and Go/No-Go, Память as the short one; no finisher.
@@ -323,7 +323,6 @@ test('free «Поймай момент» twice: the second result compares with 
   for (let session = 0; session < 2; session++) {
     await startExercise(page, 'rdo');
     const screens = await playSession(page, { onScreen: checkResults(page, results) });
-    expect(screens).not.toContain('wellbeing');
     // A free exercise has no end screen: «Готово» on its result returns to «Упражнения» (§7.9).
     expect(screens).not.toContain('done');
     expect(screens.at(-1)).toBe('exercises');

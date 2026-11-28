@@ -121,7 +121,7 @@ const runSwitches = (n: number): number => Math.floor((n - 1) / RUN_LENGTH);
 /** Переключение правил: answer a figure by the rule written above it; the rule can change from trial to trial. */
 export const taskswitch: ReactionModule<TaskSwitchParams> = {
   id: 'taskswitch',
-  title: 'Переключение правил',
+  title: 'Смена правил',
   lNorm: L_NORM.taskswitch,
   blockSize: BLOCK_SIZE,
   bands: BANDS,

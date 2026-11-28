@@ -169,7 +169,7 @@ describe('loadProgressModel', () => {
     expect(model.assessment.map((a) => a.module)).toEqual([...MODULE_IDS]);
     expect(model.assessment[0]).toEqual({
       module: 'pzmr',
-      title: 'ПЗМР',
+      title: 'Простая реакция',
       step: '1 — начальная (ур. 3,5; формат теста — 8)',
       lastBest: '262 мс / 262 мс',
       norm: 'средний',
@@ -477,7 +477,7 @@ describe('the main variant of a band module (Р29, T-R7)', () => {
     await rebuildCaches(repo);
     const model = await loadProgressModel(repo, now);
     // Band 2 has the latest block (the later warm-up is a variant of its own): its last and best, not 250 or 200.
-    expect(model.assessment[0]).toMatchObject({ module: 'pzmr', title: 'ПЗМР', lastBest: '240 мс / 240 мс' });
+    expect(model.assessment[0]).toMatchObject({ module: 'pzmr', title: 'Простая реакция', lastBest: '240 мс / 240 мс' });
   });
 });
 
@@ -599,7 +599,7 @@ describe('the test-format runs (F4)', () => {
     expect((await loadProgressModel(repo, new Date(2026, 9, 16))).testFormats).toEqual([
       {
         format: 'pzmr',
-        name: 'ПЗМР',
+        name: 'Простая реакция',
         mean: [{ x: '01.10', y: 260.4 }, { x: '15.10', y: 250 }],
         sd: [{ x: '01.10', y: 30 }, { x: '15.10', y: null }],
         trends: { mean: SHORT, sd: SHORT },
@@ -609,7 +609,7 @@ describe('the test-format runs (F4)', () => {
       },
       {
         format: 'rdo',
-        name: 'РДО',
+        name: 'Поймай момент',
         mean: [{ x: '08.10', y: 18 }],
         sd: [{ x: '08.10', y: 25 }],
         trends: { mean: SHORT, sd: SHORT },

@@ -26,6 +26,12 @@ function nameOf(s: Stimulus): string {
   return `${color} ${shape}${s.mark === true ? ' с белой точкой' : ''}`;
 }
 
+describe('gonogo.title', () => {
+  it('the plain name (§7.13)', () => {
+    expect(gonogo.title).toBe('Нажать или удержаться');
+  });
+});
+
 describe('gonogo.params', () => {
   it.each([
     [0, 500, 2500, 0.2, 'green_circle'],

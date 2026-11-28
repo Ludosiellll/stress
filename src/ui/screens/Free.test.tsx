@@ -38,7 +38,7 @@ describe('Free', () => {
     await renderFree();
     const list = screen.getByRole('list', { name: 'Модули' });
     expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual(MODULE_IDS.map((m) => moduleTitles[m]));
-    expect(within(list).getByRole('button', { name: 'Струп' })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: 'Цвет и слово' })).toBeTruthy();
     expect(document.activeElement).toBe(document.body);
   });
 

@@ -8,6 +8,12 @@ const levelPair = fc
   .filter(([a, b]) => a !== b)
   .map(([a, b]): [number, number] => (a < b ? [a, b] : [b, a]));
 
+describe('rdo.title', () => {
+  it('the plain name (§7.13)', () => {
+    expect(rdo.title).toBe('Поймай момент');
+  });
+});
+
 describe('rdo.params', () => {
   it('the tolerance is the level (F14): 60 / 44 / 32 / 24 / 17 ms at L 0 / 5 / 10 / 15 / 20', () => {
     expect([0, 5, 10, 15, 20].map((L) => rdo.params(L).toleranceMs)).toEqual([60, 44, 32, 24, 17]);

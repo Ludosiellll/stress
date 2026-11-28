@@ -8,6 +8,12 @@ const levelPair = fc
   .filter(([a, b]) => a !== b)
   .map(([a, b]): [number, number] => (a < b ? [a, b] : [b, a]));
 
+describe('pzmr.title', () => {
+  it('the plain name (§7.13)', () => {
+    expect(pzmr.title).toBe('Простая реакция');
+  });
+});
+
 describe('pzmr.params', () => {
   it.each([
     [0, 1000],

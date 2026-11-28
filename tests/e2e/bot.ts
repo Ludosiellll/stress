@@ -115,7 +115,7 @@ export type Screen = ScreenId | 'none' | 'unknown';
  * Screens the driver acts on; it waits through the others (`checking`, `loading`, `reaction`). A `notice` is acted on
  * only for a diagnostic replay (`data-reason` `timing` or `restart`).
  */
-const ACTIONABLE: readonly Screen[] = ['warn', 'instruction', 'rest', 'table', 'series', 'memory', 'lesson', 'result', 'fatigue', 'notice', 'wellbeing', 'done'];
+const ACTIONABLE: readonly Screen[] = ['warn', 'instruction', 'rest', 'table', 'series', 'memory', 'lesson', 'result', 'fatigue', 'notice', 'done'];
 /** Notices a perfect player still meets: a diagnostic block replayed after dropped frames or restarted by the first Esc. */
 const PASSED_NOTICES: readonly string[] = ['timing', 'restart'];
 /** The sections a session returns to: a free session ends on one of them, without an end screen (§7.9). */
@@ -398,13 +398,6 @@ export async function pageDate(page: Page, days: number): Promise<string> {
   }, days);
 }
 
-export async function fillWellbeing(page: Page): Promise<void> {
-  await page.getByRole('spinbutton', { name: 'Сон прошлой ночью, часов' }).fill('7.5');
-  await page.getByRole('radio', { name: 'Нет', exact: true }).check();
-  await page.getByRole('radio', { name: '4', exact: true }).check();
-  await act(page, 'primary');
-}
-
 export interface PlayOptions {
   /** Called once per screen before the bot acts on it (screenshots, checks). */
   onScreen?: (kind: Screen) => Promise<void>;
@@ -413,8 +406,6 @@ export interface PlayOptions {
    * the «Готово» of its last result, once a session screen was seen.
    */
   stopAt?: Screen;
-  /** Wellbeing answers (default) or «Пропустить». */
-  wellbeing?: 'fill' | 'skip';
   timeoutMs?: number;
 }
 
@@ -470,10 +461,6 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
         break;
       case 'fatigue':
         await act(page, 'secondary');
-        break;
-      case 'wellbeing':
-        if (o.wellbeing === 'skip') await act(page, 'secondary');
-        else await fillWellbeing(page);
         break;
       case 'done':
         return seen;

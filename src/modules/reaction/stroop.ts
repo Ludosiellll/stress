@@ -102,7 +102,7 @@ const pairs = (layout: LayoutId, p: StroopParams): string[] =>
  */
 export const stroop: ReactionModule<StroopParams> = {
   id: 'stroop',
-  title: 'Струп',
+  title: 'Цвет и слово',
   lNorm: L_NORM.stroop,
   blockSize: BLOCK_SIZE,
   bands: BANDS,

@@ -36,7 +36,7 @@ describe('taskswitch catalogue', () => {
 
   it('title, block size (W2-R5), L_norm, two keys, stability threshold', () => {
     expect(taskswitch.id).toBe('taskswitch');
-    expect(taskswitch.title).toBe('Переключение правил');
+    expect(taskswitch.title).toBe('Смена правил');
     expect(taskswitch.blockSize).toBe(20);
     expect(taskswitch.lNorm).toBe(8);
     expect(taskswitch.cvMax).toBe(0.225);

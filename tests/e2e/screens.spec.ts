@@ -608,7 +608,7 @@ test('screens: «Сегодня» — the first day, the taper, a training day, 
   await shot(page, 'home-all-done');
 });
 
-test('screens: a training session with pause, result cards, wellbeing and the end of the card; schulte', async ({ page }) => {
+test('screens: a training session with pause, result cards and the end of the card; schulte', async ({ page }) => {
   await openApp(page, E2E_URL);
   await startTraining(page);
   await playSession(page, { stopAt: 'instruction' });
@@ -622,8 +622,15 @@ test('screens: a training session with pause, result cards, wellbeing and the en
   // look comes with task U5a), «Подробнее» folded and open, in both windows of §9.7.
   let resultShot = false;
   await playSession(page, {
-    stopAt: 'wellbeing',
     onScreen: async (kind) => {
+      if (kind === 'done') {
+        await shot(page, 'card-done-device');
+        await page.setViewportSize({ width: 1280, height: 720 });
+        await shot(page, 'card-done-device-720');
+        await expect(page.locator('[data-screen="done"] [data-action="primary"]')).toBeInViewport({ ratio: 1 });
+        await page.setViewportSize({ width: 1280, height: 800 });
+        return;
+      }
       if (kind !== 'result' || resultShot) return;
       resultShot = true;
       const card = page.locator('[data-screen="result"]');
@@ -642,17 +649,6 @@ test('screens: a training session with pause, result cards, wellbeing and the en
     },
   });
   expect(resultShot).toBe(true);
-  await shot(page, 'wellbeing');
-  await playSession(page, {
-    onScreen: async (kind) => {
-      if (kind !== 'done') return;
-      await shot(page, 'card-done-device');
-      await page.setViewportSize({ width: 1280, height: 720 });
-      await shot(page, 'card-done-device-720');
-      await expect(page.locator('[data-screen="done"] [data-action="primary"]')).toBeInViewport({ ratio: 1 });
-      await page.setViewportSize({ width: 1280, height: 800 });
-    },
-  });
   await screenIs(page, 'done');
   await expect(page.getByRole('heading', { level: 2 })).toHaveText(/^Готово · \d+ минут[аы]?$/);
   await primary(page);
@@ -685,7 +681,7 @@ test('screens: a training session with pause, result cards, wellbeing and the en
   expect(grids[0]).toBe(5);
   const n = String(Math.max(...grids));
   await goTo(page, 'results');
-  const schulte = page.getByRole('table', { name: 'Оценка по модулям' }).getByRole('row', { name: new RegExp(`^Таблицы Шульте — ${n}×${n} `) });
+  const schulte = page.getByRole('table', { name: 'Оценка по модулям' }).getByRole('row', { name: new RegExp(`^Поиск чисел — ${n}×${n} `) });
   await expect(schulte.getByRole('cell').filter({ hasText: /^\d+,\d\sс \/ \d+,\d\sс$/ })).toHaveCount(1);
   // Trained and untrained modules side by side: the right-aligned column («282 мс / 282 мс», «ещё не
   // тренировался») keeps each cell on one line.

@@ -7,7 +7,6 @@ import {
   signalsText,
   testFormatBest,
   testFormatInstruction,
-  testFormatLines,
   testFormatMetrics,
   type TestFormatMetrics,
 } from './testFormat';
@@ -21,8 +20,6 @@ const hit = (rtMs: number, over: Partial<TrialResult> = {}): TrialResult => resu
 /** An РДО trial answered with the right key `errorMs` from the target. */
 const timed = (outcome: Outcome, errorMs: number | null): TrialResult =>
   result(outcome, { kind: 'timed', errorMs, rtMs: errorMs === null ? null : 3000 + errorMs });
-
-const METRICS: TestFormatMetrics = { mean: 352.4, sd: 57, errors: 2, falseStarts: 0, thirds: [350, 352, 355] };
 
 describe('testFormatMetrics', () => {
   it('СЗМР: the mean and the trimmed SD of the clean hits; wrong keys, misses and late answers are errors; thirds of the trials', () => {
@@ -117,46 +114,6 @@ describe('testFormatBest', () => {
   });
 });
 
-describe('testFormatLines', () => {
-  it('each metric against the personal best; a strictly better one is a new best', () => {
-    expect(testFormatLines('szmr', METRICS, { mean: 341, sd: 58, errors: 1, falseStarts: 0 })).toEqual([
-      'Среднее 352 мс (лучшее 341) · SD 57 мс (лучшее 58) · ошибки 2 (лучшее 1) · фальстарты 0 (лучшее 0)',
-      'Новый лучший результат: SD',
-    ]);
-    expect(testFormatLines('pzmr', { ...METRICS, mean: 240.4, errors: 0 }, { mean: 241, sd: 58, errors: 1, falseStarts: 1 })[1]).toBe(
-      'Новый лучший результат: среднее, SD, ошибки, фальстарты',
-    );
-    // Compared as shown: 340,6 shows as 341, no better than 341.
-    expect(testFormatLines('szmr', { ...METRICS, mean: 340.6, sd: 58 }, { mean: 341, sd: 58, errors: 2, falseStarts: 0 })).toEqual([
-      'Среднее 341 мс (лучшее 341) · SD 58 мс (лучшее 58) · ошибки 2 (лучшее 2) · фальстарты 0 (лучшее 0)',
-    ]);
-  });
-
-  it('without earlier runs of the format: nothing to compare with', () => {
-    expect(testFormatLines('szmr', METRICS, null)).toEqual([
-      'Среднее 352 мс · SD 57 мс · ошибки 2 · фальстарты 0',
-      'Первый прогон в этом формате: сравнивать пока не с чем.',
-    ]);
-  });
-
-  it('РДО names the deviation', () => {
-    const lines = testFormatLines('rdo', { ...METRICS, mean: 14.6 }, { mean: 18, sd: 50, errors: 2, falseStarts: 0 });
-    expect(lines[0]?.startsWith('Отклонение 15 мс (лучшее 18) · SD 57 мс')).toBe(true);
-    expect(lines[1]).toBe('Новый лучший результат: отклонение');
-    expect(testFormatLines('rdo', { ...METRICS, mean: 18 }, { mean: 15, sd: 57, errors: 2, falseStarts: 0 })[0]).toMatch(/^Отклонение 18 мс \(лучшее 15\)/);
-  });
-
-  it('a metric without a value is a dash and never a new best', () => {
-    const none: TestFormatMetrics = { mean: null, sd: null, errors: 5, falseStarts: 0, thirds: [null, null, null] };
-    expect(testFormatLines('pzmr', none, { mean: 250, sd: null, errors: 1, falseStarts: 0 })).toEqual([
-      'Среднее — (лучшее 250) · SD — (лучшее —) · ошибки 5 (лучшее 1) · фальстарты 0 (лучшее 0)',
-    ]);
-    expect(testFormatLines('pzmr', METRICS, { mean: null, sd: null, errors: 2, falseStarts: 0 })).toEqual([
-      'Среднее 352 мс (лучшее —) · SD 57 мс (лучшее —) · ошибки 2 (лучшее 2) · фальстарты 0 (лучшее 0)',
-    ]);
-  });
-});
-
 describe('testFormatInstruction', () => {
   it('opens the instruction of the run', () => {
     expect(testFormatInstruction(70)).toBe(
@@ -169,8 +126,8 @@ describe('testFormatInstruction', () => {
     expect(testFormatInstruction(3).startsWith('Прогон в формате теста: 3 сигнала подряд,')).toBe(true);
   });
 
-  it('the short names of the formats', () => {
-    expect(TEST_FORMAT_NAMES).toEqual({ pzmr: 'ПЗМР', szmr: 'СЗМР', gonogo: 'Go/No-Go', rdo: 'РДО' });
+  it('the names of the formats are the plain names of their exercises (§7.13)', () => {
+    expect(TEST_FORMAT_NAMES).toEqual({ pzmr: 'Простая реакция', szmr: 'Реакция с выбором', gonogo: 'Нажать или удержаться', rdo: 'Поймай момент' });
   });
 });
 

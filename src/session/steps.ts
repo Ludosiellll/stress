@@ -88,7 +88,6 @@ export type Step =
    * window floor (T-R78): nothing is stored yet; retryHistory() reads again and starts the session.
    */
   | { kind: 'history_error' }
-  | { kind: 'wellbeing' }
   | { kind: 'done'; sessionId: string; view: DoneView };
 
 /**
@@ -135,7 +134,7 @@ export interface DiagnosticComparison {
 /**
  * Which writes failed (Ruling R32): `block` — the block itself (skipping drops it as if it was never played);
  * `block_cache` — only the cached level/ratings after the block was stored (rebuilt at the next start);
- * `session_start` — the session row; `session_end` — the session end (and wellbeing / diagnostic results).
+ * `session_start` — the session row; `session_end` — the session end (and a diagnostic's results).
  */
 export type SaveErrorWhat = 'block' | 'block_cache' | 'session_start' | 'session_end';
 

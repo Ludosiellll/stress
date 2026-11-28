@@ -21,7 +21,6 @@ const SPEC_8_14 = [
   'result',
   'mistakes',
   'done',
-  'wellbeing',
   'reaction',
   'table',
   'memory',

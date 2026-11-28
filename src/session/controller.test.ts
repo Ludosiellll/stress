@@ -3,7 +3,7 @@ import { MemoryRepository } from '../data/memoryRepository';
 import type { Repository } from '../data/repository';
 import { rebuildCaches } from '../data/export';
 import { block, item, session } from '../data/repository.contract';
-import type { BlockRow, WellbeingRow } from '../data/rows';
+import type { BlockRow } from '../data/rows';
 import { nextLevel } from '../engine/adaptive';
 import { FINISHER_AUDIO } from '../engine/audio/stressors';
 import { deriveModuleStates, deriveRatings, defaultModuleState } from '../engine/derive';
@@ -150,7 +150,6 @@ interface DriveOptions {
   blockMs?: number;
   respond?: Respond;
   stopOnFatigue?: boolean;
-  wellbeing?: Omit<WellbeingRow, 'id' | 'date'> | null;
 }
 
 /** Plays the whole session with a perfect player; returns the labels of every step seen. */
@@ -191,9 +190,6 @@ async function drive(h: Harness, o: DriveOptions = {}): Promise<string[]> {
         break;
       case 'fatigue_prompt':
         await h.c.answerFatigue(o.stopOnFatigue ?? true);
-        break;
-      case 'wellbeing':
-        await h.c.submitWellbeing(o.wellbeing ?? null);
         break;
       case 'save_error':
         throw new Error(`unexpected save error: ${s.message}`);
@@ -379,7 +375,6 @@ describe('SessionController — flow', () => {
       'instruction:memory',
       'memory_block',
       'result:memory',
-      'wellbeing',
       'done:card',
     ]);
     const [session] = await repo.listSessions();
@@ -578,7 +573,7 @@ describe('SessionController — flow', () => {
     ]);
     expect(trained.filter((s) => s.startsWith('rest'))).toEqual([]);
     expect(trained.filter((s) => s.startsWith('result'))).toEqual(['result:gorbov', 'result:schulte']);
-    expect(trained.slice(-2)).toEqual(['wellbeing', 'done:card']);
+    expect(trained.slice(-2)).toEqual(['result:schulte', 'done:card']);
     // Free number series: one block.
     const series = await drive(await begin(planFree('numseries', 1)), { blockMs: 1 });
     expect(series.filter((s) => s === 'numseries_block')).toHaveLength(1);
@@ -698,7 +693,6 @@ describe('SessionController — flow', () => {
     }).toThrow(/reaction_block/);
     await expect(h.c.submitTable(perfectTableRun({ task: 'schulte', params: { size: 5, timeLimitMs: 1, reshuffleEvery: null } }))).rejects.toThrow();
     await expect(h.c.retrySave()).rejects.toThrow();
-    await expect(h.c.submitWellbeing(null)).rejects.toThrow();
     await expect(h.c.answerFatigue(true)).rejects.toThrow();
   });
 
@@ -1272,7 +1266,7 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
     const h = await begin(training(warmup(2)), { repo });
     const parts = await playSegment(h);
     // No result after the warm-up: the session goes on (here, to its end).
-    expect(h.c.step.kind).toBe('wellbeing');
+    expect(h.c.step.kind).toBe('done');
     // 2 minutes at 15 signals: 3 parts (§6.4).
     expect(parts.map((p) => [p.lBefore, p.lAfter, p.flags])).toEqual(Array(3).fill([5, 5, ['warmup']]));
     expect((await repo.getModuleStates()).pzmr).toMatchObject({ lSaved: 6, lastTrainedAt: daysAgo(1), lifetimeBlocks: 4 });
@@ -1584,7 +1578,7 @@ describe('SessionController — test-format runs (F4)', () => {
     expect(detailLines(h)).toContain('Лучшая длинная серия: 250 мс (6 октября)');
     // One block, then the session goes on (here: to its end).
     await afterPart(h);
-    expect(h.c.step.kind).toBe('wellbeing');
+    expect(h.c.step.kind).toBe('done');
   });
 
   it('a run with dropped frames is no personal best, and claims none (T-R78)', async () => {
@@ -1778,7 +1772,7 @@ describe('SessionController — the personal window floor and the load bands (F3
       await afterPart(h);
     }
     expect(views.map((v) => [v.lBefore, v.lAfter, v.flags])).toEqual(Array(2).fill([9, 9, ['overload']]));
-    expectStep(h.c, 'wellbeing');
+    expectStep(h.c, 'done');
     const stored = (await repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId);
     expect(stored.map((b) => [b.lBefore, b.lAfter])).toEqual(Array(2).fill([9, 9]));
     expect(JSON.parse(stored[0]?.paramsJson ?? '')).toMatchObject({
@@ -2860,7 +2854,6 @@ describe('SessionController — save errors', () => {
     | 'saveRatings'
     | 'finishSession'
     | 'addDiagnostic'
-    | 'addWellbeing'
     | 'appendLog';
 
   class FlakyRepo extends MemoryRepository {
@@ -2897,10 +2890,6 @@ describe('SessionController — save errors', () => {
     override async addDiagnostic(...a: Parameters<MemoryRepository['addDiagnostic']>): Promise<void> {
       this.check('addDiagnostic');
       await super.addDiagnostic(...a);
-    }
-    override async addWellbeing(...a: Parameters<MemoryRepository['addWellbeing']>): Promise<void> {
-      this.check('addWellbeing');
-      await super.addWellbeing(...a);
     }
     override async appendLog(...a: Parameters<MemoryRepository['appendLog']>): Promise<void> {
       this.check('appendLog');
@@ -3131,42 +3120,71 @@ describe('SessionController — save errors', () => {
     expectStep(h.c, 'done');
     expect((await repo.listSessions())[0]?.endedAt).not.toBeNull();
   });
-
-  it('wellbeing write failure keeps the answers and retries them', async () => {
-    const repo = new FlakyRepo();
-    const h = await begin({ kind: 'training', seed: 1, segments: [segment('pzmr', 1)] }, { repo });
-    await playReaction(h);
-    h.clock.advance(1);
-    await afterPart(h);
-    expectStep(h.c, 'wellbeing');
-    repo.failures.addWellbeing = 3;
-    await h.c.submitWellbeing({ sleepH: 6.5, caffeine: false, mood: 3 });
-    expect(expectStep(h.c, 'save_error').what).toBe('session_end');
-    await h.c.retrySave();
-    expectStep(h.c, 'done');
-    expect(await repo.listWellbeing()).toMatchObject([{ sleepH: 6.5, caffeine: false, mood: 3, date: '2026-10-14' }]);
-  });
 });
 
-describe('SessionController — wellbeing', () => {
-  it('training ends with wellbeing on the local date, then done', async () => {
-    const h = await begin({ kind: 'training', seed: 1, segments: [segment('pzmr', 1)] }, { clock: new Clock('2026-10-14T23:30:00') });
-    await playReaction(h);
-    h.clock.advance(1);
-    await afterPart(h);
-    expectStep(h.c, 'wellbeing');
-    await h.c.submitWellbeing({ sleepH: 7.5, caffeine: true, mood: 4 });
-    expectStep(h.c, 'done');
-    const [w] = await h.repo.listWellbeing();
-    expect(w).toMatchObject({ date: '2026-10-14', sleepH: 7.5, caffeine: true, mood: 4 });
-    expect(w?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+describe('SessionController — the kind of a session (§11.4, decisions 18 and 30)', () => {
+  /** Records what a session writes besides its blocks and its own row. */
+  class WriteLog extends MemoryRepository {
+    readonly writes = new Set<string>();
+    override async saveModuleState(...a: Parameters<MemoryRepository['saveModuleState']>): Promise<void> {
+      this.writes.add('module_state');
+      await super.saveModuleState(...a);
+    }
+    override async saveRatings(...a: Parameters<MemoryRepository['saveRatings']>): Promise<void> {
+      this.writes.add('ratings');
+      await super.saveRatings(...a);
+    }
+    override async addDiagnostic(...a: Parameters<MemoryRepository['addDiagnostic']>): Promise<void> {
+      this.writes.add('diagnostic');
+      await super.addDiagnostic(...a);
+    }
+    override async addWellbeing(...a: Parameters<MemoryRepository['addWellbeing']>): Promise<void> {
+      this.writes.add('wellbeing');
+      await super.addWellbeing(...a);
+    }
+  }
+
+  /** «Простая реакция» and number series, in a plan of `kind`; a diagnostic plays its own two segments of them. */
+  function planOf(kind: 'diagnostic' | 'training' | 'free'): SessionPlan {
+    if (kind === 'diagnostic') {
+      const plan = planDiagnostic(1);
+      return { ...plan, segments: plan.segments.filter((s) => s.module === 'pzmr' || s.module === 'numseries') };
+    }
+    return { kind, seed: 1, segments: [segment('pzmr', 1), ...planFree('numseries', 1).segments] };
+  }
+
+  it.each([
+    ['diagnostic', ['diagnostic']],
+    ['training', ['module_state', 'ratings']],
+    ['free', ['module_state', 'ratings']],
+  ] as const)('%s writes, besides its blocks, exactly %j; never a wellbeing row', async (kind, written) => {
+    const repo = new WriteLog();
+    const h = await begin(planOf(kind), { repo });
+    const seen = await drive(h);
+    expect(seen).not.toContain('wellbeing');
+    expect([...repo.writes].sort()).toEqual([...written].sort());
+    expect(await repo.listWellbeing()).toEqual([]);
+    expect(await repo.listDiagnostics()).toHaveLength(kind === 'diagnostic' ? 1 : 0);
+    expect((await repo.listBlocks()).map((b) => b.module)).toEqual(['pzmr', 'numseries']);
+    expect((await repo.listSessions())[0]).toMatchObject({ kind });
+    expect((await repo.listSessions())[0]?.endedAt).not.toBeNull();
   });
 
-  it('skipped wellbeing writes nothing', async () => {
+  it('a training ends right after its last result: no wellbeing step, the end of the card', async () => {
     const h = await begin({ kind: 'training', seed: 1, segments: [segment('pzmr', 1)] });
-    const seen = await drive(h, { wellbeing: null });
-    expect(seen.slice(-2)).toEqual(['wellbeing', 'done:card']);
+    await playReaction(h);
+    h.clock.advance(1);
+    expectStep(h.c, 'result');
+    await h.c.continueAfterResult();
+    expect(expectStep(h.c, 'done').view.kind).toBe('card');
+    expect((await h.repo.listSessions())[0]?.endedAt).toBe(h.clock.now().toISOString());
     expect(await h.repo.listWellbeing()).toEqual([]);
+  });
+
+  it.each(['logic', 'mock'] as const)('a %s plan is refused at start, before anything is written', async (kind) => {
+    const repo = new MemoryRepository();
+    await expect(begin({ kind, seed: 1, segments: [segment('pzmr', 1)] }, { repo })).rejects.toThrow('вид сессии пока не поддержан');
+    expect(await repo.listSessions()).toEqual([]);
   });
 });
 
@@ -3416,18 +3434,22 @@ describe('SessionController — memory', () => {
     const repo = new MemoryRepository();
     const clock = new Clock();
     const modes: string[][] = [];
+    const opening: string[][] = [];
     for (let day = 0; day < 3; day++) {
       const h = await begin(card(day + 1), { repo, clock });
       const played: string[] = [];
+      const firstSteps: string[] = [];
       for (let part = 0; part < 2; part++) {
-        if (h.c.step.kind === 'lesson') h.c.ackLesson();
+        firstSteps.push(h.c.step.kind);
+        if (day === 1 && part === 0) h.c.ackLesson();
         const b = memoryBlock(h);
         played.push(b.mode);
         await h.c.submitMemory(perfectMemoryAnswers(b.trials));
         await afterPart(h);
       }
       modes.push(played);
-      expect(await drive(h)).toEqual(['wellbeing', 'done:card']);
+      opening.push(firstSteps);
+      expect(await drive(h)).toEqual(['done:card']);
       clock.advance(DAY);
     }
     // The first session ends on positions, so the next starts at the card (with its lesson); after letters it wraps.
@@ -3435,6 +3457,12 @@ describe('SessionController — memory', () => {
       ['digits', 'positions'],
       ['card3x3', 'letters'],
       ['digits', 'positions'],
+    ]);
+    // The lesson comes once, before the first card of day 2; days 1 and 3 have none (F13).
+    expect(opening).toEqual([
+      ['instruction', 'instruction'],
+      ['lesson', 'instruction'],
+      ['instruction', 'instruction'],
     ]);
   });
 

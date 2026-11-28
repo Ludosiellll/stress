@@ -115,7 +115,7 @@ function colorKeyRule(keys: readonly InputKey[], p: SzmrParams): string {
 /** СЗМР: choice reaction, each color has its key. */
 export const szmr: ReactionModule<SzmrParams> = {
   id: 'szmr',
-  title: 'Сложная реакция (СЗМР)',
+  title: 'Реакция с выбором',
   lNorm: L_NORM.szmr,
   blockSize: BLOCK_SIZE,
   bands: BANDS,

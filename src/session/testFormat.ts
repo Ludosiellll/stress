@@ -2,8 +2,9 @@ import type { TestFormatId } from '../engine/planner';
 import { isCleanHitRt } from '../engine/reaction/summary';
 import type { Outcome, TrialResult } from '../engine/reaction/types';
 import { mean, sdTrimmed } from '../engine/stats';
+import { EXERCISES } from '../modules/registry';
 import { parseObject } from './blockHistory';
-import { plural, whole } from './steps';
+import { plural } from './steps';
 
 /**
  * The test-format runs (F4, Справочник): the metrics of one run, stored as summaryJson.testFormat, the personal best
@@ -26,12 +27,12 @@ export interface TestFormatMetrics {
 /** The lowest value of each metric over the earlier runs of a format. */
 export type TestFormatBest = Omit<TestFormatMetrics, 'thirds'>;
 
-/** The short names of the formats (Home, the summary, «Прогресс»). */
+/** The names of the formats («Прогресс»): the plain names of the exercises (§7.13). */
 export const TEST_FORMAT_NAMES: Readonly<Record<TestFormatId, string>> = Object.freeze({
-  pzmr: 'ПЗМР',
-  szmr: 'СЗМР',
-  gonogo: 'Go/No-Go',
-  rdo: 'РДО',
+  pzmr: EXERCISES.pzmr.title,
+  szmr: EXERCISES.szmr.title,
+  gonogo: EXERCISES.gonogo.title,
+  rdo: EXERCISES.rdo.title,
 });
 
 /** What counts as an error of a run, by format (the false starts are a metric of their own). */
@@ -89,46 +90,6 @@ export function testFormatBest(runs: readonly TestFormatMetrics[]): TestFormatBe
     errors: Math.min(...runs.map((r) => r.errors)),
     falseStarts: Math.min(...runs.map((r) => r.falseStarts)),
   };
-}
-
-const DASH = '—';
-const shown = (v: number | null): string => (v === null ? DASH : String(whole(v)));
-/** Strictly better than the best as shown (О2): an equal rounded value is no new best; a missing value never is. */
-const beats = (v: number | null, best: number | null): boolean => v !== null && best !== null && whole(v) < whole(best);
-
-/** One metric of the summary line: as shown, with « (лучшее …)» when there is a best, and whether it beats it. */
-interface Part {
-  label: string;
-  /** In «Новый лучший результат: …». */
-  name: string;
-  text: string;
-  record: boolean;
-}
-
-/**
- * The summary lines of a run: «Среднее 352 мс (лучшее 341) · SD 57 мс (лучшее 58) · ошибки 2 (лучшее 1) · фальстарты 0
- * (лучшее 0)» (РДО: «Отклонение …»), then the metrics that beat the best («Новый лучший результат: SD»), or, without
- * earlier runs of the format, that there is nothing to compare with yet. Whole ms; a missing value is a dash.
- */
-export function testFormatLines(module: TestFormatId, m: TestFormatMetrics, best: TestFormatBest | null): string[] {
-  const ms = (v: number | null): string => (v === null ? DASH : `${shown(v)} мс`);
-  const part = (label: string, name: string, value: string, current: number | null, of: (b: TestFormatBest) => number | null): Part => ({
-    label,
-    name,
-    text: best === null ? `${label} ${value}` : `${label} ${value} (лучшее ${shown(of(best))})`,
-    record: best !== null && beats(current, of(best)),
-  });
-  const rdo = module === 'rdo';
-  const parts = [
-    part(rdo ? 'Отклонение' : 'Среднее', rdo ? 'отклонение' : 'среднее', ms(m.mean), m.mean, (b) => b.mean),
-    part('SD', 'SD', ms(m.sd), m.sd, (b) => b.sd),
-    part('ошибки', 'ошибки', String(m.errors), m.errors, (b) => b.errors),
-    part('фальстарты', 'фальстарты', String(m.falseStarts), m.falseStarts, (b) => b.falseStarts),
-  ];
-  const line = parts.map((p) => p.text).join(' · ');
-  if (best === null) return [line, 'Первый прогон в этом формате: сравнивать пока не с чем.'];
-  const records = parts.filter((p) => p.record).map((p) => p.name);
-  return records.length === 0 ? [line] : [line, `Новый лучший результат: ${records.join(', ')}`];
 }
 
 /** «70 сигналов». */

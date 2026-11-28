@@ -215,8 +215,8 @@ describe('the new screens and the 0.3.0 screens under .app-chrome (spec §9.2, �
     // The layer's closing brace: the first "}" at the start of a line after it.
     const close = text.indexOf('\n}', open);
     const outside = rules(text.slice(close + 2)).flatMap((r) => r.selectors);
-    // Only the overrides of new components on old markup stay outside the layer.
-    expect(outside).toEqual([':where(.app-chrome) .wellbeing .field']);
+    // Nothing stays outside the layer (the one override, of the wellbeing form, went with it, §10.6).
+    expect(outside).toEqual([]);
     expect(rules(text.slice(open, close)).length).toBeGreaterThan(60);
     for (const name of ['tokens.css', 'paper.css', 'device.css', 'stimulus.css'] as const) expect(css[name], name).not.toMatch(/@layer/);
   });

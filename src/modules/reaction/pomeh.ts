@@ -105,7 +105,7 @@ const keysOfCircles = (p: PomehParams): [red: number, green: number] => p.mappin
 /** Помехоустойчивость: simple or choice reaction to a circle in the centre while figures, flicker and sound distract. */
 export const pomeh: ReactionModule<PomehParams> = {
   id: 'pomeh',
-  title: 'Помехоустойчивость',
+  title: 'Реакция при помехах',
   lNorm: L_NORM.pomeh,
   blockSize: BLOCK_SIZE,
   bands: BANDS,

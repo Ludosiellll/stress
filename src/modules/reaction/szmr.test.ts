@@ -44,6 +44,12 @@ function runs(xs: boolean[]): { value: boolean; length: number }[] {
   return out;
 }
 
+describe('szmr.title', () => {
+  it('the plain name (§7.13)', () => {
+    expect(szmr.title).toBe('Реакция с выбором');
+  });
+});
+
 describe('szmr.params', () => {
   it.each([
     [0, 1500, 2, 2, false, false],

@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import type { BlockRow, LogicItemRow, LogRow, SessionRow, TrialRow, WellbeingRow } from '../data/rows';
+import type { BlockRow, LogicItemRow, LogRow, SessionRow, TrialRow } from '../data/rows';
 import type { BlockTimeline, TrialResult, TrialSpec } from '../engine/reaction/types';
 import type { BlockFlag, ModuleId, SessionKind } from '../engine/types';
 import type { SeriesOutcome } from './blocks';
@@ -92,11 +92,6 @@ export function logicItemRows(blockId: string, outcomes: readonly SeriesOutcome[
     dEff: null,
     reviewStage: null,
   }));
-}
-
-/** Only the known fields of the answers are stored; the date is the local day of `now`. */
-export function wellbeingRow(w: Omit<WellbeingRow, 'id' | 'date'>, now: Date): WellbeingRow {
-  return { id: uuidv4(), date: localDate(now), sleepH: w.sleepH, caffeine: w.caffeine, mood: w.mood };
 }
 
 export function errorLogRow(at: string, message: string, detail: unknown): LogRow {

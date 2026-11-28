@@ -158,7 +158,6 @@ function fakeDriver(first: Step): FakeDriver {
     retrySave: vi.fn(() => Promise.resolve()),
     retryHistory: vi.fn(() => Promise.resolve()),
     abandonPending: vi.fn(() => Promise.resolve()),
-    submitWellbeing: vi.fn(() => Promise.resolve()),
     ackNotice: vi.fn(),
     ackLesson: vi.fn(),
   };
@@ -452,7 +451,6 @@ describe('Session hooks (spec §8.14)', () => {
         { Повторить: 'primary', 'Завершить сессию': 'exit' },
       ],
       [{ kind: 'history_error' }, 'history-error', { Повторить: 'primary', 'На главную': 'exit' }],
-      [{ kind: 'wellbeing' }, 'wellbeing', { Сохранить: 'primary', Пропустить: 'secondary' }],
       [CARD_DONE, 'done', { 'На главную (Enter)': 'primary' }],
       [checkDone(), 'done', { 'На главную': 'primary' }],
     ];
@@ -490,7 +488,6 @@ describe('Session steps', () => {
       [{ kind: 'fatigue_prompt', module: 'szmr' }, () => screen.getByText(/Похоже на усталость/)],
       [{ kind: 'save_error', message: 'Не удалось сохранить результаты.', canAbandon: true, what: 'block' }, () => screen.getByText('Не удалось сохранить результаты.')],
       [{ kind: 'history_error' }, () => screen.getByText('Не удалось прочитать историю тренировок. Данные не изменены.')],
-      [{ kind: 'wellbeing' }, () => screen.getByRole('button', { name: 'Пропустить' })],
       [CARD_DONE, () => screen.getByRole('heading', { name: 'Готово · 15 минут' })],
       [checkDone(), () => screen.getByText('Сессия завершена')],
     ];
@@ -546,7 +543,7 @@ describe('Session steps', () => {
     }
   });
 
-  it('walks instruction → result → fatigue → wellbeing → the end of the card and back home', async () => {
+  it('walks instruction → result → fatigue → the end of the card and back home', async () => {
     const c = fakeDriver(INSTRUCTION);
     c.ackInstruction.mockImplementation(() => {
       c.step = RESULT;
@@ -556,10 +553,6 @@ describe('Session steps', () => {
       return Promise.resolve();
     });
     c.answerFatigue.mockImplementation(() => {
-      c.step = { kind: 'wellbeing' };
-      return Promise.resolve();
-    });
-    c.submitWellbeing.mockImplementation(() => {
       c.step = CARD_DONE;
       return Promise.resolve();
     });
@@ -572,8 +565,6 @@ describe('Session steps', () => {
     expect(screen.getByText('Похоже на усталость: реакция замедлилась, ошибок больше. Закончить этот модуль?')).toBeTruthy();
     await click('Продолжить');
     expect(c.answerFatigue).toHaveBeenCalledWith(false);
-    await click('Пропустить');
-    expect(c.submitWellbeing).toHaveBeenCalledWith(null);
     // The end of the card: its rows, no 0.3.0 list of the modules.
     expect(screen.getByRole('heading', { name: 'Готово · 15 минут' })).toBeTruthy();
     expect(within(screen.getByRole('list', { name: 'Результаты' })).getAllByRole('listitem')).toHaveLength(2);
@@ -749,7 +740,7 @@ describe('Session steps', () => {
       () =>
         new Promise<void>((resolve) => {
           finish = () => {
-            c.step = { kind: 'wellbeing' };
+            c.step = CARD_DONE;
             resolve();
           };
         }),
@@ -764,7 +755,7 @@ describe('Session steps', () => {
       finish();
       await Promise.resolve();
     });
-    expect(screen.getByRole('button', { name: 'Пропустить' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Готово · 15 минут' })).toBeTruthy();
   });
 
   it('routes table and series results to the controller', async () => {
@@ -815,17 +806,17 @@ describe('Session steps', () => {
       .slice(1)
       .map((r) => within(r).getAllByRole('cell').map((td) => td.textContent.replaceAll('\u00a0', ' ')));
     expect(rows).toEqual([
-      ['ПЗМР — медиана времени реакции', '251 мс', 'по среднему 262 мс: средний', '—'],
-      ['Сложная реакция (СЗМР) — медиана времени реакции', '402 мс', '—', '—'],
-      ['Go/No-Go — верные ответы', '93 %', '—', '—'],
-      ['Реакция на движущийся объект — средняя ошибка по модулю', '19 мс', '—', '—'],
+      ['Простая реакция — медиана времени реакции', '251 мс', 'по среднему 262 мс: средний', '—'],
+      ['Реакция с выбором — медиана времени реакции', '402 мс', '—', '—'],
+      ['Нажать или удержаться — верные ответы', '93 %', '—', '—'],
+      ['Поймай момент — средняя ошибка по модулю', '19 мс', '—', '—'],
       ['Горбов — V, среднее время заданий 1 и 2', '41,3 с', 'средний', '—'],
       ['Горбов — P, время задания 3', '70,5 с', 'высокий', '—'],
       ['Горбов — Π, переключение внимания', '−12,0 с', '—', '—'],
       ['Числовые ряды — решено верно', '14 из 20', '—', '—'],
-      ['Помехоустойчивость — разница с помехами и без', 'нет данных', '—', '—'],
-      ['Струп — интерференция', 'нет данных', '—', '—'],
-      ['Переключение правил — цена переключения', 'нет данных', '—', '—'],
+      ['Реакция при помехах — разница с помехами и без', 'нет данных', '—', '—'],
+      ['Цвет и слово — интерференция', 'нет данных', '—', '—'],
+      ['Смена правил — цена переключения', 'нет данных', '—', '—'],
       ['Память — объём', 'нет данных', '—', '—'],
     ]);
   });
@@ -1299,7 +1290,7 @@ describe('Session save errors and failures', () => {
   it('save_error that cannot be skipped offers «Повторить» and «Завершить сессию»', async () => {
     const c = fakeDriver({ kind: 'save_error', message: 'Не удалось сохранить результаты.', canAbandon: false, what: 'session_start' });
     c.retrySave.mockImplementation(() => {
-      c.step = { kind: 'wellbeing' };
+      c.step = CARD_DONE;
       return Promise.resolve();
     });
     await renderSession(c);
@@ -1308,7 +1299,7 @@ describe('Session save errors and failures', () => {
     expect(screen.queryByRole('heading', { name: 'Пауза' })).toBeNull();
     await click('Повторить');
     expect(c.retrySave).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Пропустить' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Готово · 15 минут' })).toBeTruthy();
   });
 
   it('history_error offers «Повторить» and «На главную»; Escape opens no pause (T-R78)', async () => {

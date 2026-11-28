@@ -62,20 +62,21 @@ describe('EXERCISES (spec §8.3)', () => {
 });
 
 describe('registry', () => {
-  it('module titles', () => {
+  it('module titles: the right column of the table «Упражнения» (§7.13), the titles of the catalogue (§8.3)', () => {
     expect(moduleTitles).toEqual({
-      pzmr: 'ПЗМР',
-      szmr: 'Сложная реакция (СЗМР)',
-      gonogo: 'Go/No-Go',
-      rdo: 'Реакция на движущийся объект',
-      gorbov: 'Красно-чёрные таблицы Горбова',
-      schulte: 'Таблицы Шульте',
-      stroop: 'Струп',
-      taskswitch: 'Переключение правил',
-      pomeh: 'Помехоустойчивость',
+      pzmr: 'Простая реакция',
+      szmr: 'Реакция с выбором',
+      gonogo: 'Нажать или удержаться',
+      rdo: 'Поймай момент',
+      gorbov: 'Красно-чёрная таблица',
+      schulte: 'Поиск чисел',
+      stroop: 'Цвет и слово',
+      taskswitch: 'Смена правил',
+      pomeh: 'Реакция при помехах',
       memory: 'Память',
       numseries: 'Числовые ряды',
     });
+    for (const m of MODULE_IDS) expect(moduleTitles[m], m).toBe(EXERCISES[m].title);
   });
 
   it('lNorm re-exports L_NORM (R1)', () => {

@@ -214,9 +214,6 @@ export async function playSession(
       case 'fatigue_prompt': // this player never tires; kept for safety
         await ctl.answerFatigue(false);
         break;
-      case 'wellbeing':
-        await ctl.submitWellbeing(null);
-        break;
       default:
         throw new Error(`unexpected step ${step.kind}`);
     }

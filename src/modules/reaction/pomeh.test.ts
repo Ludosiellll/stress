@@ -32,7 +32,7 @@ const count = (block: readonly TrialSpec[], cond: TrialCond): number => block.fi
 describe('pomeh catalogue', () => {
   it('title, block size, L_norm, stability threshold, keys by mode', () => {
     expect(pomeh.id).toBe('pomeh');
-    expect(pomeh.title).toBe('Помехоустойчивость');
+    expect(pomeh.title).toBe('Реакция при помехах');
     expect(pomeh.blockSize).toBe(20);
     expect(pomeh.lNorm).toBe(8);
     expect(pomeh.cvMax).toBe(0.225);

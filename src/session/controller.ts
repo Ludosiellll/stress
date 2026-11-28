@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { Repository } from '../data/repository';
-import type { BlockRow, LogicItemRow, SessionRow, TrialRow, WellbeingRow } from '../data/rows';
+import type { BlockRow, LogicItemRow, SessionRow, TrialRow } from '../data/rows';
 import { detectFatigue, nextLevel, stabilityHold, startLevel, type DeltaInput } from '../engine/adaptive';
 import { daysBetween, localDayIso } from '../engine/dates';
 import type { PartId } from '../engine/dayPlan';
@@ -12,7 +12,7 @@ import { OVERLOAD_LEVEL_STEP, isTestFormat, warmupLevel, type ModuleState, type 
 import { stabilityOf } from '../engine/reaction/stability';
 import type { BlockTimeline, TrialResult } from '../engine/reaction/types';
 import { readinessOfLatest } from '../engine/readiness';
-import { BAND_MODULES, isBandModule, isModuleId, isReactionModule, type BlockFlag, type LayoutId, type ModuleId, type SeriesRatingKey } from '../engine/types';
+import { BAND_MODULES, isBandModule, isModuleId, isReactionModule, type BlockFlag, type LayoutId, type ModuleId, type SeriesRatingKey, type SessionKind } from '../engine/types';
 import { CARD_LESSON, nextMemoryMode, type MemoryMode } from '../modules/memory/params';
 import { memorySpan, scoreMemoryBlock, type MemoryAnswer } from '../modules/memory/score';
 import { bandIndex } from '../modules/reaction/common';
@@ -57,7 +57,7 @@ import {
   type SegmentSetup,
 } from './pastBlocks';
 import { buildResultHistory, exerciseOutcome, restPart, sessionOutcomes, type ExerciseOutcome, type ResultHistory, type WarmupToday } from './resultModel';
-import { blockRow, errorLogRow, logicItemRows, sessionRow, trialRows, wellbeingRow } from './rowsBuild';
+import { blockRow, errorLogRow, logicItemRows, sessionRow, trialRows } from './rowsBuild';
 import { SaveQueue, type SaveOutcome, type Write } from './saveQueue';
 import { testFormatMetrics, type TestFormatMetrics } from './testFormat';
 import {
@@ -288,6 +288,46 @@ function partOf(kind: SessionPlan['kind']): PartId | null {
 }
 
 /**
+ * What a session of a kind plays and writes besides its blocks (§11.4, «Вид сессии вместо флага»; decision 18). Every
+ * place that tells the kinds apart asks this, by what it needs to know.
+ */
+interface SessionRules {
+  /**
+   * Plays the plan's fixed runs as 0.3.0 did: fixedL, the diagnostic seeds and number-series forms, the user's own
+   * layout, no window floor, one replay of a block with dropped frames, one restart per task (F11).
+   */
+  readonly fixedRuns: boolean;
+  /**
+   * Moves levels after each block (nextLevel, calibration, fatigue; the warm-up and the test-format run hold theirs)
+   * and writes module_state and, for number series, the ratings.
+   */
+  readonly movesLevels: boolean;
+  /** Reads the block history at start: the past results, the window floors, the cycles of «Поймай момент» and memory. */
+  readonly readsHistory: boolean;
+  /** A segment ends with its result (§7.1). */
+  readonly resultPerExercise: boolean;
+  /** finish() writes the diagnostic row; the stored diagnostics are read at start for the done step. */
+  readonly writesDiagnostic: boolean;
+}
+
+/**
+ * The rules of each kind (the table of §11.4). An exhaustive switch: a new kind does not compile without its rules.
+ * `logic` and `mock` are refused until their tasks give them a branch of the controller.
+ */
+function sessionRules(kind: SessionKind): SessionRules {
+  switch (kind) {
+    case 'diagnostic':
+      return { fixedRuns: true, movesLevels: false, readsHistory: false, resultPerExercise: false, writesDiagnostic: true };
+    case 'training':
+    case 'free':
+      return { fixedRuns: false, movesLevels: true, readsHistory: true, resultPerExercise: true, writesDiagnostic: false };
+    case 'logic':
+    case 'mock':
+      throw new Error(`SessionController: вид сессии пока не поддержан (${kind})`);
+  }
+}
+
+/**
  * The comparison of the done step: the previous diagnostic is the last earlier one by date (W2-R33), and its index is
  * what readinessOfLatest gave it after the ones before it.
  */
@@ -299,7 +339,7 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
 }
 
 /**
- * Runs one session plan step by step (instruction → part → rest or instruction → … → result → … → wellbeing → done)
+ * Runs one session plan step by step (instruction → part → rest or instruction → … → result → … → done)
  * and stores every block as soon as it ends. The UI renders `step` and calls back; it never touches levels or the
  * repository.
  *
@@ -352,14 +392,14 @@ export class SessionController {
   private readonly scale: number;
   private readonly queue: SaveQueue;
   private readonly appVersion: string;
-  /** Training and free sessions move levels; diagnostics do not (the one "is diagnostic" predicate). */
-  private readonly counted: boolean;
+  /** What the plan's kind plays and writes (sessionRules, §11.4). */
+  private readonly rules: SessionRules;
   /** Module states as of session start (L_saved, last training, lifetime blocks). */
   private readonly states: Record<ModuleId, ModuleState>;
   private ratings: Map<SeriesRatingKey, Rating>;
 
-  /** Replaced before start() resolves. */
-  private current: Step = { kind: 'wellbeing' };
+  /** Replaced before start() resolves: the first step, `save_error`, or this one when no history can be read. */
+  private current: Step = { kind: 'history_error' };
   /** The session row as created (its start dates the end of the card); null until open() writes it. */
   private session: SessionRow | null = null;
   /** When the session end was written. */
@@ -441,7 +481,7 @@ export class SessionController {
     this.scale = scale;
     this.queue = new SaveQueue(o.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))));
     this.appVersion = o.appVersion;
-    this.counted = o.plan.kind !== 'diagnostic';
+    this.rules = sessionRules(o.plan.kind);
     this.states = states;
     this.ratings = ratings;
     this.earlierDiagnostics = earlierDiagnostics;
@@ -460,18 +500,18 @@ export class SessionController {
   static async start(o: SessionStartOptions): Promise<SessionController> {
     const scale = o.scale ?? 1;
     if (!(Number.isFinite(scale) && scale > 0)) throw new RangeError(`scale must be a positive number, got ${String(scale)}`);
-    if (o.plan.kind === 'diagnostic' && o.plan.diagnosticNumber === undefined) {
+    const rules = sessionRules(o.plan.kind);
+    if (rules.writesDiagnostic && o.plan.diagnosticNumber === undefined) {
       throw new RangeError('a diagnostic plan needs diagnosticNumber');
     }
-    const diagnostic = o.plan.kind === 'diagnostic';
     const [states, ratings, earlier, read] = await Promise.all([
       o.repo.getModuleStates(),
       o.repo.getRatings(),
-      diagnostic ? SessionController.readOrLog(o.repo, o.now, 'earlier diagnostics', () => SessionController.earlierDiagnostics(o.repo)) : [],
-      diagnostic ? null : SessionController.readOrLog(o.repo, o.now, 'block history', () => SessionController.blockHistory(o.repo, o.plan.kind, o.now())),
+      rules.writesDiagnostic ? SessionController.readOrLog(o.repo, o.now, 'earlier diagnostics', () => SessionController.earlierDiagnostics(o.repo)) : [],
+      rules.readsHistory ? SessionController.readOrLog(o.repo, o.now, 'block history', () => SessionController.blockHistory(o.repo, o.plan.kind, o.now())) : null,
     ]);
     const c = new SessionController(o, scale, states, ratings, earlier, read);
-    if (diagnostic || read !== null || (await c.readLevelFloors())) await c.open();
+    if (!rules.readsHistory || read !== null || (await c.readLevelFloors())) await c.open();
     else c.current = { kind: 'history_error' };
     return c;
   }
@@ -591,7 +631,7 @@ export class SessionController {
 
   /** Escape may stop the block on screen: always in training and free sessions; in a diagnostic until the task's restart is used (F11). */
   get escAllowed(): boolean {
-    return this.counted || this.seg === null || !this.seg.escUsed;
+    return !this.rules.fixedRuns || this.seg === null || !this.seg.escUsed;
   }
 
   ackInstruction(): void {
@@ -631,7 +671,7 @@ export class SessionController {
       }
       const { results, summary, hitRts, conditions } = scored;
       const seg = this.segment();
-      if (!this.counted && summary.timingUnreliable && !seg.unreliableReplayed) {
+      if (this.rules.fixedRuns && summary.timingUnreliable && !seg.unreliableReplayed) {
         // A diagnostic value from a block with dropped frames is replayed once; a second one is kept and marked.
         seg.unreliableReplayed = true;
         this.restartBlock(module, 'timing_unreliable', { kind: 'notice', module, text: UNRELIABLE_REPLAY_NOTICE });
@@ -661,7 +701,7 @@ export class SessionController {
         },
         rows: (blockId) => ({ trials: trialRows(blockId, step.specs, tl, results), items: [] }),
         onCommit: () => {
-          if (!this.counted) this.diagParts.push({ module, summary, conditions, hitRts });
+          if (this.rules.writesDiagnostic) this.diagParts.push({ module, summary, conditions, hitRts });
         },
       });
     });
@@ -688,7 +728,7 @@ export class SessionController {
         summary: { ...result, task: run.task, startTs: run.startTs, clicks: run.clicks },
         rows: () => ({ trials: [], items: [] }),
         onCommit: () => {
-          if (!this.counted && module === 'gorbov') {
+          if (this.rules.writesDiagnostic && module === 'gorbov') {
             this.diagParts.push({ module, run: runIndex, seconds: result.timeMs === null ? null : result.timeMs / 1000 });
           }
         },
@@ -709,10 +749,10 @@ export class SessionController {
   private async completeSeries(outcomes: readonly SeriesOutcome[], discardedAt?: number): Promise<void> {
     const successes = outcomes.filter((o) => o.success).length;
     const total = outcomes.length;
-    const ratings = this.counted ? updatedRatings(this.ratings, outcomes) : null;
+    const ratings = this.rules.movesLevels ? updatedRatings(this.ratings, outcomes) : null;
     const at = this.now().toISOString();
     // The form a diagnostic played (T-R73), taken before the block is stored: storing it resets the attempt.
-    const form = this.counted ? null : this.seriesFormAt(this.segment().attempt);
+    const form = this.rules.fixedRuns ? this.seriesFormAt(this.segment().attempt) : null;
     const items = outcomes.map((o) => ({
       itemId: o.item.id,
       answer: o.item.answer,
@@ -764,7 +804,7 @@ export class SessionController {
           summary: { protocol, mode, exact, span, answers },
           rows: () => ({ trials: [], items: [] }),
           onCommit: () => {
-            if (!this.counted) this.diagParts.push({ module: 'memory', span });
+            if (this.rules.writesDiagnostic) this.diagParts.push({ module: 'memory', span });
           },
         });
         return;
@@ -813,7 +853,7 @@ export class SessionController {
     if (!isBlockStep(step)) throw new Error(`SessionController: expected a block step, current step is ${step.kind}`);
     if (!(progress >= 0 && progress <= 1)) throw new RangeError(`discardBlock: progress must be within [0, 1], got ${String(progress)}`);
     const module = moduleOfBlock(step);
-    if (!this.counted) return this.restartDiagnostic(module, reason, progress);
+    if (this.rules.fixedRuns) return this.restartDiagnostic(module, reason, progress);
     if (reason !== 'user' || progress <= DISCARD_FREE_SHARE + SHARE_EPS) {
       this.segment().restarts.push({ reason, progress });
       this.restartBlock(module, reason);
@@ -869,22 +909,6 @@ export class SessionController {
         // The database is failing already; the drop simply goes unlogged.
       }
       await onAbandon();
-    });
-  }
-
-  async submitWellbeing(w: Omit<WellbeingRow, 'id' | 'date'> | null): Promise<void> {
-    this.take('wellbeing');
-    await this.exclusive(async () => {
-      const writes: Write[] = [];
-      if (w !== null) {
-        const row = wellbeingRow(w, this.now());
-        writes.push({ label: 'addWellbeing', run: () => this.repo.addWellbeing(row) });
-      }
-      writes.push(this.finishWrite());
-      const done = (): void => {
-        this.done(null);
-      };
-      await this.save({ what: 'session end', stage: () => 'session_end', onSaved: done, onAbandon: done }, writes);
     });
   }
 
@@ -964,7 +988,7 @@ export class SessionController {
       stopped: false,
       levelBlockStored: false,
       readaptPending: true,
-      setupBefore: this.counted && this.past !== null && isReactionModule(segment.module) ? lastSetup(this.past, segment.module) : null,
+      setupBefore: this.rules.readsHistory && this.past !== null && isReactionModule(segment.module) ? lastSetup(this.past, segment.module) : null,
       attempt: 0,
       unreliableReplayed: false,
       lastCore: null,
@@ -982,7 +1006,7 @@ export class SessionController {
   private segmentLevel(segment: Segment): { L: number; startDrop: boolean } {
     const { module } = segment;
     const at = (L: number): { L: number; startDrop: boolean } => ({ L, startDrop: false });
-    if (!this.counted) return at(segment.fixedL ?? 0);
+    if (this.rules.fixedRuns) return at(segment.fixedL ?? 0);
     if (module === 'numseries') return at(0);
     // The finisher takes a module that is not in the plan: no level in this session yet (§6.3). A band module's plays
     // L_saved with the next band's load (F3); РДО, the tables and memory play L_saved + OVERLOAD_LEVEL_STEP.
@@ -1043,7 +1067,7 @@ export class SessionController {
    * warm-up, today's warm-up. null for the warm-up (its numbers are kept), a diagnostic and a segment without a row.
    */
   private resultOf(seg: SegmentRun): ExerciseOutcome | null {
-    if (!this.counted || seg.rows.length === 0) return null;
+    if (!this.rules.resultPerExercise || seg.rows.length === 0) return null;
     if (seg.segment.purpose === 'warmup') {
       this.warmup = this.warmupOf(seg.rows);
       this.warmupFor = this.warmup.today;
@@ -1080,16 +1104,16 @@ export class SessionController {
    * The РДО speed cycle goes on from the same history (T-R61); without it a segment plays its own order.
    */
   private planContext(seg: Pick<SegmentRun, 'index' | 'segment' | 'memoryFrom'>): PlanContext {
-    const floored = this.counted && seg.segment.purpose !== 'test_format';
+    const floored = !this.rules.fixedRuns && seg.segment.purpose !== 'test_format';
     return {
       layout: this.blockLayout(seg.segment),
       scale: this.scale,
-      diagnostic: !this.counted,
+      diagnostic: this.rules.fixedRuns,
       planSeed: this.plan.seed,
       segmentIndex: seg.index,
       floors: !floored ? null : this.past !== null ? floorsFrom(this.past) : this.fallbackFloors,
       feedback: this.plan.feedback ?? 'none',
-      rdoCount: this.counted && this.past !== null ? rdoCycleCount(this.past) : null,
+      rdoCount: this.rules.readsHistory && this.past !== null ? rdoCycleCount(this.past) : null,
       memoryFrom: seg.memoryFrom,
     };
   }
@@ -1100,7 +1124,7 @@ export class SessionController {
    * one, without the history (Р18) and in a diagnostic, which plays its own span protocol.
    */
   private memoryStart(): MemoryMode {
-    const last = this.counted && this.past !== null ? lastMemoryMode(this.past) : null;
+    const last = this.rules.readsHistory && this.past !== null ? lastMemoryMode(this.past) : null;
     return last === null ? 'digits' : nextMemoryMode(last);
   }
 
@@ -1110,7 +1134,7 @@ export class SessionController {
    * plan names none).
    */
   private blockLayout(segment: Segment): LayoutId {
-    if (!this.counted || segment.purpose === 'test_format' || segment.purpose === 'warmup') return this.layout;
+    if (this.rules.fixedRuns || segment.purpose === 'test_format' || segment.purpose === 'warmup') return this.layout;
     return this.plan.layout ?? this.layout;
   }
 
@@ -1170,14 +1194,11 @@ export class SessionController {
     return !seg.stopped && seg.blocksDone < seg.parts;
   }
 
+  /** The session end: the diagnostic row for a diagnostic (sessionRules), then the end of the session row. */
   private async finish(): Promise<void> {
-    if (this.plan.kind === 'training') {
-      this.current = { kind: 'wellbeing' };
-      return;
-    }
     const writes: Write[] = [];
     let diagnostic: DiagnosticResults | null = null;
-    if (!this.counted) {
+    if (this.rules.writesDiagnostic) {
       const results = diagnosticResults(this.diagParts, this.diagRestarts);
       diagnostic = results;
       const row = {
@@ -1245,7 +1266,7 @@ export class SessionController {
    */
   private startBlock(plan: BlockPlan): void {
     const seg = this.segment();
-    const seedIndex = this.counted ? null : this.diagnosticSeedIndex();
+    const seedIndex = this.rules.fixedRuns ? this.diagnosticSeedIndex() : null;
     const seed =
       seedIndex === null
         ? trainingBlockSeed(this.plan.seed, seg.index, seg.blocksDone, seg.attempt)
@@ -1283,15 +1304,15 @@ export class SessionController {
     const overload = active.plan.kind !== 'numseries' && active.plan.kind !== 'taskset' && active.plan.overload;
     // A training warm-up block (F5) and a test-format run (F4): lAfter = lBefore, no stability rule, no calibration and
     // no g = 2 (T-R11).
-    const warmup = this.counted && seg.segment.purpose === 'warmup';
-    const testFormat = this.counted && seg.segment.purpose === 'test_format';
+    const warmup = this.rules.movesLevels && seg.segment.purpose === 'warmup';
+    const testFormat = this.rules.movesLevels && seg.segment.purpose === 'test_format';
     // An overload block of a band module plays the next band's load at its own level and keeps it (F3); counted as 0
     // after Esc, an overload block of РДО, the tables or memory keeps its level too (F11).
     const fixedLevel = warmup || testFormat || (overload && (isBandModule(b.module) || discarded));
     const calibration = b.level !== null && !fixedLevel && this.isCalibration(b.module);
     const firstOfSegment = !overload && !fixedLevel && seg.startDrop && !seg.levelBlockStored;
     const input: DeltaInput | null =
-      this.counted && b.level !== null && !fixedLevel
+      this.rules.movesLevels && b.level !== null && !fixedLevel
         ? { score: b.score, calibration, prevScoreSameSession: this.prevScore(b.module), firstOfSegment, ...b.level }
         : null;
     const lAfter = input === null ? b.L : nextLevel(b.L, input);
@@ -1357,7 +1378,7 @@ export class SessionController {
         },
       },
     ];
-    if (this.counted) {
+    if (this.rules.movesLevels) {
       writes.push({
         label: 'saveModuleState',
         run: async () => {
@@ -1390,7 +1411,7 @@ export class SessionController {
 
   /** The metrics of a test-format run (F4), stored as summaryJson.testFormat; null for any other block. */
   private runMetrics(module: ModuleId, results: readonly TrialResult[]): TestFormatMetrics | null {
-    if (!this.counted || this.segment().segment.purpose !== 'test_format' || !isTestFormat(module)) return null;
+    if (!this.rules.movesLevels || this.segment().segment.purpose !== 'test_format' || !isTestFormat(module)) return null;
     return testFormatMetrics(module, results);
   }
 
@@ -1422,7 +1443,7 @@ export class SessionController {
     seg.escUsed = false;
     this.active = null;
     if (b.module !== 'numseries' && moving) this.levels.set(b.module, lAfter);
-    if (this.counted && isReactionModule(b.module)) {
+    if (this.rules.movesLevels && isReactionModule(b.module)) {
       const clean = this.sessionBlocks.filter((x) => x.module === b.module && isCleanBlock(x.flags) && !x.flags.includes('discarded'));
       if (detectFatigue(clean)) this.fatigueDetected.add(b.module);
     }
@@ -1445,7 +1466,7 @@ export class SessionController {
    * start, lifetimeBlocks (every stored block) stands in for the stored ones.
    */
   private isCalibration(module: ModuleId): boolean {
-    if (!this.counted) return false;
+    if (!this.rules.movesLevels) return false;
     const stored = this.levelBlocks === null ? this.states[module].lifetimeBlocks : (this.levelBlocks.get(module) ?? 0);
     const thisSession = this.sessionBlocks.filter((b) => b.module === module && movesLevel(b.flags)).length;
     return stored + thisSession < CALIBRATION_BLOCKS;

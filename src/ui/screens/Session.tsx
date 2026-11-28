@@ -22,7 +22,6 @@ import Rest from '../views/Rest';
 import ResultCard from '../views/ResultCard';
 import TableView from '../views/TableView';
 import Warnings from '../views/Warnings';
-import Wellbeing from '../views/Wellbeing';
 
 /** What the session screen uses of SessionController (tests pass a double). */
 export type SessionDriver = Pick<
@@ -40,7 +39,6 @@ export type SessionDriver = Pick<
   | 'retrySave'
   | 'retryHistory'
   | 'abandonPending'
-  | 'submitWellbeing'
   | 'ackNotice'
   | 'ackLesson'
   | 'escAllowed'
@@ -555,15 +553,6 @@ function SessionFlow({
           onExit={exit}
           onRetry={() => {
             run((c) => c.retryHistory());
-          }}
-        />
-      );
-    case 'wellbeing':
-      return (
-        <Wellbeing
-          busy={busy}
-          onSubmit={(w) => {
-            run((c) => c.submitWellbeing(w));
           }}
         />
       );

@@ -30,7 +30,7 @@ describe('stroop catalogue', () => {
 
   it('title, block size (W2-R5), stability threshold', () => {
     expect(stroop.id).toBe('stroop');
-    expect(stroop.title).toBe('Струп');
+    expect(stroop.title).toBe('Цвет и слово');
     expect(stroop.blockSize).toBe(20);
     expect(stroop.lNorm).toBe(12);
     expect(stroop.cvMax).toBe(0.235);

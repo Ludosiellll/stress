@@ -31,19 +31,6 @@ export const bandModules: Readonly<Record<BandModuleId, ReactionModule<BandField
   taskswitch,
 };
 
-export const moduleTitles: Record<ModuleId, string> = {
-  pzmr: pzmr.title,
-  szmr: szmr.title,
-  gonogo: gonogo.title,
-  rdo: rdo.title,
-  gorbov: 'Красно-чёрные таблицы Горбова',
-  schulte: 'Таблицы Шульте',
-  stroop: stroop.title,
-  taskswitch: taskswitch.title,
-  pomeh: pomeh.title,
-  memory: 'Память',
-  numseries: 'Числовые ряды',
-};
 
 /** An exercise as the screens name it (spec §8.3). */
 export interface ExerciseInfo {
@@ -192,6 +179,24 @@ export const EXERCISES: Readonly<Record<ExerciseId | 'mock', ExerciseInfo>> = Ob
     },
     'memory',
   ),
+});
+
+/**
+ * The plain name of each module: its title in the catalogue (§7.13, §8.3). The reaction modules carry the same name
+ * as their `title`.
+ */
+export const moduleTitles: Readonly<Record<ModuleId, string>> = Object.freeze({
+  pzmr: EXERCISES.pzmr.title,
+  szmr: EXERCISES.szmr.title,
+  gonogo: EXERCISES.gonogo.title,
+  rdo: EXERCISES.rdo.title,
+  gorbov: EXERCISES.gorbov.title,
+  schulte: EXERCISES.schulte.title,
+  stroop: EXERCISES.stroop.title,
+  taskswitch: EXERCISES.taskswitch.title,
+  pomeh: EXERCISES.pomeh.title,
+  memory: EXERCISES.memory.title,
+  numseries: EXERCISES.numseries.title,
 });
 
 /** The order of the catalogue table (spec §8.3). */

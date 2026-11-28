@@ -120,7 +120,7 @@ const coloursOf = (p: GoNoGoParams): Colours => (p.swapped ? SWAPPED : PLAIN);
  */
 export const gonogo: ReactionModule<GoNoGoParams> = {
   id: 'gonogo',
-  title: 'Go/No-Go',
+  title: 'Нажать или удержаться',
   lNorm: L_NORM.gonogo,
   blockSize: BLOCK_SIZE,
   bands: BANDS,

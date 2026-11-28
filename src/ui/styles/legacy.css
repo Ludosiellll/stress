@@ -183,16 +183,6 @@
     margin-top: 0.6em;
   }
 
-  :where(.app-chrome) .wellbeing input[type='number'] {
-    width: 6em;
-    padding: 6px 8px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-  }
-
   :where(.app-chrome) .choice-inline {
     margin-right: 16px;
   }
@@ -389,23 +379,4 @@
     max-width: 420px;
     accent-color: var(--pen);
   }
-}
-
-/*
- * Outside the layer: where a new component's class meets the old markup, the old screen keeps its look. The wellbeing
- * row is a <label class="field">, not the answer field of the new screens.
- */
-:where(.app-chrome) .wellbeing .field {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: auto;
-  min-width: 0;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  color: inherit;
-  margin: 12px 0;
-  font: inherit;
 }

@@ -54,7 +54,7 @@ export function rdoCyclePeriod(count: number): number {
 /** РДО: press exactly when the moving marker reaches the target mark. */
 export const rdo: ReactionModule<RdoParams> = {
   id: 'rdo',
-  title: 'Реакция на движущийся объект',
+  title: 'Поймай момент',
   lNorm: L_NORM.rdo,
   blockSize: BLOCK_SIZE,
 
