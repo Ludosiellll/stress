@@ -6,6 +6,7 @@ import { useApp } from '../AppContext';
 import LineChart from '../charts/LineChart';
 import { logEvent } from '../errorLog';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
+import { useProfile } from '../profile';
 import { loadExercisePage, type ExercisePageModel, type PageExerciseId, type RatingChart } from '../resultsModel';
 import { dataAction, dataScreen } from '../screenIds';
 
@@ -62,17 +63,19 @@ export function RatingLine({ chart }: { chart: RatingChart }) {
 /**
  * The page of an exercise (spec §7.11, «Страница упражнения»; `data-screen="results-exercise"`): the name, «На отборе
  * это называют: …», one chart of its results, «Обычно», «Лучший» and «Тренировать отдельно», the main action (Enter,
- * not from another control). Esc goes back to «Результаты» (§8.1).
+ * not from another control). Esc goes back to «Результаты» (§8.1). On the phone (frame a-results-exercise) the set it
+ * plays is marked for the phone.
  */
 export default function ResultsExercise({ exercise, onBack, onStart }: ResultsExerciseProps) {
   const { repo } = useApp();
+  const profile = useProfile();
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
-    loadExercisePage(repo, exercise, new Date()).then(
+    loadExercisePage(repo, exercise, new Date(), profile).then(
       (p) => {
         if (!live) return;
         setPage(p);
@@ -86,7 +89,7 @@ export default function ResultsExercise({ exercise, onBack, onStart }: ResultsEx
     return () => {
       live = false;
     };
-  }, [repo, exercise, attempt]);
+  }, [repo, exercise, attempt, profile]);
 
   useKeyDown((e) => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;

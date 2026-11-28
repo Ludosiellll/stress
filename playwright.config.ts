@@ -19,7 +19,12 @@ export default defineConfig({
     baseURL: origin,
     trace: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    // The laptop: every spec but the phone's (its list is the one it always was).
+    { name: 'chromium', testIgnore: '**/phone/**', use: { ...devices['Desktop Chrome'] } },
+    // The phone (phone spec §9): its own specs and fixtures, a phone window with touch.
+    { name: 'phone', testDir: 'tests/e2e/phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 } },
+  ],
   webServer: {
     command: `npm run build && npx vite preview --port ${String(port)} --strictPort`,
     url: origin,

@@ -2,7 +2,7 @@ import { daysBetween, localDayNumber, signedDaysBetween } from './dates';
 import { DIAGNOSTIC_VOLUME } from './diagnostic';
 import { dayLayout } from './layouts';
 import { TAPER_DAYS, isCalibrated, type PhaseId, type PhaseInfo } from './phases';
-import { SET_SIZE, type ExerciseId, type LayoutId, type LogicExerciseId, type ModuleId, type SessionKind } from './types';
+import { SET_SIZE, type ExerciseId, type LayoutId, type LogicExerciseId, type ModuleId, type Profile, type SessionKind } from './types';
 
 export { daysBetween };
 
@@ -105,6 +105,16 @@ export interface SessionPlan {
   diagnosticNumber?: number;
   /** Diagnostics: the index their block seeds come from (diagnosticSegmentSeed); diagnosticNumber when absent. */
   diagnosticSeedIndex?: number;
+  /**
+   * A plan of the phone (phone spec §3.2): the session reads the device from it (the time of a typed answer, the words of
+   * the test's tips). Absent on the laptop.
+   */
+  profile?: 'mobile';
+}
+
+/** A plan for the device of `profile` (phone spec §3.2): the laptop's is the same object, the phone's a copy marked «mobile». */
+export function onProfile(plan: SessionPlan, profile: Profile): SessionPlan {
+  return profile === 'mobile' ? { ...plan, profile: 'mobile' } : plan;
 }
 
 export interface ModuleState {

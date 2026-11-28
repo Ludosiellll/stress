@@ -48,8 +48,11 @@ export const SCREEN_IDS = [
 ] as const;
 export type ScreenId = (typeof SCREEN_IDS)[number];
 
-/** The main action of a screen (Enter), the second one, leaving the session, back from a nested page. */
-export type ActionId = 'primary' | 'secondary' | 'exit' | 'back';
+/**
+ * The main action of a screen (Enter), the second one, leaving the session, back from a nested page; on the phone also
+ * «Пауза», «Пропустить» and «Все задания» of the test (phone spec §4).
+ */
+export type ActionId = 'primary' | 'secondary' | 'exit' | 'back' | 'pause' | 'skip' | 'all';
 
 /** A navigation item. */
 export type NavId = 'home' | 'results' | 'exercises' | 'settings';

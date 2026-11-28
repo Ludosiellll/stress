@@ -1,0 +1,7 @@
+{
+  "identifier": "mobile",
+  "description": "Разрешения окна на телефоне: выход из приложения кнопкой «Назад» на «Сегодня»",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["core:app:allow-exit"]
+}

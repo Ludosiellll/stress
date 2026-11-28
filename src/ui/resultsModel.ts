@@ -3,14 +3,16 @@ import type { Repository } from '../data/repository';
 import type { BlockRow, DiagnosticRow, LogicItemRow, SessionRow } from '../data/rows';
 import { applySet, defaultExerciseState, type LogicDeriveItem } from '../engine/deriveLogic';
 import { parseResults } from '../engine/diagnostic';
+import { mockLevelOf } from '../engine/mockPlan';
 import type { Rating } from '../engine/elo';
 import type { SessionPlan } from '../engine/planner';
-import { isLogicExerciseId, LOGIC_EXERCISE_IDS, SET_SIZE, type LogicExerciseId, type SeriesRatingKey } from '../engine/types';
+import { isLogicExerciseId, LOGIC_EXERCISE_IDS, SET_SIZE, type LogicExerciseId, type Profile, type SeriesRatingKey } from '../engine/types';
 import { higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf, whole } from '../engine/verdict';
 import { EXERCISES } from '../modules/registry';
 import { storedMocks } from '../session/mockResult';
 import { buildResultHistory, kindOf, type ResultHistory } from '../session/resultModel';
-import { MOCK_FIRST_LINE, MOCK_GOAL_LINE, mockChartLabel, mockLastLine } from '../session/wording/mock';
+import { LEVEL_WORDS, MOCK_FIRST_LINE, MOCK_GOAL_LINE, mockChartLabel, mockLastLine } from '../session/wording/mock';
+import { dayWord, mockLastLine as phoneMockLine } from '../session/wording/phone';
 import {
   bestLine,
   bestSetLine,
@@ -312,6 +314,39 @@ function mockSection(blocks: readonly BlockRow[], now: Date): MockSection {
   };
 }
 
+/** Section 1 on the phone (phone spec §4.4; frame a-results): the score drawn large, the word of its level under it. */
+export interface PhoneMockSection {
+  /** «27 из 50»; null — no test stored. */
+  score: string | null;
+  /** «выше среднего»; null — none. */
+  level: string | null;
+  /** «Цель — 25 и больше. Последний раз — сегодня.», or «Первый тест — на третий день тренировок.» before the first one. */
+  line: string;
+  /** The scores of the tests, as on the laptop; null — none. */
+  chart: MockSection['chart'];
+}
+
+/** Section 1 of the phone from the stored tests (storedMocks, as the laptop's section reads them). */
+export function phoneMockSection(blocks: readonly BlockRow[], now: Date): PhoneMockSection {
+  const last = storedMocks(blocks).at(-1);
+  if (last === undefined) return { score: null, level: null, line: MOCK_FIRST_LINE, chart: null };
+  const { score, chart } = mockSection(blocks, now);
+  return { score, level: LEVEL_WORDS[mockLevelOf(last.score, last.total)], line: phoneMockLine(dayWord(last.at, now)), chart };
+}
+
+/** «Результаты» on the phone (phone spec §4.4): the test and «Счёт и логика»; the rest of the history is kept, not shown. */
+export interface PhoneResultsModel {
+  mock: PhoneMockSection;
+  logic: readonly LogicRow[];
+}
+
+export async function loadPhoneResultsModel(repo: Repository, now: Date): Promise<PhoneResultsModel> {
+  const [blocks, sessions, items] = await Promise.all([repo.listBlocks(), repo.listSessions(), repo.listLogicItems()]);
+  const history = buildResultHistory(blocks, sessions);
+  const lines = ratingTimelines(sessions, blocks, items);
+  return { mock: phoneMockSection(blocks, now), logic: LOGIC_EXERCISE_IDS.map((e) => logicRowOf(e, history, lines.get(e) ?? [], now)) };
+}
+
 /** The model of the page from the stored rows (one read of blocks, sessions and logic items; diagnostics by `at`). */
 export function resultsModel(
   blocks: readonly BlockRow[],
@@ -442,11 +477,11 @@ export function logicPage(exercise: LogicExerciseId, blocks: readonly BlockRow[]
 /**
  * The page and the plan of «Тренировать отдельно»: the free plan of the exercise as «Упражнения» makes it (freePlan of
  * freeRecipe: the seed from the day, the exercise and the sessions so far; the phase and the layout of the day, F15, F9);
- * an exercise of «Счёт и логика» plays one free set.
+ * an exercise of «Счёт и логика» plays one free set. On the phone the plan is marked «mobile».
  */
-export async function loadExercisePage(repo: Repository, exercise: PageExerciseId, now: Date): Promise<ExercisePageModel & { plan: SessionPlan }> {
+export async function loadExercisePage(repo: Repository, exercise: PageExerciseId, now: Date, profile: Profile = 'desktop'): Promise<ExercisePageModel & { plan: SessionPlan }> {
   const [blocks, sessions, states, settings] = await Promise.all([repo.listBlocks(), repo.listSessions(), repo.getModuleStates(), repo.getSettings()]);
-  const plan = freePlan(exercise, freeRecipe({ states, sessions, settings, blocks }, localDate(now)));
+  const plan = freePlan(exercise, freeRecipe({ states, sessions, settings, blocks }, localDate(now)), profile);
   if (isLogicExerciseId(exercise)) return { ...logicPage(exercise, blocks, sessions, await repo.listLogicItems(), now), plan };
   return { ...exercisePage(exercise, blocks, sessions, now), plan };
 }

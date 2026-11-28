@@ -6,6 +6,7 @@ import { logEvent } from '../errorLog';
 import { localDate } from '../format';
 import { loadHomeModel, type DayCardModel, type HomeModel } from '../homeModel';
 import { fromControl, isEnter, useKeyDown } from '../keys';
+import { useProfile } from '../profile';
 import { dataAction, dataScreen } from '../screenIds';
 import DayCard from '../views/DayCard';
 
@@ -45,10 +46,12 @@ function TestLine({ test, onSettings }: { test: HomeModel['test']; onSettings: (
  * обычная тренировка» writes today to the setting and reads the day again; if it cannot, the screen says so (U-R40). A
  * window left open past midnight reads the new day when it gets the focus back, within a minute even without a focus
  * event (the computer slept with the window in front), and on Enter, which then starts nothing until the new day is on
- * screen (Review Focus 4, U-R40). Nothing takes the focus: Tab starts at the top bar.
+ * screen (Review Focus 4, U-R40). Nothing takes the focus: Tab starts at the top bar. On the phone (phone spec §4.2;
+ * frames a-today, a-today-done) the day has card 1 only, from the phone's plan, and no other card to name at its end.
  */
 export default function Home({ onStart, onSettings }: HomeProps) {
   const { repo } = useApp();
+  const profile = useProfile();
   /** The model on screen and the local day it was read for. */
   const [shown, setShown] = useState<{ day: string; model: HomeModel } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +75,7 @@ export default function Home({ onStart, onSettings }: HomeProps) {
 
   useEffect(() => {
     let live = true;
-    loadHomeModel(repo, today).then(
+    loadHomeModel(repo, today, profile).then(
       (m) => {
         if (!live) return;
         setShown({ day: today, model: m });
@@ -86,9 +89,9 @@ export default function Home({ onStart, onSettings }: HomeProps) {
     return () => {
       live = false;
     };
-  }, [repo, today, attempt]);
+  }, [repo, today, attempt, profile]);
 
-  const cards = model === null ? [] : [model.cards.logic, model.cards.reaction];
+  const cards = model === null ? [] : profile === 'mobile' ? [model.cards.logic] : [model.cards.logic, model.cards.reaction];
   const start = (card: DayCardModel): void => {
     const other = cards.find((c) => c.part !== card.part && c.state !== 'done');
     onStart(card.plan, other?.part ?? null);

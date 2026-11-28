@@ -1,0 +1,592 @@
+/*
+ * The phone (phone spec §4, §8; mockup docs/design/mockup-android.html, frames a-today … a-settings). Every rule starts
+ * with :root[data-profile="mobile"]: on the laptop not one of them applies (App sets data-profile="desktop"). The file is
+ * imported last; its selectors are also more specific than the :where(.app-chrome) rules of paper.css, so nothing here
+ * needs !important. The components of the laptop are not changed for the phone: what the phone does not show (the key
+ * badges, the key lines) is hidden here.
+ */
+
+/* ---------- the document: no double-tap zoom, no text inflation; the sections in the font of the mockup ---------- */
+
+:root[data-profile="mobile"] {
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+:root[data-profile="mobile"] body {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The sections scroll above the tabs, which stand on the bottom edge with the safe area under them. */
+:root[data-profile="mobile"] main.app-chrome {
+  padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+:root[data-profile="mobile"] main.app-chrome .t-title {
+  font: 600 26px/32px var(--font-ui);
+  letter-spacing: -0.01em;
+}
+
+:root[data-profile="mobile"] main.app-chrome .t-card {
+  font: 600 20px/26px var(--font-ui);
+}
+
+/* One column the width of the screen, 16 px at the sides (the 640 px column of the laptop is the whole width here). */
+:root[data-profile="mobile"] .today,
+:root[data-profile="mobile"] .results-page,
+:root[data-profile="mobile"] .exercises,
+:root[data-profile="mobile"] .settings {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0 16px 24px;
+}
+
+/* ---------- the key badges and key lines: the phone has buttons, not keys (§4 «Общее»; the numbers of options stay) ---------- */
+
+:root[data-profile="mobile"] .btn kbd,
+:root[data-profile="mobile"] .keys-line,
+:root[data-profile="mobile"] .dev-esc,
+:root[data-profile="mobile"] .keycaps {
+  display: none;
+}
+
+/* ---------- controls: every place to touch at least 44 px (§8) ---------- */
+
+:root[data-profile="mobile"] main.app-chrome .btn {
+  justify-content: center;
+}
+
+:root[data-profile="mobile"] main.app-chrome .btn-small {
+  height: 44px;
+}
+
+:root[data-profile="mobile"] main.app-chrome .link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* ---------- the tabs (§4.1; frames a-…: .tabbar) ---------- */
+
+:root[data-profile="mobile"] .tabbar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  display: flex;
+  height: calc(56px + env(safe-area-inset-bottom, 0px));
+  padding: 0 4px env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+:root[data-profile="mobile"] .tabbar-item {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-soft);
+  font: 500 15px/1 var(--font-ui);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* The current section: the text colour, a heavier weight and the pen's line along the top edge. */
+:root[data-profile="mobile"] .tabbar-item[aria-current='page'] {
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 3px 0 var(--pen);
+}
+
+:root[data-profile="mobile"] .tabbar-item:disabled {
+  color: var(--text-soft);
+  cursor: default;
+}
+
+:root[data-profile="mobile"] .tabbar-item:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+
+@media (max-width: 340px) {
+  :root[data-profile="mobile"] .tabbar-item {
+    font-size: 14px;
+    letter-spacing: -0.03em;
+  }
+}
+
+/* ---------- «Сегодня» (§4.2; frames a-today, a-today-done, a-today-412) ---------- */
+
+:root[data-profile="mobile"] .today .day {
+  display: block;
+  padding: 24px 0 20px;
+}
+
+:root[data-profile="mobile"] .today .day p {
+  margin: 4px 0 0;
+}
+
+:root[data-profile="mobile"] .today .day-part {
+  margin-top: 0;
+}
+
+:root[data-profile="mobile"] .today .card {
+  padding: 18px;
+}
+
+:root[data-profile="mobile"] .today .part-head {
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+
+:root[data-profile="mobile"] .today .part-head span {
+  font-size: 15px;
+}
+
+/* The exercises of the card one under another: the name, its line under it. */
+:root[data-profile="mobile"] .today .inside {
+  display: block;
+  margin: 10px 0 18px;
+}
+
+:root[data-profile="mobile"] .today .inside li {
+  display: block;
+  padding: 7px 0;
+}
+
+:root[data-profile="mobile"] .today .inside b {
+  display: block;
+  min-width: 0;
+  line-height: 24px;
+}
+
+:root[data-profile="mobile"] .today .inside span {
+  display: block;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+:root[data-profile="mobile"] .today .card .btn {
+  width: 100%;
+  padding: 0 18px;
+}
+
+/* A done card: its name, then the tick and the line of §7.9. */
+:root[data-profile="mobile"] .today .part.is-row {
+  display: block;
+}
+
+:root[data-profile="mobile"] .today .part.is-row .done {
+  align-items: flex-start;
+  margin-top: 10px;
+  font-size: 17px;
+  line-height: 24px;
+}
+
+:root[data-profile="mobile"] .today .under {
+  margin-top: 8px;
+}
+
+:root[data-profile="mobile"] .today .day-lines {
+  margin-top: 16px;
+}
+
+:root[data-profile="mobile"] .today .day-lines p {
+  font-size: 15px;
+}
+
+:root[data-profile="mobile"] .today .day-lines .is-all-done {
+  margin: 28px 0 16px;
+  font: 500 20px/28px var(--font-ui);
+}
+
+/* ---------- the head of a section: its title, a line under it (§4 «Общее») ---------- */
+
+:root[data-profile="mobile"] .pagehead {
+  padding: 24px 0 6px;
+}
+
+:root[data-profile="mobile"] .pagehead p {
+  margin: 4px 0 0;
+  color: var(--text-soft);
+  font-size: 15px;
+}
+
+:root[data-profile="mobile"] .results-page.is-phone > .t-title,
+:root[data-profile="mobile"] .settings.is-phone > .t-title {
+  margin: 0;
+  padding: 24px 0 4px;
+}
+
+/* ---------- «Упражнения» (§4.3; frame a-exercises) ---------- */
+
+:root[data-profile="mobile"] .ex-mock {
+  margin-top: 14px;
+  padding: 16px 18px;
+}
+
+:root[data-profile="mobile"] .ex-mock p {
+  margin-top: 4px;
+  color: var(--text-soft);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+:root[data-profile="mobile"] .ex-mock .btn {
+  width: 100%;
+  height: 44px;
+  margin-top: 14px;
+  font-size: 16px;
+}
+
+:root[data-profile="mobile"] .exercises.is-phone .ex-group {
+  margin: 24px 0 8px;
+  font: 600 18px/24px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .ex-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row the width of the screen: the name and when it was done, what it trains under them, a chevron at the right. */
+:root[data-profile="mobile"] .ex-row {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  margin: 0;
+  padding: 10px 28px 10px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font: 400 15px/21px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+:root[data-profile="mobile"] .ex-list > li:last-child .ex-row {
+  border-bottom: 1px solid var(--border);
+}
+
+:root[data-profile="mobile"] .ex-row::after,
+:root[data-profile="mobile"] .rrow::after {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  width: 9px;
+  height: 9px;
+  border-top: 2px solid var(--text-soft);
+  border-right: 2px solid var(--text-soft);
+  transform: translateY(-50%) rotate(45deg);
+  content: '';
+}
+
+:root[data-profile="mobile"] .ex-row .ex-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0 10px;
+}
+
+:root[data-profile="mobile"] .ex-row .ex-head b {
+  font: 500 17px/24px var(--font-ui);
+  white-space: normal;
+}
+
+:root[data-profile="mobile"] .ex-row .ex-head span {
+  margin-left: auto;
+  color: var(--text-soft);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+:root[data-profile="mobile"] .ex-row .ex-about {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-soft);
+}
+
+/* ---------- «Результаты» (§4.4; frames a-results, a-results-exercise) ---------- */
+
+:root[data-profile="mobile"] .results-page.is-phone .sec {
+  margin-top: 0;
+}
+
+:root[data-profile="mobile"] .results-page.is-phone .sec h2 {
+  margin: 24px 0 8px;
+  font: 600 18px/24px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .results-page.is-phone .mockcard {
+  padding: 16px 18px;
+}
+
+:root[data-profile="mobile"] .results-page.is-phone .score {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+:root[data-profile="mobile"] .results-page.is-phone .score-n {
+  margin: 0;
+  font: 500 30px/36px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  word-spacing: -0.18em;
+}
+
+:root[data-profile="mobile"] .results-page.is-phone .score-l {
+  margin: 0;
+  font-weight: 600;
+}
+
+:root[data-profile="mobile"] .results-page.is-phone .spark {
+  flex: none;
+  width: 132px;
+  height: 64px;
+}
+
+:root[data-profile="mobile"] .results-page.is-phone .spark .ch-goal {
+  stroke: var(--text-soft);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+:root[data-profile="mobile"] .results-page.is-phone .spark .ch-line {
+  fill: none;
+  stroke: var(--pen);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+:root[data-profile="mobile"] .results-page.is-phone .spark .ch-dot {
+  fill: var(--pen);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+:root[data-profile="mobile"] .results-page.is-phone .mock-line {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+/* A row of «Счёт и логика»: the name and «{x} из {n}» on one line, the difficulty under them, a chevron at the right. */
+:root[data-profile="mobile"] .rrow {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 12px;
+  width: 100%;
+  min-height: 64px;
+  margin: 0;
+  padding: 10px 28px 10px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font: 400 17px/24px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+:root[data-profile="mobile"] .rrows > .rrow:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+:root[data-profile="mobile"] .rrow .rrow-name {
+  font-weight: 500;
+}
+
+:root[data-profile="mobile"] .rrow .rrow-value {
+  font: 500 16px/24px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  word-spacing: -0.18em;
+}
+
+:root[data-profile="mobile"] .rrow .rrow-sub {
+  grid-column: 1 / -1;
+  color: var(--text-soft);
+  font-size: 15px;
+  line-height: 20px;
+}
+
+/* The page of an exercise: «Назад», the name, the chart without a frame, «Обычно» and «Лучший» as rows. */
+:root[data-profile="mobile"] .results-page.results-exercise {
+  padding-top: 4px;
+  padding-bottom: 96px;
+}
+
+:root[data-profile="mobile"] .results-exercise .back {
+  margin-left: -2px;
+  font-size: 17px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+:root[data-profile="mobile"] .results-exercise .back::before {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin: 0 10px 0 4px;
+  border-bottom: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+  transform: rotate(45deg);
+  content: '';
+}
+
+:root[data-profile="mobile"] .results-exercise .t-title {
+  margin-top: 8px;
+}
+
+:root[data-profile="mobile"] .results-exercise .alias {
+  font-size: 15px;
+  line-height: 22px;
+}
+
+:root[data-profile="mobile"] .results-exercise .ex-chart {
+  margin-top: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+:root[data-profile="mobile"] .results-exercise .rating-chart figcaption {
+  font-size: 15px;
+  text-align: left;
+}
+
+:root[data-profile="mobile"] .results-exercise .ex-lines {
+  margin-top: 18px;
+}
+
+:root[data-profile="mobile"] .results-exercise .ex-lines p {
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+:root[data-profile="mobile"] .results-exercise .ex-lines p:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+/* «Тренировать отдельно» stays at the bottom of the screen, above the tabs (§4 «Общее»). */
+:root[data-profile="mobile"] .results-exercise > .btn-primary {
+  position: fixed;
+  right: 16px;
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  left: 16px;
+  z-index: 4;
+  margin: 0;
+  box-shadow: 0 0 0 12px var(--bg);
+}
+
+/* ---------- «Настройки» (§4.5; frame a-settings) ---------- */
+
+:root[data-profile="mobile"] .settings.is-phone {
+  padding-top: 0;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .set {
+  display: block;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+
+:root[data-profile="mobile"] .settings.is-phone .set:first-of-type {
+  border-top: 0;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .set h2,
+:root[data-profile="mobile"] .settings.is-phone .restore h3 {
+  margin: 0 0 8px;
+  font: 600 17px/24px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .settings.is-phone .set-line {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* The date field fills the line, its text 16 px or more (no zoom on focus). */
+:root[data-profile="mobile"] .settings.is-phone .field.is-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 48px;
+  font-size: 17px;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .seg > button {
+  min-height: 44px;
+}
+
+/* The copy of the data: the two buttons the width of the screen, one under the other; the line under them. */
+:root[data-profile="mobile"] .settings.is-phone .restore {
+  display: block;
+  padding: 0;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .restore .set-line {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .restore > p,
+:root[data-profile="mobile"] .settings.is-phone .more-message {
+  margin-top: 8px;
+  padding: 0;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .set-copy > .small {
+  margin-top: 8px;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .btn-small {
+  width: 100%;
+  font-size: 16px;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .set-version .set-line {
+  color: var(--text-soft);
+  font-size: 15px;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .set-version .link {
+  font-size: 15px;
+}
+
+:root[data-profile="mobile"] .settings.is-phone .licences pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

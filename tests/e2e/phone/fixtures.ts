@@ -1,0 +1,114 @@
+import { readFileSync } from 'node:fs';
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import type { NavId } from '../../../src/ui/screenIds';
+
+/**
+ * The fixtures of the phone project (phone spec §9): the window is the project's (390 × 844, touch), not the 1280 × 800
+ * of the shared fixtures; the console guard is the same. Back, leaving the app and hiding it are the browser's stand-ins
+ * of the Android events (window events `trainer:back`, `trainer:left`; `visibilitychange`).
+ */
+
+/** The app in e2e mode with shrunk sessions, as the phone. */
+export const PHONE_URL = '/?e2e=1&scale=0.02&profile=mobile';
+
+function watchErrors(page: Page, errors: string[]): void {
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+  });
+  page.on('pageerror', (e) => {
+    errors.push(`pageerror: ${e.message}`);
+  });
+}
+
+/** Every phone test fails if the page logs a console error or throws an uncaught error. */
+export const test = base.extend<{ consoleGuard: string[] }>({
+  consoleGuard: [
+    async ({ page }, use) => {
+      const errors: string[] = [];
+      watchErrors(page, errors);
+      await use(errors);
+      expect(errors, 'console errors and uncaught page errors').toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+export { expect };
+
+declare global {
+  interface Window {
+    /** How many times the app asked to be left (window event `trainer:left`). */
+    __left?: number;
+  }
+}
+
+/** Opens the phone and waits for «Сегодня» with its card; counts the app's requests to be left from then on. */
+export async function openPhone(page: Page): Promise<void> {
+  await page.goto(PHONE_URL);
+  await expect(page.locator('[data-screen="home"] [data-part]').first()).toBeVisible();
+  await page.evaluate(() => {
+    window.__left = 0;
+    window.addEventListener('trainer:left', () => {
+      window.__left = (window.__left ?? 0) + 1;
+    });
+  });
+}
+
+/** How many times the app asked to be left since openPhone. */
+export function leftCount(page: Page): Promise<number> {
+  return page.evaluate(() => window.__left ?? 0);
+}
+
+/** Presses the system Back button once. */
+export async function back(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('trainer:back'));
+  });
+}
+
+/**
+ * Presses Back until `what` shows: a training screen listens a task after it came up (useKeyDown), so a Back right after
+ * it can be lost. Only for a target a further Back leaves as it is (the pause ignores it).
+ */
+export async function backUntil(page: Page, what: Locator): Promise<void> {
+  await expect(async () => {
+    await back(page);
+    await expect(what).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+}
+
+/** The app hidden (a call, «Домой», the screen off) and shown again: the page's visibility and its event. */
+async function setVisibility(page: Page, state: 'hidden' | 'visible'): Promise<void> {
+  await page.evaluate((s) => {
+    Object.defineProperty(document, 'visibilityState', { value: s, configurable: true });
+    Object.defineProperty(document, 'hidden', { value: s === 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+}
+export const hide = (page: Page): Promise<void> => setVisibility(page, 'hidden');
+export const show = (page: Page): Promise<void> => setVisibility(page, 'visible');
+
+/** A tab at the bottom, tapped; waits for its section. */
+export async function tab(page: Page, where: NavId): Promise<void> {
+  await page.locator(`.tabbar [data-nav="${where}"]`).tap();
+  await expect(page.locator(`[data-screen="${where}"]`)).toBeVisible();
+}
+
+/** Nothing on the page sticks out sideways: the document is as wide as the window. */
+export async function expectNoSideScroll(page: Page, what: string): Promise<void> {
+  const { scroll, width } = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: window.innerWidth }));
+  expect(scroll, `${what}: the page is ${String(scroll)} px wide in a ${String(width)} px window`).toBeLessThanOrEqual(width);
+}
+
+/**
+ * «Сохранить копию данных» on the tab «Настройки» (the phone has no «Дополнительно»); returns the text of the
+ * trainer-export-*.json download and goes back to «Сегодня».
+ */
+export async function phoneExport(page: Page): Promise<string> {
+  await tab(page, 'settings');
+  const download = page.waitForEvent('download', { predicate: (d) => /^trainer-export-.*\.json$/.test(d.suggestedFilename()) });
+  await page.getByRole('button', { name: 'Сохранить копию данных' }).tap();
+  const path = await (await download).path();
+  await tab(page, 'home');
+  return readFileSync(path, 'utf8');
+}

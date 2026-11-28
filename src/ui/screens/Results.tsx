@@ -1,10 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { EXERCISES } from '../../modules/registry';
 import { MOCK_LABELS } from '../../session/wording/mock';
+import { difficultyLine } from '../../session/wording/phone';
 import { logicRowLabel, RESULTS_TEXT, rowLabel } from '../../session/wording/results';
 import { useApp } from '../AppContext';
 import { logEvent } from '../errorLog';
-import { loadResultsModel, type LogicRow, type MockSection, type PageExerciseId, type ResultsModel, type ResultsRow } from '../resultsModel';
+import { useProfile } from '../profile';
+import {
+  loadPhoneResultsModel,
+  loadResultsModel,
+  type LogicRow,
+  type MockSection,
+  type PageExerciseId,
+  type PhoneMockSection,
+  type PhoneResultsModel,
+  type ResultsModel,
+  type ResultsRow,
+} from '../resultsModel';
 import { dataAction, dataScreen } from '../screenIds';
 import Progress from './Progress';
 
@@ -177,6 +189,132 @@ function MockPart({ section }: { section: MockSection }) {
   );
 }
 
+// ---------- the phone (phone spec §4.4; frames a-results, a-results-exercise) ----------
+
+/** The heading of the section on the phone (the laptop names it in its top bar). */
+const RESULTS_TITLE = 'Результаты';
+
+/** The small chart of the phone (frame a-results, `.spark`): 132 × 64, the scores from 0 to 50, the goal dashed. */
+const SPARK = { width: 132, height: 64, edge: 8, top: 6, bottom: 58 } as const;
+const sparkY = (of50: number): number => Math.round((SPARK.bottom - (of50 / SCALE) * (SPARK.bottom - SPARK.top)) * 10) / 10;
+
+function MockSpark({ chart }: { chart: NonNullable<MockSection['chart']> }) {
+  const n = chart.points.length;
+  const x = (i: number): number => (n === 1 ? SPARK.width / 2 : Math.round((SPARK.edge + (i * (SPARK.width - 2 * SPARK.edge)) / (n - 1)) * 10) / 10);
+  const dots = chart.points.map((p, i) => ({ x: x(i), y: sparkY(p.of50) }));
+  const goal = sparkY(GOAL);
+  return (
+    <svg className="spark" viewBox={`0 0 ${String(SPARK.width)} ${String(SPARK.height)}`} role="img" aria-label={chart.label}>
+      <line className="ch-goal" x1={0} y1={goal} x2={SPARK.width} y2={goal} />
+      {n > 1 && <polyline className="ch-line" points={dots.map((d) => `${String(d.x)},${String(d.y)}`).join(' ')} />}
+      {dots.map((d, i) => (
+        <circle key={i} className="ch-dot" cx={d.x} cy={d.y} r={4} />
+      ))}
+    </svg>
+  );
+}
+
+/** Section 1 on the phone: «{балл} из 50» large, the word of its level, the chart beside; the line of the goal and the day. */
+function PhoneMock({ section }: { section: PhoneMockSection }) {
+  return (
+    <section className="sec" aria-labelledby="results-mock">
+      <h2 id="results-mock">{EXERCISES.mock.title}</h2>
+      <div className="card mockcard">
+        {section.score !== null && (
+          <div className="score">
+            <div>
+              <p className="score-n">{section.score}</p>
+              <p className="score-l">{section.level}</p>
+            </div>
+            {section.chart !== null && <MockSpark chart={section.chart} />}
+          </div>
+        )}
+        <p className="mock-line">{section.line}</p>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * A row of «Счёт и логика» on the phone: the name, under it «сложность {слово}» (or «ещё не тренировал»), on the right
+ * «{x} из {n}» — empty without a number. The whole row opens the page of the exercise.
+ */
+function PhoneRow({ row, onOpen, focused }: { row: LogicRow; onOpen: () => void; focused: boolean }) {
+  const ref = useFocused(focused);
+  const number = /\d/u.test(row.usual);
+  const sub = !number ? row.usual : row.word === null ? '' : difficultyLine(row.word);
+  return (
+    <button ref={ref} type="button" className="rrow" data-exercise={row.exercise} aria-label={logicRowLabel(row)} onClick={onOpen}>
+      <span className="rrow-name">{row.title}</span>
+      <span className="rrow-value num">{number ? row.usual : ''}</span>
+      <span className="rrow-sub">{sub}</span>
+    </button>
+  );
+}
+
+/**
+ * «Результаты» on the phone (phone spec §4.4): the title, «Как на тесте» and «Счёт и логика». The sections of reaction,
+ * memory and the checks, and «Подробнее», are not on the phone (M-R2, M-R17): a history restored from the laptop is kept
+ * whole, only these two are shown.
+ */
+function PhoneResults({ onOpen, focus }: ResultsProps) {
+  const { repo } = useApp();
+  const [model, setModel] = useState<PhoneResultsModel | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    loadPhoneResultsModel(repo, new Date()).then(
+      (m) => {
+        if (!live) return;
+        setModel(m);
+        setError(null);
+      },
+      (e: unknown) => {
+        void logEvent(repo, 'error', `Результаты: не удалось загрузить данные: ${errorText(e)}`, e instanceof Error ? (e.stack ?? '') : '');
+        if (live) setError(errorText(e));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [repo, attempt]);
+
+  if (error !== null && model === null) return <LoadError error={error} retry={() => { setError(null); setAttempt((n) => n + 1); }} />;
+  if (model === null) return <p {...dataScreen('loading')}>{RESULTS_TEXT.loading}</p>;
+  return (
+    <div className="results-page is-phone" {...dataScreen('results')}>
+      <h1 className="t-title">{RESULTS_TITLE}</h1>
+      <PhoneMock section={model.mock} />
+      <section className="sec" aria-labelledby="results-logic">
+        <h2 id="results-logic">{RESULTS_TEXT.logic}</h2>
+        <div className="rrows">
+          {model.logic.map((r) => (
+            <PhoneRow key={r.exercise} row={r} focused={r.exercise === focus} onOpen={() => { onOpen(r.exercise); }} />
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/** A section that did not load: the reason and «Повторить». */
+function LoadError({ error, retry }: { error: string; retry: () => void }) {
+  return (
+    <div {...dataScreen('load-error')}>
+      <p role="alert">
+        {RESULTS_TEXT.loadError}: {error}
+      </p>
+      <div className="actions">
+        <button type="button" {...dataAction('primary')} onClick={retry}>
+          {RESULTS_TEXT.retry}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** The heading of the checks inside the old «Прогресс» (Progress.tsx, the section «Контрольные диагностики»). */
 const CHECKS_HEADING = '#diagnostics-title';
 
@@ -184,9 +322,14 @@ const CHECKS_HEADING = '#diagnostics-title';
  * «Результаты» (spec §7.11; mockup frame 8): «Как на тесте», «Счёт и логика», «Реакция и внимание», «Память»,
  * «Проверки» and «Подробнее». «Подробнее» is folded; inside it the old «Прогресс», unchanged and
  * loaded when it is opened (ruling U-R38). A check opens it scrolled to its checks, once they are drawn: the checks
- * live there (the focus stays on «Подробнее», so Tab goes on from it). Esc does nothing on a section (§8.1).
+ * live there (the focus stays on «Подробнее», so Tab goes on from it). Esc does nothing on a section (§8.1). The phone has
+ * its own page (PhoneResults).
  */
-export default function Results({ onOpen, focus }: ResultsProps) {
+export default function Results(props: ResultsProps) {
+  return useProfile() === 'mobile' ? <PhoneResults {...props} /> : <LaptopResults {...props} />;
+}
+
+function LaptopResults({ onOpen, focus }: ResultsProps) {
   const { repo } = useApp();
   const [model, setModel] = useState<ResultsModel | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -242,20 +385,7 @@ export default function Results({ onOpen, focus }: ResultsProps) {
     watch.current = observer;
   };
 
-  if (error !== null && model === null) {
-    return (
-      <div {...dataScreen('load-error')}>
-        <p role="alert">
-          {RESULTS_TEXT.loadError}: {error}
-        </p>
-        <div className="actions">
-          <button type="button" {...dataAction('primary')} onClick={() => { setError(null); setAttempt((n) => n + 1); }}>
-            {RESULTS_TEXT.retry}
-          </button>
-        </div>
-      </div>
-    );
-  }
+  if (error !== null && model === null) return <LoadError error={error} retry={() => { setError(null); setAttempt((n) => n + 1); }} />;
   if (model === null) return <p {...dataScreen('loading')}>{RESULTS_TEXT.loading}</p>;
 
   const row = (r: ResultsRow) => <Row key={r.exercise} row={r} focused={r.exercise === focus} onOpen={() => { onOpen(r.exercise); }} />;

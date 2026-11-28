@@ -4,7 +4,8 @@ import { dataNav, type NavId } from './screenIds';
 /** A section of the app: an item of the top bar. */
 export type Section = NavId;
 
-const ITEMS: readonly (readonly [Section, string])[] = [
+/** The four sections in their order, with their names: the top bar of the laptop and the tabs of the phone. */
+export const SECTION_ITEMS: readonly (readonly [Section, string])[] = [
   ['home', 'Сегодня'],
   ['results', 'Результаты'],
   ['exercises', 'Упражнения'],
@@ -35,7 +36,7 @@ export default function TopBar({ current, onGo, locked = false }: TopBarProps) {
   return (
     <header className="app-chrome bar">
       <nav className="tabs" aria-label="Разделы">
-        {ITEMS.map(([section, label]) => (
+        {SECTION_ITEMS.map(([section, label]) => (
           <button
             key={section}
             type="button"

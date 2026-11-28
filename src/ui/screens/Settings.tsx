@@ -5,11 +5,13 @@ import type { AudioStressorParams } from '../../engine/audio/stressors';
 import type { LayoutId } from '../../engine/types';
 import { measureRefresh } from '../../engine/timing';
 import { prepareQuietly } from '../../runtime/audio/audioOut';
+import { COPY_NOTE } from '../../session/wording/phone';
 import { checkedAtLine, computerCheckView } from '../../session/wording/service';
 import { useApp } from '../AppContext';
 import { buildReport, logEvent, safeAppVersion } from '../errorLog';
 import { localDate, localStamp } from '../format';
 import { collectFrameTimestamps } from '../frameSampler';
+import { useProfile } from '../profile';
 import { dataScreen } from '../screenIds';
 import RestoreSection from '../views/RestoreSection';
 import Segmented from '../views/Segmented';
@@ -135,7 +137,9 @@ type Licences = { kind: 'closed' } | { kind: 'loading' } | { kind: 'open'; texts
  * «Настройки» (spec §8.11; mockup frame 9б): four blocks on view — the test date, the buttons, the volume of the noise,
  * the theme — and the rest folded in «Дополнительно»: the computer check, «Менять кнопки по дням», the copy of the data,
  * the flagged tasks with «Вернуть все», the error report, the version and the font licences. A change is saved at once;
- * a failed save puts the previous value back and says so.
+ * a failed save puts the previous value back and says so. On the phone (phone spec §4.5; frame a-settings; M-R17)
+ * nothing is folded and nothing of the reaction exercises or of the computer is there: the date, the theme, the copy, the
+ * flagged tasks, the error report, the version (the copy and the report run as here until their phone path, task A5).
  */
 export default function Settings({
   onNavLock,
@@ -144,6 +148,7 @@ export default function Settings({
   readLicence = fetchLicence,
 }: SettingsProps) {
   const { platform, repo, audio } = useApp();
+  const phone = useProfile() === 'mobile';
   const ids = useId();
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -424,33 +429,126 @@ export default function Settings({
 
   const dateId = `${ids}-date`;
   const volumeId = `${ids}-volume`;
-  return (
-    <section className="settings" aria-label="Настройки" {...dataScreen('settings')}>
+
+  const notes = (
+    <>
       {platform.kind === 'web' && <p className="set-note">Веб-версия: данные хранятся только до закрытия страницы.</p>}
       {saveError !== null && (
         <p role="alert" className="set-note is-warn">
           {saveError}
         </p>
       )}
+    </>
+  );
+  const dateBlock = (
+    <section className="set">
+      <h2>
+        <label htmlFor={dateId}>Дата теста</label>
+      </h2>
+      <div className="set-line">
+        <input
+          id={dateId}
+          className="field is-text"
+          type="date"
+          value={testDate}
+          disabled={restoring}
+          onChange={(e) => { changeDate(e.target.value); }}
+        />
+        <button type="button" className="link" disabled={restoring} onClick={() => { changeDate(''); }}>
+          Убрать дату
+        </button>
+      </div>
+    </section>
+  );
+  const themeBlock = (
+    <section className="set">
+      <h2>Оформление</h2>
+      <div>
+        <Segmented label="Оформление" options={THEMES} value={theme} onChange={chooseTheme} disabled={restoring} />
+      </div>
+    </section>
+  );
+  const exportButton = (
+    <button type="button" className="btn btn-quiet btn-small" disabled={locked} onClick={() => void exportData()}>
+      Сохранить копию данных
+    </button>
+  );
+  const exportResult = exportMessage !== null && (
+    <div role={exportMessage.ok ? 'status' : 'alert'} className="more-message">
+      <p>{exportMessage.text}</p>
+      {exportMessage.paths.length > 0 && (
+        <ul>
+          {exportMessage.paths.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+  const flaggedLineEl = (
+    <div className="set-line">
+      <span>{flaggedLine(flagged.length)}</span>
+      <button type="button" className="link" disabled={restoring || flagged.length === 0} onClick={resetFlagged}>
+        {FLAGGED_RESET}
+      </button>
+    </div>
+  );
+  const reportBlock = (
+    <>
+      <div className="set-line">
+        <button type="button" className="btn btn-quiet btn-small" disabled={locked} onClick={() => void saveReport()}>
+          Сохранить отчёт об ошибке
+        </button>
+      </div>
+      {reportMessage !== null && <p role={reportMessage.ok ? 'status' : 'alert'}>{reportMessage.text}</p>}
+    </>
+  );
+  const versionBlock = (
+    <>
+      <div className="set-line">
+        <span>{version === null ? 'Версия неизвестна' : `Версия ${version}`}</span>
+        <button type="button" className="link" aria-expanded={licences.kind !== 'closed'} onClick={toggleLicences}>
+          Лицензии шрифтов
+        </button>
+      </div>
+      {licences.kind === 'failed' && <p role="alert">Не удалось открыть лицензии: {licences.message}</p>}
+      {licences.kind === 'open' && (
+        <section className="licences" aria-label="Лицензии шрифтов">
+          {LICENCE_FILES.map((l, i) => (
+            <div key={l.file}>
+              <h4>{l.font}</h4>
+              <pre>{licences.texts[i]}</pre>
+            </div>
+          ))}
+        </section>
+      )}
+    </>
+  );
 
-      <section className="set">
-        <h2>
-          <label htmlFor={dateId}>Дата теста</label>
-        </h2>
-        <div className="set-line">
-          <input
-            id={dateId}
-            className="field is-text"
-            type="date"
-            value={testDate}
-            disabled={restoring}
-            onChange={(e) => { changeDate(e.target.value); }}
-          />
-          <button type="button" className="link" disabled={restoring} onClick={() => { changeDate(''); }}>
-            Убрать дату
-          </button>
+  if (phone) {
+    return (
+      <section className="settings is-phone" aria-label="Настройки" {...dataScreen('settings')}>
+        <h1 className="t-title">Настройки</h1>
+        {notes}
+        {dateBlock}
+        {themeBlock}
+        <div className="set set-copy">
+          <RestoreSection busy={locked} onBusy={restoreBusy} lead={exportButton} />
+          {exportResult}
+          <p className="small">{COPY_NOTE}</p>
         </div>
+        <section className="set">{flaggedLineEl}</section>
+        <section className="set">{reportBlock}</section>
+        <section className="set set-version">{versionBlock}</section>
       </section>
+    );
+  }
+
+  return (
+    <section className="settings" aria-label="Настройки" {...dataScreen('settings')}>
+      {notes}
+
+      {dateBlock}
 
       <section className="set">
         <h2>Кнопки</h2>
@@ -488,12 +586,7 @@ export default function Settings({
         <p className="small">{SOUND_HINT}</p>
       </section>
 
-      <section className="set">
-        <h2>Оформление</h2>
-        <div>
-          <Segmented label="Оформление" options={THEMES} value={theme} onChange={chooseTheme} disabled={restoring} />
-        </div>
-      </section>
+      {themeBlock}
 
       <details className="more set-more">
         <summary>
@@ -525,65 +618,14 @@ export default function Settings({
           <p className="small">{ROTATION_NOTE}</p>
         </section>
 
-        <RestoreSection
-          busy={locked}
-          onBusy={restoreBusy}
-          lead={
-            <button type="button" className="btn btn-quiet btn-small" disabled={locked} onClick={() => void exportData()}>
-              Сохранить копию данных
-            </button>
-          }
-        />
-        {exportMessage !== null && (
-          <div role={exportMessage.ok ? 'status' : 'alert'} className="more-message">
-            <p>{exportMessage.text}</p>
-            {exportMessage.paths.length > 0 && (
-              <ul>
-                {exportMessage.paths.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+        <RestoreSection busy={locked} onBusy={restoreBusy} lead={exportButton} />
+        {exportResult}
 
-        <section className="more-item">
-          <div className="set-line">
-            <span>{flaggedLine(flagged.length)}</span>
-            <button type="button" className="link" disabled={restoring || flagged.length === 0} onClick={resetFlagged}>
-              {FLAGGED_RESET}
-            </button>
-          </div>
-        </section>
+        <section className="more-item">{flaggedLineEl}</section>
 
-        <section className="more-item">
-          <div className="set-line">
-            <button type="button" className="btn btn-quiet btn-small" disabled={locked} onClick={() => void saveReport()}>
-              Сохранить отчёт об ошибке
-            </button>
-          </div>
-          {reportMessage !== null && <p role={reportMessage.ok ? 'status' : 'alert'}>{reportMessage.text}</p>}
-        </section>
+        <section className="more-item">{reportBlock}</section>
 
-        <section className="more-item">
-          <div className="set-line">
-            <span>{version === null ? 'Версия неизвестна' : `Версия ${version}`}</span>
-            <button type="button" className="link" aria-expanded={licences.kind !== 'closed'} onClick={toggleLicences}>
-              Лицензии шрифтов
-            </button>
-          </div>
-          {licences.kind === 'failed' && <p role="alert">Не удалось открыть лицензии: {licences.message}</p>}
-          {licences.kind === 'open' && (
-            <section className="licences" aria-label="Лицензии шрифтов">
-              {LICENCE_FILES.map((l, i) => (
-                <div key={l.file}>
-                  <h4>{l.font}</h4>
-                  <pre>{licences.texts[i]}</pre>
-                </div>
-              ))}
-            </section>
-          )}
-        </section>
+        <section className="more-item">{versionBlock}</section>
       </details>
     </section>
   );

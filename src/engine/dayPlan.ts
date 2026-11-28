@@ -8,6 +8,7 @@ import {
   isDiagnosticDue,
   isRehearsalDue,
   isTestFormat,
+  onProfile,
   planTraining,
   type ModuleState,
   type Segment,
@@ -25,6 +26,7 @@ import {
   type LayoutId,
   type LogicExerciseId,
   type ModuleId,
+  type Profile,
   type SessionKind,
 } from './types';
 
@@ -106,6 +108,8 @@ export interface DayInput {
   logic: LogicDayInput;
   /** What «Как на тесте» is planned by (Home reads it); null — never due (a plan without it, as in the simulations). */
   mock: MockDayInput | null;
+  /** The device (phone spec §3.2); the laptop when absent. */
+  profile?: Profile;
 }
 
 /** «Проверка» on the card: «10 упражнений, около 30 минут» (§8.2). */
@@ -277,12 +281,20 @@ type SetSegment = Segment & { module: LogicExerciseId; items: number };
 const setSegment = (exercise: LogicExerciseId, items: number): SetSegment => ({ module: exercise, purpose: 'logic', budgetMs: 0, items });
 
 /**
- * The sets of the card (§6.2): «Устный счёт» → the first numeric exercise → the verbal one → the second numeric one; in
- * the taper one numeric exercise; on the test day «Устный счёт» only. Each with SET_SIZE of its exercise.
+ * The numeric exercises the phone's card chooses from (decision M-R3, phone spec §3.2): «Счёт на бумаге» needs paper and a
+ * table, so it stays on «Упражнения» only.
  */
-function cardSets(states: Record<LogicExerciseId, ExerciseState>, todayIso: string, phase: PhaseInfo): SetSegment[] {
+export const PHONE_NUMERIC_EXERCISES: readonly LogicExerciseId[] = ['percent', 'problems', 'numseries'];
+
+/**
+ * The sets of the card (§6.2): «Устный счёт» → the first numeric exercise → the verbal one → the second numeric one; in
+ * the taper one numeric exercise; on the test day «Устный счёт» only. Each with SET_SIZE of its exercise. The phone picks
+ * its numeric exercises from PHONE_NUMERIC_EXERCISES by the same rule.
+ */
+function cardSets(states: Record<LogicExerciseId, ExerciseState>, todayIso: string, phase: PhaseInfo, profile: Profile): SetSegment[] {
   if (phase.daysToTest === 0) return [setSegment('mental', SET_SIZE.mental)];
-  const numeric = pick(NUMERIC_EXERCISES, states, todayIso, phase.phase === 'taper' ? 1 : 2);
+  const pool = profile === 'mobile' ? PHONE_NUMERIC_EXERCISES : NUMERIC_EXERCISES;
+  const numeric = pick(pool, states, todayIso, phase.phase === 'taper' ? 1 : 2);
   const verbal = pick(VERBAL_EXERCISES, states, todayIso, 1);
   return ['mental' as const, ...numeric.slice(0, 1), ...verbal, ...numeric.slice(1)].map((e) => setSegment(e, SET_SIZE[e]));
 }
@@ -291,10 +303,12 @@ const logicPlan = (seed: number, phase: PhaseInfo, segments: Segment[]): Session
 
 /**
  * The plan of the card «Счёт и логика» (§6.2): a pure function of the exercise states before today (so the card does
- * not change during the day), the day, the seed of the day and its phase. A `logic` session that stores its phase.
+ * not change during the day), the day, the seed of the day and its phase. A `logic` session that stores its phase. On the
+ * phone (`profile` «mobile») its numeric exercises come from the phone's list and the plan is marked (onProfile).
  */
-export function planLogic(i: { states: Record<LogicExerciseId, ExerciseState>; today: string; seed: number; phase: PhaseInfo }): SessionPlan {
-  return logicPlan(i.seed, i.phase, cardSets(i.states, i.today, i.phase));
+export function planLogic(i: { states: Record<LogicExerciseId, ExerciseState>; today: string; seed: number; phase: PhaseInfo; profile?: Profile }): SessionPlan {
+  const profile = i.profile ?? 'desktop';
+  return onProfile(logicPlan(i.seed, i.phase, cardSets(i.states, i.today, i.phase, profile)), profile);
 }
 
 /** «Минут (оценка)» of a set (§2.1): the default until the user's own durations say more. */
@@ -342,7 +356,7 @@ function setsMinutes(segments: readonly SetSegment[], durations: LogicDayInput['
  * session stored today (a set with all its tasks leaves the plan, one with fewer stays with the rest). Nothing left:
  * done; a block stored: started, and the rest gets the seed of a continued card.
  */
-function planLogicCard(i: DayInput): DayPart {
+function planLogicCard(i: DayInput, profile: Profile): DayPart {
   const today = localDayNumber(i.today);
   const sessions = i.todaySessions.filter((s) => localDayNumber(s.startedAt) === today);
   const finished = sessions.filter((s) => s.endedAt !== null && (s.kind === 'logic' || s.kind === 'mock')).at(-1);
@@ -356,7 +370,7 @@ function planLogicCard(i: DayInput): DayPart {
   const logic = new Set(sessions.filter((s) => s.kind === 'logic').map((s) => s.id));
   const blocks = i.todayBlocks.filter((b) => logic.has(b.sessionId));
   const stored = (e: LogicExerciseId): number => blocks.reduce((n, b) => (b.module === e ? n + b.items : n), 0);
-  const sets = cardSets(i.logic.states, i.today, i.phase);
+  const sets = cardSets(i.logic.states, i.today, i.phase, profile);
   const left = sets.flatMap((s) => {
     const rest = s.items - stored(s.module);
     return rest > 0 ? [setSegment(s.module, rest)] : [];
@@ -380,9 +394,16 @@ function nextOf(parts: readonly DayPart[]): PartId | null {
   return parts.find((p) => p.state !== 'done')?.part ?? null;
 }
 
-/** The two cards of the day and the one Enter starts (§6.6). */
+/**
+ * The two cards of the day and the one Enter starts (§6.6). On the phone (phone spec §3.2) card 1 takes its numeric
+ * exercises from the phone's list, only card 1 is started (`next` is it or null: the phone has no card «Реакция и
+ * внимание»), and both plans are marked «mobile»; the laptop's day is the one of 0.4.0.
+ */
 export function planDay(i: DayInput): DayPlan {
-  const logic = planLogicCard(i);
+  const profile = i.profile ?? 'desktop';
+  const logic = planLogicCard(i, profile);
   const reaction = planReaction(i);
-  return { logic, reaction, next: nextOf([logic, reaction]) };
+  if (profile === 'desktop') return { logic, reaction, next: nextOf([logic, reaction]) };
+  const marked = (p: DayPart): DayPart => ({ ...p, plan: onProfile(p.plan, profile) });
+  return { logic: marked(logic), reaction: marked(reaction), next: nextOf([logic]) };
 }

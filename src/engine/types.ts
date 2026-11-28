@@ -52,6 +52,12 @@ export function isBandModule(m: BlockModuleId): m is BandModuleId {
   return BAND_SET.has(m);
 }
 
+/**
+ * The device the app runs on (phone spec §3.1): the laptop's full app, or the phone's «Счёт и логика» and «Как на тесте».
+ * Known once at start (Platform.profile); the laptop is the default everywhere.
+ */
+export type Profile = 'desktop' | 'mobile';
+
 export type TableModuleId = 'gorbov' | 'schulte';
 export type LayoutId = 'keyboard' | 'mouse' | 'pult';
 export type InputKey = string;

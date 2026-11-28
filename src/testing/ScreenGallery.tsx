@@ -6,6 +6,7 @@ import { hashString } from '../engine/rng';
 import { MOCK_SLOTS, type MockGroup } from '../engine/mockPlan';
 import { SET_SIZE, type BlockFlag, type LayoutId, type LogicExerciseId, type ModuleId, type PatternId, type ReactionModuleId } from '../engine/types';
 import { buildMock } from '../modules/mock/compose';
+import { profileOf } from '../platform/profile';
 import { TRAINING_FAMILIES } from '../modules/numseries/families';
 import { generateItem } from '../modules/numseries/generate';
 import { seriesTask } from '../modules/numseries/tasks';
@@ -33,6 +34,7 @@ import MockResult from '../ui/views/MockResult';
 import MockView from '../ui/views/MockView';
 import ResultCard from '../ui/views/ResultCard';
 import TaskSetView from '../ui/views/TaskSetView';
+import { ProfileContext } from '../ui/profile';
 import type { TaskProbeId } from './e2eHooks';
 import { mockAnswers, wrongGiven, type MockKind } from './sessionPlayers';
 
@@ -573,8 +575,21 @@ export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
   )),
 };
 
+/**
+ * The device of the gallery and the probe, from the address as the app reads it in a browser (`profile=mobile`): the
+ * phone's screens are drawn as on the phone, with data-profile on the root for its styles (phone spec §9).
+ */
+function useAddressProfile() {
+  const profile = useMemo(() => profileOf({ kind: 'web', userAgent: window.navigator.userAgent, search: window.location.search }), []);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.profile = profile;
+  }, [profile]);
+  return profile;
+}
+
 /** The set probe: the set screen with the one task of the address, in the notebook, its answer exposed. */
 export function TaskProbe({ id }: { id: TaskProbeId }) {
+  const profile = useAddressProfile();
   const step = useMemo(() => {
     try {
       return setOf(probeTask(id));
@@ -587,22 +602,27 @@ export function TaskProbe({ id }: { id: TaskProbeId }) {
     document.documentElement.dataset.theme = 'light';
   }, []);
   return (
-    <section className="session app-chrome" aria-label="Сессия">
-      {taskSet(step)}
-    </section>
+    <ProfileContext.Provider value={profile}>
+      <section className="session app-chrome" aria-label="Сессия">
+        {taskSet(step)}
+      </section>
+    </ProfileContext.Provider>
   );
 }
 
 /** One gallery screen in the session window of its world; an unknown name says so. */
 export default function ScreenGallery({ name }: { name: string }) {
   const entry = Object.hasOwn(GALLERY, name) ? GALLERY[name] : undefined;
+  const profile = useAddressProfile();
   useLayoutEffect(() => {
     document.documentElement.dataset.world = entry?.world ?? 'paper';
     document.documentElement.dataset.theme = entry?.theme ?? 'light';
   }, [entry]);
   return (
-    <section className="session app-chrome" aria-label="Сессия">
-      {entry === undefined ? <p role="alert">Нет такого экрана в галерее: {name}</p> : entry.render()}
-    </section>
+    <ProfileContext.Provider value={profile}>
+      <section className="session app-chrome" aria-label="Сессия">
+        {entry === undefined ? <p role="alert">Нет такого экрана в галерее: {name}</p> : entry.render()}
+      </section>
+    </ProfileContext.Provider>
   );
 }

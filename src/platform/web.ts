@@ -1,11 +1,20 @@
 import { MemoryRepository } from '../data/memoryRepository';
+import type { Profile } from '../engine/types';
 import type { Platform } from '.';
 import { batteryCharging } from './battery';
 
-/** Browser host. Data lives in memory, so every page load starts empty (also with ?e2e=1). */
-export function createWebPlatform(): Platform {
+/** The window events that stand for the phone's Back button and for leaving the app in a browser (the e2e presses and sees them). */
+export const BACK_EVENT = 'trainer:back';
+export const LEFT_EVENT = 'trainer:left';
+
+/**
+ * Browser host. Data lives in memory, so every page load starts empty (also with ?e2e=1). Back is the window event
+ * `trainer:back`, leaving the app sends `trainer:left`: a browser has neither.
+ */
+export function createWebPlatform(profile: Profile = 'desktop'): Platform {
   return {
     kind: 'web',
+    profile,
     appVersion: () => Promise.resolve(__APP_VERSION__),
     setFullscreen: () => Promise.resolve(),
     exportFile: (name, contents) => {
@@ -24,5 +33,18 @@ export function createWebPlatform(): Platform {
     // Data lives in memory: there is no database file to copy.
     backupNow: () => Promise.resolve(null),
     openRepository: () => Promise.resolve(new MemoryRepository()),
+    onBack: (handler) => {
+      const listener = (): void => {
+        handler();
+      };
+      window.addEventListener(BACK_EVENT, listener);
+      return () => {
+        window.removeEventListener(BACK_EVENT, listener);
+      };
+    },
+    leaveApp: () => {
+      window.dispatchEvent(new Event(LEFT_EVENT));
+      return Promise.resolve();
+    },
   };
 }

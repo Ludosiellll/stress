@@ -9,7 +9,7 @@ import { trainingDayNumber } from '../engine/layouts';
 import { currentPhase, firstSessionAt, type PhaseInfo } from '../engine/phases';
 import { isDiagnosticDue, type ModuleState, type SessionPlan } from '../engine/planner';
 import { computeStreak } from '../engine/streak';
-import { BLOCK_MODULE_IDS, isReactionCardModule, type BlockModuleId, type LogicExerciseId, type ModuleId, type SessionKind } from '../engine/types';
+import { BLOCK_MODULE_IDS, isReactionCardModule, type BlockModuleId, type LogicExerciseId, type ModuleId, type Profile, type SessionKind } from '../engine/types';
 import { storedMocks } from '../session/mockResult';
 import { sessionOutcomes, type ExerciseOutcome } from '../session/resultModel';
 import { ALL_DONE_LINE, TAPER_LINE, cardTexts, dateLine, streakLine, testText, type TestKind } from '../session/wording/home';
@@ -191,11 +191,13 @@ const DONE_KINDS: Readonly<Partial<Record<PartMode, SessionKind>>> = { sets: 'lo
  * sets or of a training says how its results went, by the verdicts sessionOutcomes gives today's sessions of its kind —
  * the ones their result cards and the end of the card showed (Review Focus 2); only then are the full blocks read. The
  * series of days counts the sessions of both cards and the checks that finished or stored a block, on the day they
- * started (§6.6).
+ * started (§6.6). On the phone (`profile` «mobile», phone spec §4.2) the plan is the phone's: «Сегодня» shows card 1
+ * only, and the day is done when it is.
  */
-export async function loadHomeModel(repo: Repository, today: string): Promise<HomeModel> {
+export async function loadHomeModel(repo: Repository, today: string, profile: Profile = 'desktop'): Promise<HomeModel> {
   const day = await readDay(repo, today);
-  const plan = planDay(day.input);
+  // The phone plans its one card from its own list (phone spec §3.2); the laptop's input is the one of 0.4.0.
+  const plan = planDay(profile === 'desktop' ? day.input : { ...day.input, profile });
   const doneKind = (p: DayPart): SessionKind | null => (p.state === 'done' ? (DONE_KINDS[p.mode] ?? null) : null);
   const logicKind = doneKind(plan.logic);
   const reactionKind = doneKind(plan.reaction);

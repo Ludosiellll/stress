@@ -9,6 +9,8 @@ import './ui/styles/paper.css';
 import './ui/styles/device.css';
 import './ui/styles/legacy.css';
 import './ui/styles/stimulus.css';
+// Last: every rule of the phone sits under :root[data-profile="mobile"] and wins over the sections' own (phone spec §3.2).
+import './ui/styles/phone.css';
 
 // Only with ?e2e=1 in the address; otherwise nothing is exposed.
 const hooks = installE2eHooks(window);

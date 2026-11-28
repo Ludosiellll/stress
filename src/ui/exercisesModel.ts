@@ -3,7 +3,7 @@ import type { SessionRow, Settings } from '../data/rows';
 import { planMock } from '../engine/dayPlan';
 import { trainingDayNumber } from '../engine/layouts';
 import type { PhaseInfo } from '../engine/phases';
-import { planFree, planFreeSet, type FreeLayout, type ModuleState, type SessionPlan } from '../engine/planner';
+import { onProfile, planFree, planFreeSet, type FreeLayout, type ModuleState, type SessionPlan } from '../engine/planner';
 import { hashString } from '../engine/rng';
 import {
   isLogicExerciseId,
@@ -14,6 +14,7 @@ import {
   type ExerciseId,
   type LessonId,
   type ModuleId,
+  type Profile,
 } from '../engine/types';
 import { EXERCISE_ORDER, EXERCISES } from '../modules/registry';
 import { CARD_NAMES, lastDoneText } from '../session/wording/home';
@@ -86,20 +87,21 @@ export function freeRecipe(
 /**
  * The free plan of an exercise by the recipe: its seed changes with the day, the exercise and every session started; an
  * exercise of «Счёт и логика» plays one set (planFreeSet), the others the 0.3.0 free plan (planFree: 5 minutes, the table
- * its three tasks) with the marks of the phase and the keys of the day.
+ * its three tasks) with the marks of the phase and the keys of the day. On the phone the plan is marked «mobile».
  */
-export function freePlan(exercise: ExerciseId, r: FreeRecipe): SessionPlan {
+export function freePlan(exercise: ExerciseId, r: FreeRecipe, profile: Profile = 'desktop'): SessionPlan {
   const seed = hashString(`free:${r.today}:${exercise}:${String(r.sessions)}`);
-  return isLogicExerciseId(exercise) ? planFreeSet(exercise, seed) : planFree(exercise, seed, r.phase, r.layout);
+  return onProfile(isLogicExerciseId(exercise) ? planFreeSet(exercise, seed) : planFree(exercise, seed, r.phase, r.layout), profile);
 }
 
 /**
  * «Упражнения» on the local day `today` (YYYY-MM-DD): each card plays the free plan of its exercise (freePlan); the card
  * «Как на тесте» after the nine of «Счёт и логика» plays the next test (planMock of every test started, §5.2), and the
  * week of the weekly one runs from it (§5.7). When an exercise was done last is the day of the session of its latest
- * block (the day of a session is the day it started, §6.6), of any kind; of the test, its latest stored one.
+ * block (the day of a session is the day it started, §6.6), of any kind; of the test, its latest stored one. On the phone
+ * (phone spec §4.3, M-R2) the group «Счёт и логика» only — its nine and the test —, every plan marked «mobile».
  */
-export async function loadExercisesModel(repo: Repository, today: string): Promise<ExercisesModel> {
+export async function loadExercisesModel(repo: Repository, today: string, profile: Profile = 'desktop'): Promise<ExercisesModel> {
   const [states, sessions, settings, levels] = await Promise.all([
     repo.getModuleStates(),
     repo.listSessions(),
@@ -120,17 +122,18 @@ export async function loadExercisesModel(repo: Repository, today: string): Promi
     title: EXERCISES[id].title,
     about: EXERCISES[id].about,
     last: lastDoneText(last.get(id) ?? null, today),
-    plan: freePlan(id, recipe),
+    plan: freePlan(id, recipe, profile),
   });
   const test: ExerciseCard = {
     id: 'mock',
     title: EXERCISES.mock.title,
     about: EXERCISES.mock.about,
     last: lastDoneText(last.get('mock') ?? null, today),
-    plan: planMock(sessions.filter((s) => s.kind === 'mock').length),
+    plan: onProfile(planMock(sessions.filter((s) => s.kind === 'mock').length), profile),
   };
+  const groups = profile === 'mobile' ? GROUPS.filter(([id]) => id === 'logic') : GROUPS;
   return {
-    groups: GROUPS.map(([id, title]) => ({ id, title, cards: [...groupExercises(id).map(card), ...(id === 'logic' ? [test] : [])] })),
+    groups: groups.map(([id, title]) => ({ id, title, cards: [...groupExercises(id).map(card), ...(id === 'logic' ? [test] : [])] })),
     lessons: [],
   };
 }

@@ -1,10 +1,11 @@
-import { getVersion } from '@tauri-apps/api/app';
-import { invoke } from '@tauri-apps/api/core';
+import { exit, getVersion, onBackButtonPress } from '@tauri-apps/api/app';
+import { invoke, type PluginListener } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import Database from '@tauri-apps/plugin-sql';
 import { SqliteRepository } from '../data/sqliteRepository';
 import type { BackupStatus } from '../data/rows';
 import { collectStatements, type SqlExecutor, type SqlValue } from '../data/sqlExecutor';
+import type { Profile } from '../engine/types';
 import type { Platform } from '.';
 import { batteryCharging } from './battery';
 
@@ -60,15 +61,53 @@ export async function backupNow(): Promise<string> {
   }
 }
 
-export function createTauriPlatform(): Platform {
+const ignore = (): void => undefined;
+
+/**
+ * The system Back button (phone spec §5): `onBackButtonPress` of `@tauri-apps/api/app` (since 2.9.0). While a listener is
+ * registered, Android leaves the decision to it; registering is asynchronous, so a call to the returned function before
+ * it settled unregisters the listener as soon as it is there. A failed registration leaves the system's own Back (it
+ * leaves the app): nothing on the page can do more about it.
+ */
+function onSystemBack(handler: () => void): () => void {
+  let stopped = false;
+  let listener: PluginListener | null = null;
+  const drop = (l: PluginListener): void => {
+    l.unregister().catch(ignore);
+  };
+  onBackButtonPress(() => {
+    // A press while an unsubscribed listener is still being unregistered is not this handler's any more.
+    if (!stopped) handler();
+  }).then((l) => {
+    if (stopped) drop(l);
+    else listener = l;
+  }, ignore);
+  return () => {
+    stopped = true;
+    if (listener !== null) drop(listener);
+    listener = null;
+  };
+}
+
+/**
+ * The Tauri app. On the phone (phone spec §3.2): Back is the system button, leaving is `exit(0)` (since 2.12.0; on
+ * Android it finishes the activity), and there is no fullscreen — the status bar stays, and the desktop-only window
+ * command is never sent (it would fail and write a warning row at every start and end of a set). The laptop app keeps
+ * its fullscreen and has neither of the other two.
+ */
+export function createTauriPlatform(profile: Profile = 'desktop'): Platform {
+  const phone = profile === 'mobile';
   return {
     kind: 'tauri',
+    profile,
     appVersion: () => getVersion(),
-    setFullscreen: (on) => getCurrentWindow().setFullscreen(on),
+    setFullscreen: (on) => (phone ? Promise.resolve() : getCurrentWindow().setFullscreen(on)),
     exportFile: (name, contents) => invoke<string>('export_file', { name, contents }),
     powerCharging: batteryCharging,
     backupStatus,
     backupNow,
     openRepository: async () => new SqliteRepository(createTauriExecutor(await Database.load(DB_URL))),
+    onBack: (handler) => (phone ? onSystemBack(handler) : ignore),
+    leaveApp: () => (phone ? exit(0) : Promise.resolve()),
   };
 }
