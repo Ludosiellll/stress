@@ -327,7 +327,7 @@ function inverseText(kind: string, wrap: number, n1: number, t1: number, other: 
   const time = kind === 'time';
   switch (wrap) {
     case 0: {
-      const first = `Чтобы убрать урожай за ${said(t1, DAY)}, нужно ${said(n1, COMBINE)}.`;
+      const first = `Чтобы убрать урожай за ${said(t1, DAY)}, ${agree(n1, 'нужен', 'нужно', 'нужно')} ${said(n1, COMBINE)}.`;
       return time
         ? `${first} За сколько дней его ${agree(other, 'уберёт', 'уберут', 'уберут')} ${ru(other)} ${agree(other, 'такой', 'таких', 'таких')} ${form(other, COMBINE)}?`
         : `${first} Сколько таких комбайнов нужно, чтобы убрать его за ${ru(other)} ${form(other, DAY)}?`;
@@ -422,6 +422,7 @@ const P_INVERSE: PatternChecks = {
     'stage 0: n₂ = 48': (item) => item.params['stage'] === 0 && item.params['n2'] === 48,
     'stage 0: W = 288': (item) => item.params['stage'] === 0 && num(item.params, 'n1') * num(item.params, 't1') === 288,
     'trucks: «привозит 21 одинаковый самосвал»': (item) => item.params['wrap'] === 2 && item.params['n1'] === 21,
+    'combines: «нужен 21 комбайн»': (item) => item.params['wrap'] === 0 && item.params['n1'] === 21,
     'sand for 48 hours': (item) => item.params['wrap'] === 2 && item.params['kind'] === 'time' && answerOf(item).n === 48n && answerOf(item).d === 1n,
     ...Object.fromEntries(HALF_WORKS.map((w) => [`stage 2, x,5: W = ${String(w)}`, (item: TaskItem) => item.params['kind'] === 'time' && item.params['stage'] === 2 && num(item.params, 'n1') * num(item.params, 't1') === w])),
     ...Object.fromEntries([16, 24, 32, 40, 48].map((c) => [`stage 2: a count of ${String(c)}`, (item: TaskItem) => item.params['kind'] === 'count' && answerOf(item).n === BigInt(c)])),
@@ -649,6 +650,8 @@ const PINS: readonly Pin[] = [
   pin('p_inverse', 5, 1350, { stage: 2, kind: 'count', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 6 дней, нужно 20 комбайнов. Сколько таких комбайнов нужно, чтобы убрать его за 2,5 дня?', answer: '48', solution: ['Одному комбайну понадобилось бы 20 × 6 = 120 дней.', '120 : 2,5 = 48.', 'Ответ: 48.'] }),
   // p_inverse:2:time:0
   pin('p_inverse', 6, 1350, { stage: 2, kind: 'time', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 6 дней, нужно 5 комбайнов. За сколько дней его уберут 12 таких комбайнов?', answer: '2,5⍽дн.', solution: ['Одному комбайну понадобилось бы 5 × 6 = 30 дней.', '30 : 12 = 2,5.', 'Ответ: 2,5⍽дн.'] }),
+  // p_inverse:2:time:0 — «нужен 21 комбайн» (W = 42)
+  pin('p_inverse', 271, 1350, { stage: 2, kind: 'time', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 2 дня, нужен 21 комбайн. За сколько дней его уберут 12 таких комбайнов?', answer: '3,5⍽дн.', solution: ['Одному комбайну понадобилось бы 21 × 2 = 42 дня.', '42 : 12 = 3,5.', 'Ответ: 3,5⍽дн.'] }),
   // p_inverse:2:time:0 — half225
   pin('p_inverse', 14, 1350, { stage: 2, kind: 'time', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 5 дней, нужно 18 комбайнов. За сколько дней его уберут 4 таких комбайна?', answer: '22,5⍽дн.', solution: ['Одному комбайну понадобилось бы 18 × 5 = 90 дней.', '90 : 4 = 22,5.', 'Ответ: 22,5⍽дн.'] }),
   // p_inverse:2:count:0 — count15, count32

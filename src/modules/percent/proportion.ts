@@ -325,7 +325,8 @@ const needed = (w: number): string => agree(w, 'понадобился', 'пон
 
 const INVERSE_WORDINGS: readonly InverseWording[] = [
   {
-    first: (n1, t1) => `Чтобы убрать урожай за ${daysOf(t1)}, нужно ${count(n1, COMBINE)}.`,
+    // n₁ = 21 comes up with W = 42: «нужен 21 комбайн».
+    first: (n1, t1) => `Чтобы убрать урожай за ${daysOf(t1)}, ${agree(n1, 'нужен', 'нужно', 'нужно')} ${count(n1, COMBINE)}.`,
     time: (n2) => `За сколько дней его ${agree(n2, 'уберёт', 'уберут', 'уберут')} ${show(n2)} ${agree(n2, 'такой', 'таких', 'таких')} ${nounFor(n2, COMBINE)}?`,
     count: (t2) => `Сколько таких комбайнов нужно, чтобы убрать его за ${count(t2, UNITS.day)}?`,
     whole: (n1, t1) => `Одному комбайну ${needed(n1 * t1)} бы ${show(n1)} × ${show(t1)} = ${daysOf(n1 * t1)}.`,
