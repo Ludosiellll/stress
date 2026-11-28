@@ -248,6 +248,35 @@ describe('TaskSetView: the feedback (spec §4.5, §8.6)', () => {
     expect(v.root().dataset.phase).toBe('feedback');
   });
 
+  it('a key with Ctrl, Alt or Meta does nothing: no skip, no answer, no choice', () => {
+    const v = show(step([CHOICE, NUMBER]));
+    pass(1);
+    for (const mod of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }]) {
+      expect(fireEvent.keyDown(window, { key: ' ', code: 'Space', ...mod })).toBe(true);
+      fireEvent.keyDown(window, { key: '2', code: 'Digit2', ...mod });
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter', ...mod });
+    }
+    expect(v.root().dataset.phase).toBe('task');
+    expect(v.root().querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+    expect(v.root().querySelector('.sheet-hint')?.textContent).toBe('');
+    expect(v.onProgress).not.toHaveBeenCalled();
+    // Plain keys still work.
+    key('2');
+    key('Enter');
+    expect(v.root().dataset.phase).toBe('feedback');
+  });
+
+  it('on the feedback, Enter with a modifier does not go on', () => {
+    const v = show(step([NUMBER, SECOND]));
+    typeAndEnter('7');
+    pass(1);
+    fireEvent.keyDown(window, { key: 'Enter', code: 'Enter', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'Enter', code: 'Enter', altKey: true });
+    expect(v.root().dataset.phase).toBe('feedback');
+    key('Enter');
+    expect(v.root().dataset.phase).toBe('task');
+  });
+
   it('the time runs out: «Время вышло», no line «Твой ответ», the right answer and the steps', () => {
     const v = show(step([NUMBER, SECOND]));
     fireEvent.change(field(), { target: { value: '3' } });

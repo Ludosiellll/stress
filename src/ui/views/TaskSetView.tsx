@@ -208,7 +208,8 @@ export default function TaskSetView({ step, exposeAnswer, busy, onProgress, onSu
   };
 
   useKeyDown((e) => {
-    if (task === undefined) return;
+    // A key with Ctrl, Alt or Meta is never the screen's (Alt+Space opens the window menu): no skip, no answer.
+    if (task === undefined || e.ctrlKey || e.altKey || e.metaKey) return;
     const space = e.code === 'Space' || e.key === ' ';
     if (feedback !== null) {
       // Nothing to skip on the feedback; Space must not press «Дальше» either.

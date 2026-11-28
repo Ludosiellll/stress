@@ -1115,8 +1115,11 @@
   text-decoration-thickness: 2px;
 }
 
+/* The mark and its word keep to one line; the option's text wraps instead. */
 :where(.app-chrome) .choices .opt-mark {
   display: inline-flex;
+  flex: none;
+  white-space: nowrap;
   align-items: flex-end;
   gap: 8px;
   color: var(--text-soft);

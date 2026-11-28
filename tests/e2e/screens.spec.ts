@@ -1611,11 +1611,22 @@ test('screens: a set on the squared sheet — every kind of task, the hint, the 
   await pressUntil(page, '2', async () => (await page.locator('.choices li').nth(1).getAttribute('aria-checked')) === 'true');
   await page.keyboard.press('Enter');
   await expect(page.locator('.sheet-hint')).toHaveText('Отметь две фразы.');
-  await page.keyboard.press('4');
+  // Two wrong phrases: on the feedback four options carry a mark and its word, the tallest it gets.
+  const pair = ((await root.getAttribute('data-e2e-answer')) ?? '').split(',');
+  const wrongTwo = ['1', '2', '3', '4', '5'].filter((k) => !pair.includes(k)).slice(0, 2);
+  await page.keyboard.press('2');
+  await expect(page.locator('.choices li[aria-checked="true"]')).toHaveCount(0);
+  for (const k of wrongTwo) await page.keyboard.press(k);
   await expect(page.locator('.choices li[aria-checked="true"]')).toHaveCount(2);
   await shot(page, 'taskset-pick2');
   await page.setViewportSize({ width: 1280, height: 720 });
   await expectFitsViewport(page, 'the longest «two of five»');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.fb-live')).toHaveText('Неверно');
+  await expect(page.locator('.choices li[data-mark]')).toHaveCount(4);
+  await expect(page.locator('[data-action="primary"]')).toBeInViewport({ ratio: 1 });
+  await shot(page, 'feedback-wrong-pick2-720');
+  await expectFitsViewport(page, 'the feedback of the longest «two of five»');
   await page.setViewportSize({ width: 1280, height: 800 });
 
   // Pairs: the most and the longest names in two columns, at 1280 × 720 too; Space skips.
