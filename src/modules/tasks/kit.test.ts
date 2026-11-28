@@ -414,7 +414,18 @@ const byClock = (when: (now: Date) => boolean): PatternDef =>
       return stage === 1 && when(new Date()) ? withText(draft, 'Найди сумму двух чисел.', [`${String(a)} + ${String(b)}`]) : draft;
     }),
   );
-const BY_CLOCK: readonly PatternDef[] = [byClock((d) => d.getDay() % 2 === 0), byClock((d) => d.getHours() < 12), byClock((d) => d.getFullYear() % 2 === 0)];
+const LOADED = Date.now();
+const BY_CLOCK: readonly (readonly [string, PatternDef])[] = [
+  ['weekday parity', byClock((d) => d.getDay() % 2 === 0)],
+  ['morning', byClock((d) => d.getHours() < 12)],
+  ['year parity', byClock((d) => d.getFullYear() % 2 === 0)],
+  ['month modulo 3', byClock((d) => d.getMonth() % 3 === 0)],
+  ['working hours', byClock((d) => d.getHours() >= 9 && d.getHours() < 18)],
+  ['time since the start', byClock((d) => d.getTime() - LOADED > 30 * 86_400_000)],
+];
+/** G1: performance.now (through an alias the lint rule does not see; the kit must). */
+const clock: { now: () => number } = performance;
+const BY_PERFORMANCE = toy(twist(sumBuild(), (draft) => (clock.now() < 0 ? null : draft)));
 /** G1: Math.random (through an alias the lint rule does not see; the kit must). */
 const math: { random: () => number } = Math;
 const RANDOM = toy(twist(sumBuild(), (draft) => (math.random() < 2 ? draft : null)));
@@ -433,6 +444,25 @@ const FIXED = toy(() => sumDraft(1, 23, 45), { dMin: 800, dMax: 800 });
 const TEN_TASKS = toy((rng) => sumDraft(1, 20, rng.int(30, 39)), { dMin: 800, dMax: 800 });
 /** G1 (variety inside a stage): stage 1 has ten tasks, the whole range still looks varied. */
 const STAGE_TEN = toy(twist(sumBuild(), (draft) => (ab(draft)[2] === 1 ? sumDraft(1, 20, 30 + (ab(draft)[1] % 10)) : draft)));
+/** G1 (the floor per entry): stage 1 has eight tasks at targets below 805 and thirty others above. */
+const NEAR_EIGHT = toy(
+  twist(sumBuild(), (draft, _rng, targetD) => {
+    const [, b, stage] = ab(draft);
+    if (stage !== 1) return draft;
+    return targetD < 805 ? sumDraft(1, 20, 30 + (b % 8)) : sumDraft(1, 40, 50 + (b % 30));
+  }),
+);
+/** G6: «Соли: 20 % от 5a = a г.», one more when a ends in 3 (the answer right). */
+const PERCENT_STEP = (wrong: boolean): PatternDef =>
+  toy(
+    twist(sumBuild(), (draft) => {
+      const [a] = ab(draft);
+      const shown = a + (wrong && a % 10 === 3 ? 1 : 0);
+      return { ...draft, solution: [`Соли: 20 % от ${fmt(rat(5 * a))} = ${fmt(rat(shown))} г.`, ...draft.solution.slice(1)] };
+    }),
+  );
+/** G7: a bare expression line of 249 characters (an empty text: the shape of mental arithmetic). */
+const LONG_EXPRESSION = toy(twist(sumBuild(), (draft) => (ab(draft)[2] === 0 ? withText(draft, '', [`${'1 + '.repeat(62)}1`]) : draft)));
 const ONE_STAGE: PatternChecks = { ...SUM_CHECKS, stages: [{ stage: 0, target: 800 }] };
 
 /** G2: the answer is one more than the sum. */
@@ -821,6 +851,16 @@ describe('checkItem', () => {
       'Если x = 5, то 5 + 3 = 8.',
       'За 2 ч — 2 · 60 = 120 км.',
       'Всего: 3 + 5 = 8.',
+      // Round 3: «N % от M», a label, a unit after the last number; a word inside a side skips the chain.
+      '20 % от 300 = 60 г.',
+      'Соли: 5 % от 400 = 20 г.',
+      '15 % от 220 = 22 + 11 = 33.',
+      '1) 47 × 3 = 141.',
+      'Скорость: 120 : 2 = 60 км/ч.',
+      '4 раза по 25 = 100.',
+      'Половина от 80 = 40.',
+      '60 км : 2 ч = 25 км/ч.',
+      '50 % = 50.',
     ];
     for (const line of truths) expect(check(solved(line)), line).not.toThrow();
     const lies: readonly [string, string][] = [
@@ -829,6 +869,10 @@ describe('checkItem', () => {
       ['1/8 = 0,125 = 12 %.', '1/8 = 0,125 = 12 %'],
       ['2 + 2 = 4 = 5.', '2 + 2 = 4 = 5'],
       ['67 × 8 = 60 × 8 + 7 = 487.', '67 × 8 = 60 × 8 + 7 = 487'],
+      ['200 · 15 % = 3000.', '200 · 15 % = 3000'],
+      ['20 % от 300 = 70 г.', '20 % от 300 = 70 г'],
+      ['1) 47 × 3 = 142.', '47 × 3 = 142'],
+      ['Соли: 5 % от 400 = 25 г.', '5 % от 400 = 25 г'],
     ];
     for (const [line, chain] of lies) expect(check(solved(line)), line).toThrow(new RegExp(`^G6 \\[.*a false equality «${chain.replace(/[()+*/.]/g, '\\$&')}»`));
   });
@@ -932,6 +976,8 @@ describe('checkItem', () => {
     expect(check(said(text), { ...SUM_CHECKS, promptLimit: 260 })).not.toThrow();
     expect(check(said(text), { ...SUM_CHECKS, promptLimit: 250 })).toThrow(/^G7 \[.*longer than 250 \(252\)/);
     expect(check(said('Сложи.', [`${'1 + '.repeat(62)}1`]), { ...SUM_CHECKS, promptLimit: 400, unlisted: ['1'] })).toThrow(/^G7 \[.*longer than 240 \(249\)/);
+    // An empty text (a bare expression): its line is measured all the same.
+    expect(check(said('', [`${'1 + '.repeat(62)}1`]), { ...SUM_CHECKS, unlisted: ['1'] })).toThrow(/^G7 \[.*longer than 240 \(249\)/);
   });
 
   it('§2.6 rule 3: a positive answer with at most three places by default; answerRule opts out', () => {
@@ -1027,12 +1073,12 @@ describe('describePattern rejects a broken toy', () => {
   it('registers G1, a case per stage, the range, the samples, G9, G1 again and G10 (and the listing only with LIST)', () => {
     const names = patternCases('m_addsub', SUM_CHECKS).map((c) => c.name);
     expect(names.filter((n) => !n.startsWith('listing'))).toEqual([
-      'G1: equal tasks for equal seeds, at two instants; different seeds, different tasks in ≥ 0.95 of 1000 pairs',
-      'G2–G8, stage 0 at targetD 700: 1000 tasks, the stage comes up, different tasks ≥ 0.95',
-      'G2–G8, stage 1 at targetD 800: 1000 tasks, the stage comes up, different tasks ≥ 0.95',
-      'G2–G8, stage 2 at targetD 900: 1000 tasks, the stage comes up, different tasks ≥ 0.95',
+      'G1: equal tasks for equal seeds, on the real clock and at two instants; different seeds, different tasks in ≥ 0.95 of 1000 pairs',
+      'G2–G8, stage 0 at targetD 700: 1000 tasks, the stage comes up, different tasks ≥ 0.95, at least 30 of them',
+      'G2–G8, stage 1 at targetD 800: 1000 tasks, the stage comes up, different tasks ≥ 0.95, at least 30 of them',
+      'G2–G8, stage 2 at targetD 900: 1000 tasks, the stage comes up, different tasks ≥ 0.95, at least 30 of them',
       'G2–G8 and the G4 choice: 1000 targets in [dMin; dMax]',
-      'samples: every reference kind, every wrap and mustSee case comes up, dMin and dMax are reached, no param repeats the answer, every stage has 30 different tasks or its smallStage',
+      'samples: every reference kind, every wrap and mustSee case comes up, dMin and dMax are reached, no param repeats the answer',
       'G9: a candidate in the first 200 attempts, targetD 600…1800 by 50, seeds 1…40',
       'G1: the first tasks again after the samples (no state carried across calls)',
       'G10: names for the advice',
@@ -1041,7 +1087,11 @@ describe('describePattern rejects a broken toy', () => {
 
   it('G1: hidden state, a task that depends on the date, Math.random', () => {
     rejects(IMPURE, SUM_CHECKS, 'G1:', /G1 \[m_mul:\d+ · targetD \d+\]: the same seed and target gave another task/);
-    for (const def of BY_CLOCK) rejects(def, SUM_CHECKS, 'G1:', /G1 \[m_mul:\d+ · targetD \d+\]: .*at another instant/);
+    // Three runs in a row each: the result must not depend on when the test runs.
+    for (let run = 0; run < 3; run++) {
+      for (const [, def] of BY_CLOCK) rejects(def, SUM_CHECKS, 'G1:', /G1 \[m_mul:\d+ · targetD \d+\]: .*at another instant/);
+      rejects(BY_PERFORMANCE, SUM_CHECKS, 'G1:', /G1 \[m_mul:\d+ · targetD \d+\]: the generator called performance\.now/);
+    }
     rejects(RANDOM, SUM_CHECKS, 'G1:', /G1 \[m_mul:\d+ · targetD \d+\]: the generator called Math\.random/);
     rejects(RANDOM, SUM_CHECKS, 'G9:', /G1 \[m_mul:1 · targetD 600\]: the generator called Math\.random/);
   });
@@ -1056,7 +1106,7 @@ describe('describePattern rejects a broken toy', () => {
     passes(TEN_TASKS, { ...ONE_STAGE, minDistinct: 0.85 }, 'G1:');
     passes(STAGE_TEN, SUM_CHECKS, 'G1:');
     rejects(STAGE_TEN, SUM_CHECKS, 'G2–G8, stage 1', /G1 \[m_mul\]: stage 1 at targetD 800: different tasks in a share of 0\.\d{3}, below 0\.95 \(10 tasks in 1000\)/);
-    passes(STAGE_TEN, { ...SUM_CHECKS, stageMinDistinct: { 1: 0.85 } }, 'G2–G8, stage 1');
+    passes(STAGE_TEN, { ...SUM_CHECKS, stageMinDistinct: { 1: 0.85 }, smallStage: { 1: 10 } }, 'G2–G8, stage 1');
   });
 
   it('settings are checked at registration: Р10, solutionLines, stages 0…max, the optional fields', () => {
@@ -1187,6 +1237,15 @@ describe('describePattern rejects a broken toy', () => {
     rejects(LATIN_TIMES, SUM_CHECKS, 'G2–G8, stage 1', /G7 \[m_mul:.*«x» or «\*» between numbers/);
   });
 
+  it('G6: «N % от M» in a solution is checked; a wrong one fails', () => {
+    passes(PERCENT_STEP(false), SUM_CHECKS, 'G2–G8, stage 1');
+    rejects(PERCENT_STEP(true), SUM_CHECKS, 'G2–G8, stage 1', /G6 \[m_mul:\d+ · targetD 800\]: a false equality «20 % от \d+ = \d+ г» in «Соли: /);
+  });
+
+  it('G7: an expression line over 240 with an empty text', () => {
+    rejects(LONG_EXPRESSION, { ...SUM_CHECKS, unlisted: ['1'] }, 'G2–G8, stage 0', /G7 \[m_mul:.*longer than 240 \(249\)/);
+  });
+
   it('G6: a wrong intermediate step in the solution', () => {
     rejects(WRONG_STEP, SUM_CHECKS, 'G2–G8, stage 1', /G6 \[m_mul:\d+ · targetD 800\]: a false equality «\d*3 \+ \d+ = \d+»/);
   });
@@ -1207,14 +1266,25 @@ describe('describePattern rejects a broken toy', () => {
     passes(STILL_KEY, { ...BIGGER_CHECKS, reference: { bigger: () => ({ key: 0 }) } }, 'samples');
   });
 
-  it('G1: fewer than 30 different tasks in a stage need smallStage, with the count the sample shows', () => {
+  it('G1: fewer than 30 different tasks in the sample of an entry of checks.stages need smallStage, with that count', () => {
     const lowShare: PatternChecks = { ...SUM_CHECKS, stageMinDistinct: { 1: 0.85 } };
-    rejects(STAGE_TEN, lowShare, 'samples', /G1 \[m_mul\]: .*stage 1: only 10 different tasks in the samples, fewer than 30; a short table declares smallStage: \{ 1: 10 \}/);
-    passes(STAGE_TEN, { ...lowShare, smallStage: { 1: 10 } }, 'samples');
-    rejects(STAGE_TEN, { ...lowShare, smallStage: { 1: 12 } }, 'samples', /G1 \[m_mul\]: .*stage 1: 10 different tasks in the samples, smallStage says 12/);
-    rejects(SUM, { ...SUM_CHECKS, smallStage: { 0: 20 } }, 'samples', /G1 \[m_addsub\]: .*stage 0: 56 different tasks in the samples, smallStage says 20/);
+    rejects(STAGE_TEN, lowShare, 'G2–G8, stage 1', /G1 \[m_mul\]: stage 1 at targetD 800: only 10 different tasks of stage 1 in its sample, fewer than 30; a short table declares smallStage: \{ 1: 10 \}/);
+    passes(STAGE_TEN, { ...lowShare, smallStage: { 1: 10 } }, 'G2–G8, stage 1');
+    rejects(STAGE_TEN, { ...lowShare, smallStage: { 1: 12 } }, 'G2–G8, stage 1', /G1 \[m_mul\]: stage 1 at targetD 800: 10 different tasks of stage 1 in its sample, smallStage says 12/);
+    rejects(SUM, { ...SUM_CHECKS, smallStage: { 0: 20 } }, 'G2–G8, stage 0', /G1 \[m_addsub\]: stage 0 at targetD 700: 56 different tasks of stage 0 in its sample, smallStage says 20/);
+    // Eight tasks near the target, thirty others further up the band: the sample of the entry counts the eight alone.
+    rejects(NEAR_EIGHT, lowShare, 'G2–G8, stage 1', /G1 \[m_mul\]: stage 1 at targetD 800: only 8 different tasks/);
+    passes(NEAR_EIGHT, { ...lowShare, smallStage: { 1: 8 } }, 'G2–G8, stage 1');
+    passes(NEAR_EIGHT, { ...lowShare, smallStage: { 1: 8 } }, 'samples');
+    // A stage listed at two targets is declared per target.
+    const twice: PatternChecks = { ...lowShare, stages: [...SUM_CHECKS.stages, { stage: 1, target: 820 }] };
+    expect(() => patternCases('m_addsub', { ...twice, smallStage: { 1: 8 } })).toThrow(/smallStage «1» names no entry of checks\.stages \(keys: 0, 1@800, 2, 1@820\)/);
+    passes(NEAR_EIGHT, { ...twice, smallStage: { '1@800': 8 } }, 'G2–G8, stage 1 at targetD 800');
+    passes(NEAR_EIGHT, { ...twice, smallStage: { '1@800': 8 } }, 'G2–G8, stage 1 at targetD 820');
+    rejects(NEAR_EIGHT, { ...twice, smallStage: { '1@800': 8, '1@820': 5 } }, 'G2–G8, stage 1 at targetD 820', /G1 \[m_mul\]: stage 1 at targetD 820: 30 different tasks of stage 1 in its sample, smallStage says 5/);
+    rejects(NEAR_EIGHT, twice, 'G2–G8, stage 1 at targetD 800', /stage 1 at targetD 800: only 8 different tasks .* smallStage: \{ '1@800': 8 \}/);
     expect(() => patternCases('m_addsub', { ...SUM_CHECKS, smallStage: { 0: 30 } })).toThrow(/smallStage 0: 30/);
-    expect(() => patternCases('m_addsub', { ...SUM_CHECKS, smallStage: { 5: 3 } })).toThrow(/smallStage 5/);
+    expect(() => patternCases('m_addsub', { ...SUM_CHECKS, smallStage: { 5: 3 } })).toThrow(/smallStage «5»/);
   });
 
   it('the listing: stages that share a target each get ten tasks of their own; LIST picks a pattern and a stage', () => {
@@ -1251,6 +1321,7 @@ describe('describePattern rejects a broken toy', () => {
     expect(printed(':0', SHARED, SHARED_CHECKS)).toContain('ступень 0, targetD 700:');
     expect(printed('m_mul', SHARED, SHARED_CHECKS).match(/ступень/g)).toHaveLength(3);
     expect(printed('m_div', SHARED, SHARED_CHECKS)).toBe('');
+    for (const list of ['true', 'yes', 'TRUE']) expect(printed(list, SHARED, SHARED_CHECKS).match(/ступень/g), list).toHaveLength(3);
   });
 
   it('the listing: the seed on each line, NBSP as «␣», the notes and the grid of a column', () => {

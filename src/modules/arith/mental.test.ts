@@ -581,8 +581,8 @@ const FACT: PatternChecks = {
   minDistinct: 0.9,
   // Р10: the sample of variant a at D 1000 is its seven hard fractions alone, which give 0.86 at best.
   stageMinDistinct: { 0: 0.8 },
-  // Short tables (§2.7): 9 + 7 fractions (a), 16 + the two thirds (b), 9 + 6 percents (c), 5 + 9 squares (d).
-  smallStage: { 0: 16, 1: 18, 2: 15, 3: 14 },
+  // Short tables (§2.7), per target: a 9 easy and 7 hard fractions; b 9 and 7 + two thirds; c 9 and 6 percents; d 5 and 9 squares.
+  smallStage: { '0@900': 9, '0@1000': 7, '1@950': 9, '1@1050': 9, '2@950': 9, '2@1050': 6, '3@950': 5, '3@1050': 9 },
   // The thirds: variant b of 1/3, 2/3 is 33 1/3 %, 66 2/3 %; variant c of 33 1/3 %, 66 2/3 % is 1/3, 2/3. The rest
   // keeps the default rule in conditions.
   answerRule: { maxPlaces: null },

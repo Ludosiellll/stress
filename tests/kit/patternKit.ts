@@ -100,12 +100,13 @@ export interface PatternChecks {
    */
   wraps?: number;
   /**
-   * Stages with fewer than 30 different tasks, by stage number, with the exact number of different tasks of that stage
-   * in all the samples together (G1; a stage listed at two targets counts its tasks once). A stage with fewer than 30
-   * fails unless it is declared here, and a declared count must match, so a stage that shrinks is noticed. Default:
-   * none; each entry with a comment («m_mul stage 0: 16 products of 2…5»).
+   * Entries of `stages` whose sample has fewer than 30 different tasks of its stage, with that exact count (G1). Each
+   * entry of `stages` is counted on its own: the tasks of its stage among the 1000 generated at its target. Key: the
+   * stage number («3: 29») for a stage listed once, «stage@target» («'0@900': 9, '0@1000': 7») for a stage listed at
+   * several targets. A sample below 30 fails unless declared, and a declared count must match (a stage that shrinks is
+   * noticed). Default: none; each entry with a comment.
    */
-  smallStage?: Readonly<Record<number, number>>;
+  smallStage?: Readonly<Record<string, number>>;
   /** Named boundary cases that must occur in the samples: { 'one hour': (item) => item.params['t'] === 1 }. Default: none. */
   mustSee?: Readonly<Record<string, (item: TaskItem) => boolean>>;
   /**
@@ -151,11 +152,11 @@ const G1_SEED = 20_261_127;
 /** How many G1 tasks are made again after the samples (state carried across calls). */
 const AGAIN = 20;
 /**
- * G1 makes its passes at two fixed instants (local time) that differ in weekday parity, weekend, AM/PM, hour, minute
- * and day parity, month parity, half-year and year parity: Wednesday 7 May 2031, 09:17:23, and Sunday 8 August 2032,
- * 14:42:50. A task that reads the clock gets two different answers to any of these questions.
+ * G1 makes three passes: on the real clock (time since the start shows), and at two fixed instants (local time) that
+ * differ from each other in weekday parity, weekend, AM/PM, working hours (9–18), hour, minute and day parity, month
+ * modulo 2 and 3, quarter and year parity: Wednesday 9 April 2031, 10:17:23, and Sunday 14 November 2032, 21:42:50.
  */
-const INSTANTS: readonly [number, number] = [new Date(2031, 4, 7, 9, 17, 23, 123).getTime(), new Date(2032, 7, 8, 14, 42, 50, 456).getTime()];
+const INSTANTS: readonly [number, number] = [new Date(2031, 3, 9, 10, 17, 23, 123).getTime(), new Date(2032, 10, 14, 21, 42, 50, 456).getTime()];
 /** A stage sample with fewer different tasks needs checks.smallStage. */
 const SMALL_STAGE = 30;
 /** A numeric param that repeats the answer is suspect only over this many tasks of a kind. */
@@ -200,27 +201,33 @@ const verdict = (c: Check): string => (c.result === 'hint' ? `hint ${c.hint}` : 
 // ---------------------------------------------------------------------------------------------------------------
 // Generation: Math.random throws, and the clock can be moved
 
-const RANDOM_CALLED = new Error('Math.random was called');
+const FORBIDDEN_CALL = new Error('a forbidden call');
 
-/** Runs a generator with Math.random throwing (§11.1: randomness only from the seeded Rng). */
+/**
+ * Runs a generator with Math.random and performance.now throwing (§11.1: randomness only from the seeded Rng, no
+ * clock); a generator that swallows the error is caught all the same.
+ */
 function guarded<T>(where: string, run: () => T): T {
-  const real = Math.random;
-  // An object, not a let: the flag is set inside the replacement, out of the compiler's sight.
-  const random = { called: false };
-  Math.random = () => {
-    random.called = true;
-    throw RANDOM_CALLED;
+  const random = Math.random;
+  const now = performance.now.bind(performance);
+  // An object, not a let: the name is set inside the replacements, out of the compiler's sight.
+  const called = { name: '' };
+  const forbid = (name: string) => (): never => {
+    called.name ||= name;
+    throw FORBIDDEN_CALL;
   };
+  Math.random = forbid('Math.random');
+  performance.now = forbid('performance.now');
   try {
     const result = run();
-    // A generator that swallowed the error still called it.
-    if (random.called) fail('G1', where, 'the generator called Math.random');
+    if (called.name !== '') fail('G1', where, `the generator called ${called.name}`);
     return result;
   } catch (e) {
-    if (e === RANDOM_CALLED) fail('G1', where, 'the generator called Math.random');
+    if (e === FORBIDDEN_CALL || called.name !== '') fail('G1', where, `the generator called ${called.name}`);
     throw e;
   } finally {
-    Math.random = real;
+    Math.random = random;
+    performance.now = now;
   }
 }
 
@@ -420,13 +427,21 @@ function checkSolution(item: TaskItem, checks: PatternChecks): void {
 
 type Token = { kind: 'number'; value: Frac } | { kind: 'sign'; sign: string };
 
-/** The signs and numbers of a chain; a letter, «—», «→», «.» or «;» ends it. «…» stays, to mark an approximation. */
-const CHAIN_CHARS = /[\d \u00A0+−×·:()=,/%…-]+/g;
-/** Inside a stretch: «, » and a «:» that follows a number without a space («58 + 27: 58 + 20 = 78») separate chains. */
-const CHAIN_BREAK = /,\s|(?<=\S):\s/;
+/**
+ * A solution line falls into clauses at «. », «; », «, », « → », « — », «?» and «!»; each clause holds at most one
+ * chain. A label before a colon («Соли: », «58 + 27: ») and a step number («1) ») stand before the chain.
+ */
+const CLAUSE_BREAK = /\.(?:\s|$)|;\s|,\s|\s→\s|\s—\s|[?!](?:\s|$)/;
+const LABEL = /^[^=]*?\S:\s+/;
+const STEP = /^\d+\)\s+/;
+/** A unit after the last number of the chain: «… = 60 г», «… = 50 км/ч», «… = 12 500 руб». */
+const UNIT_TAIL = /^(.*[\d%)])\s+(\p{L}[^\d]*)$/u;
 const NUMBER_AT = /^(\d{1,3}(?:\u00A0\d{3})+|\d+)(?:,(\d+)|\/(\d+)|( \d+\/\d+))?/;
 
-/** The tokens of one side or null: «:» is division only with a space on both sides («8:05» is a time). */
+/**
+ * The tokens of one side, or null when the side is not a pure numeric expression: a letter (but «от» right after «%»,
+ * read as «×»: «5 % от 400»), a time «8:05», an approximation «0,333…». «:» is division only with spaces on both sides.
+ */
 function tokenize(text: string): Token[] | null {
   const out: Token[] = [];
   let i = 0;
@@ -448,8 +463,13 @@ function tokenize(text: string): Token[] | null {
       }
       out.push({ kind: 'number', value });
       i += m[0].length;
-      // «8:05» is a time; «0,333…» is an approximation, not an equality to check.
       if ((text.charAt(i) === ':' && /\d/.test(text.charAt(i + 1))) || text.charAt(i) === '…') return null;
+      continue;
+    }
+    const last = out.at(-1);
+    if (text.startsWith('от', i) && last?.kind === 'sign' && last.sign === '%' && /[\s(\d]/.test(text.charAt(i + 2))) {
+      out.push({ kind: 'sign', sign: '×' });
+      i += 2;
       continue;
     }
     if (c === ':' && (text.charAt(i - 1) !== ' ' || text.charAt(i + 1) !== ' ')) return null;
@@ -460,7 +480,7 @@ function tokenize(text: string): Token[] | null {
   return out;
 }
 
-/** The value of a side, by school precedence, with «%» read as nothing or as a hundredth; null when it is not one. */
+/** The value of a side by school precedence, «%» read as nothing or as a hundredth; null when it is not one. */
 function evaluate(tokens: readonly Token[], percent: 'ignore' | 'hundredth'): Frac | null {
   let at = 0;
   const peek = (): Token | undefined => tokens[at];
@@ -517,28 +537,43 @@ function evaluate(tokens: readonly Token[], percent: 'ignore' | 'hundredth'): Fr
 }
 
 /**
- * The «=» chains of a solution line that are false: «47 × 3 = 141», «a = b = c», decimals with a comma, fractions,
- * mixed numbers, «%» (true read either way: «1/8 = 0,125 = 12,5 %», «12 : 48 · 100 = 25 %»). A chain that holds a
- * word, a unit or anything that does not read as numbers and signs is skipped.
+ * The values a side may mean: on a side with an operator «%» is a hundredth («200 · 15 % = 30», «5 % от 400 = 20»);
+ * a bare «N %» is N or N / 100 («1/8 = 0,125 = 12,5 %», «12 : 48 · 100 = 25 %»). null: not a value.
+ */
+function sideValues(tokens: readonly Token[]): Frac[] | null {
+  const signs = tokens.flatMap((t) => (t.kind === 'sign' ? [t.sign] : []));
+  if (!signs.includes('%')) {
+    const v = evaluate(tokens, 'ignore');
+    return v === null ? null : [v];
+  }
+  const bare = signs.every((sign) => sign === '%');
+  const values = (bare ? (['ignore', 'hundredth'] as const) : (['hundredth'] as const)).map((mode) => evaluate(tokens, mode));
+  return values.every((v) => v !== null) ? values : null;
+}
+
+/**
+ * The «=» chains of a solution line that are false. A chain is checked only when every side is a pure numeric
+ * expression — numbers (comma decimals, fractions, mixed numbers, NBSP groups), + − × · : and brackets, «%», «N % от M»
+ * — except a unit after its last number and a label before it («Соли: 5 % от 400 = 20 г», «1) 47 × 3 = 141»). A chain
+ * with a word, a unit or a time inside a side, or with «…», is skipped as a whole, never judged on a part.
  */
 function falseEqualities(line: string): string[] {
   const wrong: string[] = [];
-  for (const stretch of line.match(CHAIN_CHARS) ?? []) {
-    for (const piece of stretch.split(CHAIN_BREAK)) {
-      const chain = piece.replace(/^[\s:,)]+|[\s:,(]+$/g, '');
-      if (!chain.includes('=')) continue;
-      const sides = chain.split('=').map((side) => tokenize(side.trim()));
-      const tokens = sides.filter((t): t is Token[] => t !== null && t.length > 0);
-      if (tokens.length !== sides.length) continue;
-      const valuesOf = (percent: 'ignore' | 'hundredth'): Frac[] => tokens.map((t) => evaluate(t, percent)).filter((v): v is Frac => v !== null);
-      // A side that does not evaluate (a lone sign, unbalanced brackets, a division by zero) skips the chain.
-      if (valuesOf('ignore').length !== tokens.length) continue;
-      const holds = (['ignore', 'hundredth'] as const).some((percent) => {
-        const [head, ...rest] = valuesOf(percent);
-        return head !== undefined && rest.length === tokens.length - 1 && rest.every((v) => fEq(v, head));
-      });
-      if (!holds) wrong.push(`a false equality «${chain.replaceAll(NBSP, ' ')}» in «${line.replaceAll(NBSP, ' ')}»`);
-    }
+  for (const clause of line.split(CLAUSE_BREAK)) {
+    const chain = clause.trim().replace(LABEL, '').replace(STEP, '');
+    if (!chain.includes('=') || chain.includes('…')) continue;
+    const parts = chain.split('=').map((part) => part.trim());
+    const tail = UNIT_TAIL.exec(parts[parts.length - 1] ?? '');
+    if (tail !== null) parts[parts.length - 1] = tail[1] as string;
+    const sides = parts.map((part) => (part === '' ? null : tokenize(part)));
+    const tokens = sides.filter((t): t is Token[] => t !== null && t.length > 0);
+    if (tokens.length !== sides.length) continue;
+    const values = tokens.map(sideValues);
+    const known = values.filter((v): v is Frac[] => v !== null);
+    if (known.length !== values.length) continue;
+    const [first, ...rest] = known;
+    const holds = (first ?? []).some((v) => rest.every((side) => side.some((w) => fEq(v, w))));
+    if (!holds) wrong.push(`a false equality «${chain.replaceAll(NBSP, ' ')}» in «${line.replaceAll(NBSP, ' ')}»`);
   }
   return wrong;
 }
@@ -724,7 +759,9 @@ function checkText(item: TaskItem, checks: PatternChecks): void {
     if (words.length > limit) problems.push(`the stem with its context is longer than ${String(limit)} (${String(words.length)})`);
   }
   const others = [...strings, ...cells];
-  if (main !== null) others.splice(others.indexOf(main), 1);
+  // An empty text is not among the shown strings: nothing to take out then.
+  const at = main === null || main === '' ? -1 : others.indexOf(main);
+  if (at >= 0) others.splice(at, 1);
   for (const s of others) {
     if (s.length > MAX_TEXT) problems.push(`longer than ${String(MAX_TEXT)} (${String(s.length)}): «${s}»`);
   }
@@ -951,7 +988,6 @@ function merge(all: readonly Seen[]): Seen {
     out.minD = Math.min(out.minD, s.minD);
     out.maxD = Math.max(out.maxD, s.maxD);
     for (const x of s.cases) out.cases.add(x);
-    for (const [stage, prompts] of s.stagePrompts) out.stagePrompts.set(stage, new Set([...(out.stagePrompts.get(stage) ?? []), ...prompts]));
   }
   return out;
 }
@@ -1051,15 +1087,6 @@ function checkSamples(id: TaskPatternId, checks: PatternChecks, all: Seen): void
     if (count >= ECHO_SAMPLES && keys.size > 0 && (numeric || answers.size >= 2)) {
       problems.push(['G2', `kind ${kind}: params.${[...keys].join(', params.')} equal the answer on all ${String(count)} tasks; a reference could read the answer back (declare it in checks.drawnAnswer)`]);
     }
-  }
-  // A stage of a short table is declared with its exact count, over all samples (a stage listed at two targets counts once).
-  for (const stage of new Set(checks.stages.map((s) => s.stage))) {
-    const count = all.stagePrompts.get(stage)?.size ?? 0;
-    const small = checks.smallStage?.[stage];
-    if (small === undefined && count < SMALL_STAGE) {
-      problems.push(['G1', `stage ${String(stage)}: only ${String(count)} different tasks in the samples, fewer than ${String(SMALL_STAGE)}; a short table declares smallStage: { ${String(stage)}: ${String(count)} } with a comment`]);
-    }
-    if (small !== undefined && count !== small) problems.push(['G1', `stage ${String(stage)}: ${String(count)} different tasks in the samples, smallStage says ${String(small)}`]);
   }
   const first = problems[0];
   if (first !== undefined) fail(first[0], id, problems.map(([tag, what]) => `${tag} ${what}`).join('; '));
@@ -1182,11 +1209,12 @@ function listing(id: TaskPatternId, checks: PatternChecks, only: number | null):
 }
 
 /**
- * What LIST asks for: «m_mul:3» — stage 3 of m_mul; «m_mul» — every stage of m_mul; «:3» — stage 3 of every pattern;
- * any other value («1») — everything. null: no listing for this pattern.
+ * What LIST asks for: «1», «true», «yes» — everything; «m_mul:3» — stage 3 of m_mul; «m_mul» — every stage of m_mul;
+ * «:3» — stage 3 of every pattern; any other value — everything. null: no listing for this pattern.
  */
 function listingRequest(id: TaskPatternId, list: string | undefined): { only: number | null } | null {
   if (list === undefined || list === '') return null;
+  if (['1', 'true', 'yes'].includes(list.toLowerCase())) return { only: null };
   const m = /^([a-z_]*)(?::(\d+))?$/.exec(list);
   if (m === null || (m[1] === '' && m[2] === undefined)) return { only: null };
   const pattern = m[1] as string;
@@ -1195,6 +1223,11 @@ function listingRequest(id: TaskPatternId, list: string | undefined): { only: nu
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+
+/** The smallStage key of an entry of checks.stages: «3» for a stage listed once, «0@900» for a stage listed at several targets. */
+function smallKey(checks: PatternChecks, stage: number, target: number): string {
+  return checks.stages.filter((s) => s.stage === stage).length > 1 ? `${String(stage)}@${String(target)}` : String(stage);
+}
 
 /** The settings of the checks themselves; a mistake there is an error at registration. */
 function validate(id: TaskPatternId, checks: PatternChecks): number {
@@ -1208,8 +1241,10 @@ function validate(id: TaskPatternId, checks: PatternChecks): number {
   for (const [stage, share] of Object.entries(checks.stageMinDistinct ?? {})) {
     need(listed.includes(Number(stage)) && share > 0 && share <= 1, 'checks', id, () => `stageMinDistinct ${stage}: ${String(share)}`);
   }
-  for (const [stage, count] of Object.entries(checks.smallStage ?? {})) {
-    need(listed.includes(Number(stage)) && Number.isInteger(count) && count >= 1 && count < SMALL_STAGE, 'checks', id, () => `smallStage ${stage}: ${String(count)} (1…${String(SMALL_STAGE - 1)})`);
+  const keys = new Set(checks.stages.map(({ stage, target }) => smallKey(checks, stage, target)));
+  for (const [key, count] of Object.entries(checks.smallStage ?? {})) {
+    need(keys.has(key), 'checks', id, () => `smallStage «${key}» names no entry of checks.stages (keys: ${[...keys].join(', ')})`);
+    need(Number.isInteger(count) && count >= 1 && count < SMALL_STAGE, 'checks', id, () => `smallStage ${key}: ${String(count)} (1…${String(SMALL_STAGE - 1)})`);
   }
   const places = checks.answerRule?.maxPlaces;
   need(places === undefined || places === null || (Number.isInteger(places) && places >= 0), 'checks', id, () => `answerRule.maxPlaces ${String(places)}`);
@@ -1251,36 +1286,48 @@ export function patternCases(id: TaskPatternId, checks: PatternChecks): readonly
   let firstTasks: TaskItem[] | null = null;
   const [early, late] = INSTANTS;
   const firstOf = (all: readonly [number, number, number][]): TaskItem[] => {
-    firstTasks ??= atInstant(early, () => all.slice(0, AGAIN).map(([a, , t]) => generate(id, a, t)));
+    firstTasks ??= all.slice(0, AGAIN).map(([a, , t]) => generate(id, a, t));
     return firstTasks;
   };
 
   const cases: PatternCase[] = [
     {
-      name: `G1: equal tasks for equal seeds, at two instants; different seeds, different tasks in ≥ ${String(minDistinct)} of 1000 pairs`,
+      name: `G1: equal tasks for equal seeds, on the real clock and at two instants; different seeds, different tasks in ≥ ${String(minDistinct)} of 1000 pairs`,
       run: () => {
         const all = triples();
-        const first = atInstant(early, () => all.map(([a, , t]) => generate(id, a, t)));
+        const first = all.map(([a, , t]) => generate(id, a, t));
         firstTasks ??= first.slice(0, AGAIN);
         // The second pass runs backwards, so that state carried from call to call cannot line up with the first.
-        const again = atInstant(late, () => [...all].reverse().map(([a, , t]) => generate(id, a, t))).reverse();
+        const second = atInstant(early, () => [...all].reverse().map(([a, , t]) => generate(id, a, t))).reverse();
+        const third = atInstant(late, () => all.map(([a, , t]) => generate(id, a, t)));
         first.forEach((task, i) => {
-          same(task, again[i], 'G1', task, 'the same seed and target gave another task (the second time at another instant, in another order)');
+          same(task, second[i], 'G1', task, 'the same seed and target gave another task (the second time at another instant, in another order)');
+          same(task, third[i], 'G1', task, 'the same seed and target gave another task (the third time at another instant)');
         });
-        const others = atInstant(early, () => all.map(([, b, t]) => generate(id, b, t)));
+        const others = all.map(([, b, t]) => generate(id, b, t));
         const distinct = others.filter((task, i) => !isDeepStrictEqual(task.prompt, first[i]?.prompt)).length;
         need(distinct / all.length >= minDistinct, 'G1', id, () => `different seeds gave different tasks in ${String(distinct)} of ${String(all.length)} pairs, below ${String(minDistinct)}`);
       },
     },
     ...checks.stages.map(({ stage, target }) => {
       const share = checks.stageMinDistinct?.[stage] ?? minDistinct;
+      const key = smallKey(checks, stage, target);
+      const small = checks.smallStage?.[key];
       return {
-        name: `G2–G8, stage ${String(stage)} at targetD ${String(target)}: 1000 tasks, the stage comes up, different tasks ≥ ${String(share)}`,
+        name: `G2–G8, stage ${String(stage)} at targetD ${String(target)}: 1000 tasks, the stage comes up, different tasks ≥ ${String(share)}, ${small === undefined ? `at least ${String(SMALL_STAGE)} of them` : `exactly ${String(small)}`}`,
         run: () => {
           const seen = stageSample(stage, target);
+          const where = `stage ${String(stage)} at targetD ${String(target)}`;
           need(seen.stages.has(stage), 'Р3', id, () => `stage ${String(stage)} never came up at targetD ${String(target)} (came up: ${[...seen.stages].join(', ')})`);
           const got = distinctShare(seen.prompts);
-          need(got >= share, 'G1', id, () => `stage ${String(stage)} at targetD ${String(target)}: different tasks in a share of ${got.toFixed(3)}, below ${String(share)} (${String(seen.prompts.size)} tasks in 1000)`);
+          need(got >= share, 'G1', id, () => `${where}: different tasks in a share of ${got.toFixed(3)}, below ${String(share)} (${String(seen.prompts.size)} tasks in 1000)`);
+          // The floor counts this sample alone: the tasks of its stage at its target, not other targets or the range.
+          const count = seen.stagePrompts.get(stage)?.size ?? 0;
+          if (small === undefined) {
+            need(count >= SMALL_STAGE, 'G1', id, () => `${where}: only ${String(count)} different tasks of stage ${String(stage)} in its sample, fewer than ${String(SMALL_STAGE)}; a short table declares smallStage: { ${/^\d+$/.test(key) ? key : `'${key}'`}: ${String(count)} } with a comment`);
+          } else {
+            need(count === small, 'G1', id, () => `${where}: ${String(count)} different tasks of stage ${String(stage)} in its sample, smallStage says ${String(small)}`);
+          }
         },
       };
     }),
@@ -1291,7 +1338,7 @@ export function patternCases(id: TaskPatternId, checks: PatternChecks): readonly
       },
     },
     {
-      name: 'samples: every reference kind, every wrap and mustSee case comes up, dMin and dMax are reached, no param repeats the answer, every stage has 30 different tasks or its smallStage',
+      name: 'samples: every reference kind, every wrap and mustSee case comes up, dMin and dMax are reached, no param repeats the answer',
       run: () => {
         checkSamples(id, checks, merge(allSamples()));
       },
@@ -1308,7 +1355,7 @@ export function patternCases(id: TaskPatternId, checks: PatternChecks): readonly
         const all = triples();
         const before = firstOf(all);
         allSamples();
-        const again = atInstant(early, () => before.map((task) => generate(id, task.seed, task.targetD)));
+        const again = before.map((task) => generate(id, task.seed, task.targetD));
         before.forEach((task, i) => {
           same(task, again[i], 'G1', task, 'made again after the samples, the task changed (state carried across calls)');
         });

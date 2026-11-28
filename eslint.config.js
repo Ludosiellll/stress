@@ -56,4 +56,22 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // Tasks and rules are pure functions of their arguments: no clock either (tests may use one).
+    files: ['src/engine/**/*.ts', 'src/modules/**/*.ts'],
+    ignores: ['**/*.test.ts', '**/*.test.tsx'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        { object: 'Math', property: 'random', message: 'Случайность только через Rng с зерном.' },
+        { object: 'Date', property: 'now', message: 'Без часов: момент времени приходит аргументом.' },
+        { object: 'performance', property: 'now', message: 'Без часов: момент времени приходит аргументом.' },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        { selector: "NewExpression[callee.name='Date'][arguments.length=0]", message: 'Без часов: new Date() только с аргументом.' },
+        { selector: "CallExpression[callee.name='Date']", message: 'Без часов: Date() читает часы.' },
+      ],
+    },
+  },
 );
