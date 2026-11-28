@@ -1,23 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import type { Sense } from '../bankTypes';
-import { soundAlike } from '../lint';
+import { minimumProblems } from '../lint';
+import type { BankSet } from '../source';
 import { WORD_PAIRS } from './wordPairs';
 
-const count = (key: Sense): number => WORD_PAIRS.filter((r) => r.key === key).length;
+const EMPTY: BankSet = {
+  antonyms: [],
+  wordPairs: [],
+  oddWords: [],
+  analogies: [],
+  proverbPairs: [],
+  proverbTwos: [],
+  wordOrder: [],
+  knowledge: [],
+  syllogisms: [],
+};
 
-describe('WORD_PAIRS: the first half of the bank (task L14a)', () => {
-  it('holds at least 120 records', () => {
-    expect(WORD_PAIRS.length).toBeGreaterThanOrEqual(120);
-  });
-
-  it('holds at least 40 records of each key', () => {
-    expect(count('same')).toBeGreaterThanOrEqual(40);
-    expect(count('opposite')).toBeGreaterThanOrEqual(40);
-    expect(count('neither')).toBeGreaterThanOrEqual(40);
-  });
-
-  it('holds at least 20 sound-alike pairs among the «neither» records', () => {
-    expect(WORD_PAIRS.filter((r) => r.key === 'neither' && soundAlike(r.a, r.b)).length).toBeGreaterThanOrEqual(20);
+describe('WORD_PAIRS: the word-pairs bank (spec §3.2, §3.4)', () => {
+  it('holds at least 240 records, at least 80 of every key, at least 40 sound-alike pairs among «neither»', () => {
+    expect(minimumProblems({ ...EMPTY, wordPairs: WORD_PAIRS }, ['wordPairs'])).toEqual([]);
   });
 
   it('uses no word in two records', () => {
