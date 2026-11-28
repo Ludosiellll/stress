@@ -394,7 +394,7 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     const tips = new Set(sample.map((s) => s.o.tip?.id));
     expect([...verdicts].sort()).toEqual(['better', 'first', 'usual', 'worse', null].sort());
     for (const id of ['r_clean', 't_no_extra', 'd_even', 'r_stroop_cost', 'r_switch_cost', 'r_noise_cost', 'd_early', 'r_faster', 'r_slower', 'r_nogo', 'r_wrong_key', 'r_early', 'r_missed', 't_extra', 's_timeouts', 's_pattern', 's_scattered', 's_all_correct'] as const) expect(tips).toContain(id);
-    expect(sample.some((s) => s.o.tip?.pattern === 'm_chain' && s.card.details.some((p) => p.label === 'Как решать'))).toBe(true);
+    expect(sample.some((s) => s.o.tip?.pattern === 'm_chain' && s.o.details.some((d) => d.id === 'set_lesson'))).toBe(true);
     expect(sample.some((s) => s.o.identity === 'set' && s.o.difficulty?.change === 'harder')).toBe(true);
     expect(sample.some((s) => s.o.identity === 'set' && s.o.difficulty?.change === 'easier')).toBe(true);
     expect(sample.some((s) => s.card.mistakes.length > 0)).toBe(true);
@@ -593,14 +593,15 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     );
   });
 
-  it('sets: one mistake per task counted wrong; «Как решать» only with rule 2 of a kind that has a lesson', () => {
+  it('sets: one mistake per task counted wrong; the lesson only with rule 2 of a kind that has one, and never on the card (U-R38)', () => {
     fc.assert(
       fc.property(seenArb, ({ o, card }) => {
         if (o.identity !== 'set' || o.key === null || o.key.of === null) return;
         if (o.details.some((d) => d.id === 'set_kind')) expect(card.mistakes).toHaveLength(o.key.of - o.key.value);
-        const lesson = row(card, 'Как решать');
         const kind = o.tip?.id === 's_pattern' ? o.tip.pattern : undefined;
-        expect(lesson !== undefined).toBe(kind !== undefined && definitionOf(kind)?.lesson != null);
+        expect(o.details.some((d) => d.id === 'set_lesson')).toBe(kind !== undefined && definitionOf(kind)?.lesson != null);
+        // Lessons are not shown in this release: no «Как решать» row, whatever the model holds.
+        expect(row(card, 'Как решать')).toBeUndefined();
       }),
       RUNS,
     );

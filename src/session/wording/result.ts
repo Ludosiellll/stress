@@ -443,9 +443,15 @@ const KEY_ROWS: Readonly<Record<KeyUnit, (o: ExerciseOutcome, value: number) => 
   count: () => null,
 };
 
+/**
+ * Rows the model keeps but the card does not show in this release: lessons «Как решать» are not shown anywhere yet
+ * (ruling U-R38), so neither is the row that names one. Task I4b shows it again.
+ */
+const HIDDEN_DETAILS: ReadonlySet<DetailId> = new Set<DetailId>(['set_lesson']);
+
 function detailRows(o: ExerciseOutcome, today: Date): Array<{ label: string; value: string }> {
   const key = o.key === null ? null : KEY_ROWS[o.key.unit](o, o.key.value);
-  const pairs = [key, ...o.details.map((d) => DETAILS[d.id](d, o, today))];
+  const pairs = [key, ...o.details.filter((d) => !HIDDEN_DETAILS.has(d.id)).map((d) => DETAILS[d.id](d, o, today))];
   const rows = pairs.flatMap((pair) => (pair === null ? [] : [{ label: pair[0], value: noBreakUnits(pair[1]) }]));
   // Every flag but the one on the card: a row without a label (§7.6).
   const flags = o.flags.slice(1).map((f) => ({ label: '', value: FLAGS[f.id](f) }));
@@ -471,6 +477,14 @@ function mistakeView(m: Mistake): MistakeView {
 }
 
 // ---------- the card ----------
+
+/** The folded block under the card (§7.6). */
+export const DETAILS_LABEL = 'Подробнее';
+
+/** The second button of a set's card: «Ошибки (2)» (§7.1, §8.8). */
+export function mistakesButton(n: number): string {
+  return `Ошибки (${String(n)})`;
+}
 
 const text = (s: string | null): string | null => (s === null ? null : noBreakUnits(s));
 

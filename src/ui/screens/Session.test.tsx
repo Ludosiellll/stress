@@ -139,6 +139,11 @@ const RESTARTED: DiscardOutcome = { kind: 'restarted' };
 
 /** The data-screen of the screen on display (spec §8.14). */
 const shownScreen = (): string | null => document.querySelector('.session [data-screen]')?.getAttribute('data-screen') ?? null;
+/** A text matcher for a line drawn in parts (a key cap, the softer «· обычно …»): the element whose whole text it is. */
+const wholeText =
+  (text: string) =>
+  (_: string, el: Element | null): boolean =>
+    el?.textContent === text && ![...el.children].some((c) => c.textContent === text);
 /** The data-action of the button `name`. */
 const actionOf = (name: string): string | null => screen.getByRole('button', { name }).getAttribute('data-action');
 
@@ -180,6 +185,8 @@ interface Rendered {
   platform: FakePlatform;
   repo: MemoryRepository;
   onExit: Mock<() => void>;
+  /** The way home of the three error exits (start failure, crash, history error), whatever `from` is (U-R31). */
+  onHome: Mock<() => void>;
   startSession: Mock<(o: SessionStartOptions) => Promise<SessionDriver>>;
   unmount: () => void;
   /** Renders the session again with new props (a fresh `onExit`, `measureFrames` and app context), as a parent would. */
@@ -193,6 +200,7 @@ async function renderSession(
   const repo = o.repo ?? new MemoryRepository();
   const platform = createFakePlatform({ repo, charging: o.charging ?? true });
   const onExit = vi.fn<() => void>();
+  const onHome = vi.fn<() => void>();
   let started = false;
   const startSession = vi.fn<(o: SessionStartOptions) => Promise<SessionDriver>>(async () => {
     const d = await (typeof driver === 'function' ? driver() : driver);
@@ -204,6 +212,7 @@ async function renderSession(
       plan={o.plan ?? PLAN}
       {...(o.otherCard === undefined ? {} : { otherCard: o.otherCard })}
       onExit={exit}
+      onHome={onHome}
       measureFrames={() => Promise.resolve(frameStamps(61, 1000 / 60))}
       startSession={startSession}
     />
@@ -221,6 +230,7 @@ async function renderSession(
     platform,
     repo,
     onExit,
+    onHome,
     startSession,
     unmount,
     rerender: () => {
@@ -404,10 +414,12 @@ describe('Session start', () => {
     const repo = new MemoryRepository();
     const platform = createFakePlatform({ repo, charging: true });
     const onExit = vi.fn();
+    const onHome = vi.fn();
     renderWithApp(
       <Session
         plan={PLAN}
         onExit={onExit}
+        onHome={onHome}
         measureFrames={() => Promise.resolve(frameStamps(61, 1000 / 60))}
         startSession={() => Promise.reject(new Error('диск недоступен'))}
       />,
@@ -418,7 +430,9 @@ describe('Session start', () => {
     expect(shownScreen()).toBe('start-failed');
     expect(actionOf('На главную')).toBe('primary');
     await click('На главную');
-    expect(onExit).toHaveBeenCalledTimes(1);
+    // An error exit leads to «Сегодня», not back to where the session was started (U-R31).
+    expect(onHome).toHaveBeenCalledTimes(1);
+    expect(onExit).not.toHaveBeenCalled();
     expect(platform.fullscreen[0]).toBe(true);
     expect(platform.fullscreen.at(-1)).toBe(false);
   });
@@ -428,7 +442,7 @@ describe('Session hooks (spec §8.14)', () => {
   it('the frame measurement is the checking screen', async () => {
     const repo = new MemoryRepository();
     renderWithApp(
-      <Session plan={PLAN} onExit={vi.fn()} measureFrames={() => new Promise<number[]>(() => undefined)} startSession={vi.fn()} />,
+      <Session plan={PLAN} onExit={vi.fn()} onHome={vi.fn()} measureFrames={() => new Promise<number[]>(() => undefined)} startSession={vi.fn()} />,
       createFakePlatform({ repo, charging: true }),
       repo,
     );
@@ -497,12 +511,12 @@ describe('Session steps', () => {
 
   it('renders the view of each step kind', async () => {
     const cases: Array<[Step, () => HTMLElement]> = [
-      [INSTRUCTION, () => screen.getByText('Esc — пауза')],
+      [INSTRUCTION, () => screen.getByText(wholeText('Esc — пауза'))],
       [REST, () => screen.getByRole('heading', { name: 'Часть 2 из 9' })],
       [REACTION, () => document.querySelector('canvas') as HTMLElement],
       [TABLE, () => screen.getByRole('group', { name: 'Таблица' })],
       [SERIES, () => screen.getByRole('textbox', { name: 'Ответ' })],
-      [RESULT, () => screen.getByText('280 мс · обычно 284 мс')],
+      [RESULT, () => screen.getByText(wholeText('280 мс · обычно 284 мс'))],
       [{ kind: 'fatigue_prompt', module: 'szmr' }, () => screen.getByText(/Похоже на усталость/)],
       [{ kind: 'save_error', message: 'Не удалось сохранить результаты.', canAbandon: true, what: 'block' }, () => screen.getByText('Не удалось сохранить результаты.')],
       [{ kind: 'history_error' }, () => screen.getByText('Не удалось прочитать историю тренировок. Данные не изменены.')],
@@ -620,7 +634,7 @@ describe('Session steps', () => {
     const { onExit, platform } = await renderSession(c);
     await press('Enter');
     expect(c.ackInstruction).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('280 мс · обычно 284 мс')).toBeTruthy();
+    expect(screen.getByText(wholeText('280 мс · обычно 284 мс'))).toBeTruthy();
     await press('Enter');
     expect(c.continueAfterResult).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Похоже на усталость: реакция замедлилась, ошибок больше. Закончить этот модуль?')).toBeTruthy();
@@ -1189,7 +1203,7 @@ describe('Session reaction blocks', () => {
     expect(screen.getByRole('heading', { name: 'Пауза' })).toBeTruthy();
     await click('Продолжить');
     expect(s.discardBlock).not.toHaveBeenCalled();
-    expect(screen.getByText('280 мс · обычно 284 мс')).toBeTruthy();
+    expect(screen.getByText(wholeText('280 мс · обычно 284 мс'))).toBeTruthy();
   });
 });
 
@@ -1376,15 +1390,16 @@ describe('Session save errors and failures', () => {
     expect(screen.queryByRole('heading', { name: 'Пауза' })).toBeNull();
     await click('Повторить');
     expect(c.retryHistory).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Esc — пауза')).toBeTruthy();
+    expect(screen.getByText(wholeText('Esc — пауза'))).toBeTruthy();
     expect(onExit).not.toHaveBeenCalled();
   });
 
-  it('«На главную» on history_error leaves the session (T-R78)', async () => {
+  it('«На главную» on history_error leaves the session for «Сегодня», whatever `from` is (T-R78, U-R31)', async () => {
     const c = fakeDriver({ kind: 'history_error' });
-    const { onExit, platform } = await renderSession(c);
+    const { onExit, onHome, platform } = await renderSession(c);
     await click('На главную');
-    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(onHome).toHaveBeenCalledTimes(1);
+    expect(onExit).not.toHaveBeenCalled();
     expect(c.retryHistory).not.toHaveBeenCalled();
     expect(platform.fullscreen.at(-1)).toBe(false);
   });
@@ -1419,7 +1434,7 @@ describe('Session save errors and failures', () => {
         throw new Error('нет такого шага');
       },
     } as SessionDriver;
-    const { repo, platform, onExit } = await renderSession(broken);
+    const { repo, platform, onExit, onHome } = await renderSession(broken);
     expect(await screen.findByText('Что-то пошло не так. Данные пройденных блоков сохранены.')).toBeTruthy();
     await waitFor(async () => {
       expect((await repo.listLog(10)).map((l) => l.message)).toContain('Сбой экрана сессии: нет такого шага');
@@ -1428,7 +1443,9 @@ describe('Session save errors and failures', () => {
     expect(shownScreen()).toBe('crash');
     expect(actionOf('На главную')).toBe('primary');
     await click('На главную');
-    expect(onExit).toHaveBeenCalledTimes(1);
+    // To «Сегодня» whatever `from` is (U-R31).
+    expect(onHome).toHaveBeenCalledTimes(1);
+    expect(onExit).not.toHaveBeenCalled();
   });
 
   it('a render error over a signal screen: the fallback is a text screen, back in .app-chrome (spec §9.6)', async () => {

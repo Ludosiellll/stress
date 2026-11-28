@@ -19,6 +19,7 @@ import {
   E2E_URL,
   escapeUntil,
   expect,
+  expectFitsViewport,
   expectFitsWidth,
   freshPage,
   goTo,
@@ -409,10 +410,12 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
 
   await startDiagnostic(page);
   await untilInstruction(page, 'pzmr');
-  // The rule screen as task U4a2 marks it up (its look comes with task U5a), in both windows of §9.7.
-  await shot(page, 'instruction');
+  // The rule screen of the device (mockup frame 11), in both windows of §9.7; it fits the smaller one.
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'device');
+  await shot(page, 'instruction-device');
   await page.setViewportSize({ width: 1280, height: 720 });
-  await shot(page, 'instruction-720');
+  await shot(page, 'instruction-device-720');
+  await expectFitsViewport(page, 'the rule screen');
   await page.setViewportSize({ width: 1280, height: 800 });
   // A long press delay keeps the first circle on screen for the shot (window 1000 ms at level 0).
   await setPressDelay(page, 800);
@@ -715,23 +718,31 @@ test('screens: «Результаты» — the rows, the page of an exercise, �
 test('screens: a training session with pause, result cards and the end of the card; schulte', async ({ page }) => {
   await openApp(page, E2E_URL);
   await startTraining(page);
-  await playSession(page, { stopAt: 'instruction' });
+  // Every screen of the card «Реакция и внимание» is the device's (spec §12.5).
+  const device = async (): Promise<void> => {
+    await expect(page.locator('html')).toHaveAttribute('data-world', 'device');
+  };
+  await playSession(page, { stopAt: 'instruction', onScreen: device });
+  await device();
   await pauseWithEscape(page);
   await shot(page, 'pause');
   // Esc outside a part: nothing stopped, so the main action goes on (U-R6).
   await expect(page.locator('[data-screen="pause"] [data-action="primary"]')).toHaveText('Продолжить');
   await primary(page);
 
-  // The first result of the day is «Реакция с выбором»'s (the warm-up has none): the card as task U4b1 marks it up (its
-  // look comes with task U5a), «Подробнее» folded and open, in both windows of §9.7.
+  // The first result of the day is «Реакция с выбором»'s (the warm-up has none): the device panel, «Подробнее» folded,
+  // in both windows of §9.7; folded, it fits the smaller one.
   let resultShot = false;
   await playSession(page, {
     onScreen: async (kind) => {
+      await device();
       if (kind === 'done') {
-        await shot(page, 'card-done-device');
+        // The end of the card opens with the focus on its heading; Tab reaches «На главную».
+        await expect(page.locator('[data-screen="done"] h2')).toBeFocused();
+        await shot(page, 'card-done-flow');
         await page.setViewportSize({ width: 1280, height: 720 });
-        await shot(page, 'card-done-device-720');
-        await expect(page.locator('[data-screen="done"] [data-action="primary"]')).toBeInViewport({ ratio: 1 });
+        await shot(page, 'card-done-flow-720');
+        await expectFitsViewport(page, 'the end of the card');
         await page.setViewportSize({ width: 1280, height: 800 });
         return;
       }
@@ -744,12 +755,8 @@ test('screens: a training session with pause, result cards and the end of the ca
       await shot(page, 'result-device');
       await page.setViewportSize({ width: 1280, height: 720 });
       await shot(page, 'result-device-720');
-      await expect(card.locator('[data-action="primary"]')).toBeInViewport({ ratio: 1 });
-      await card.locator('summary').click();
-      await expect(card.getByRole('list', { name: 'Подробнее' })).toBeVisible();
-      await shot(page, 'result-device-details-720');
+      await expectFitsViewport(page, 'the result card, «Подробнее» folded');
       await page.setViewportSize({ width: 1280, height: 800 });
-      await shot(page, 'result-device-details');
     },
   });
   expect(resultShot).toBe(true);
@@ -1001,7 +1008,7 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await expect(result).toHaveAttribute('data-exercise', 'szmr');
   await expect(result.locator('h2')).toHaveText('Длинная серия: реакция с выбором');
   if ((await result.getAttribute('data-verdict')) !== 'none') await expect(result).toContainText(/\d+\sмс · обычно 400\sмс/);
-  await shot(page, 'result-long-run');
+  await shot(page, 'result-long-run-flow');
   await primary(page);
 
   // The warm-up at L_saved − 1 = 13 (band 3) has no result; the next exercise's names its form of the day against the
@@ -1309,9 +1316,11 @@ test('screens: the rest between two parts, 1280×800 and 1280×720', async ({ pa
   // The bot plays perfectly: no error of any kind (§7.8, row 6).
   await expect(rest.locator('.rest-line')).toHaveText('Без ошибок.');
   await expect(rest.locator('[data-action="primary"]')).toBeFocused();
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'device');
   await shot(page, 'rest');
   await page.setViewportSize({ width: 1280, height: 720 });
   await shot(page, 'rest-720');
+  await expectFitsViewport(page, 'the rest between parts');
   await page.setViewportSize({ width: 1280, height: 800 });
   // Esc pauses on the rest, «Продолжить» brings it back.
   await pauseWithEscape(page);
@@ -1322,4 +1331,67 @@ test('screens: the rest between two parts, 1280×800 and 1280×720', async ({ pa
   const screens = await playSession(page, { stopAt: 'result' });
   expect(screens.filter((k) => k === 'rest')).toEqual(['rest']);
   await endSession(page, 'exercises');
+});
+
+/** Opens one screen of the screen gallery (`?e2e=1&probe=gallery:{name}`, src/testing/ScreenGallery.tsx). */
+async function openGallery(page: Page, name: string): Promise<void> {
+  await page.goto(`/?e2e=1&probe=gallery:${name}`);
+  await expect(page.locator('.session.app-chrome > [data-screen]')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'device');
+}
+
+test('screens: the device text screens from the gallery — results, rules, the end of the card (mockup frames 7, 11, 13)', async ({ page }) => {
+  // No transitions: the arrow of «Подробнее» is shot where it ends, not half turned (§9.7 p. 4).
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  // The result cards: a better one (frame 13), a worse one with its flag, a long run; folded each fits 1280 × 720.
+  for (const name of ['result-device-better', 'result-device-worse-flag', 'result-long-run']) {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openGallery(page, name);
+    const card = page.locator('[data-screen="result"]');
+    await expect(card.locator('details')).not.toHaveAttribute('open');
+    await expect(card.locator('[data-action="primary"]')).toBeFocused();
+    await shot(page, name);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    if (name === 'result-device-better') await shot(page, `${name}-720`);
+    await expectFitsViewport(page, name);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // «Подробнее» from the keyboard: Tab from the main button reaches it, Enter opens it and stays on the card, Enter closes.
+  await openGallery(page, 'result-device-details');
+  const card = page.locator('[data-screen="result"]');
+  const summary = card.locator('summary');
+  await expect(card.locator('[data-action="primary"]')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(summary).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(card.locator('details')).toHaveAttribute('open');
+  await expect(card.getByRole('list', { name: 'Подробнее' }).getByRole('listitem').first()).toHaveText('Скорость: 541 мс');
+  await shot(page, 'result-device-details');
+  await page.keyboard.press('Enter');
+  await expect(card.locator('details')).not.toHaveAttribute('open');
+  await page.keyboard.press(' ');
+  await expect(card.locator('details')).toHaveAttribute('open');
+  await screenIs(page, 'result');
+
+  // The rules: two badges, «Часть 3 из 7» above, the longest rule with six keys (it fits 1280 × 720 too), a table.
+  for (const name of ['instruction-device-badges', 'instruction-part-label', 'instruction-long-rule', 'instruction-table']) {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openGallery(page, name);
+    await expect(page.locator('[data-screen="instruction"] [data-action="primary"]')).toBeFocused();
+    await shot(page, name);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expectFitsViewport(page, name);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // The end of the card on the device panel: the verdicts on the right, the focus on the heading (frame 7).
+  await openGallery(page, 'card-done-device');
+  await expect(page.locator('[data-screen="done"] h2')).toBeFocused();
+  await shot(page, 'card-done-device');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-screen="done"] [data-action="primary"]')).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await shot(page, 'card-done-device-720');
+  await expectFitsViewport(page, 'the end of the card');
 });

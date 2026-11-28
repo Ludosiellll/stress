@@ -361,8 +361,15 @@ const DETAILS: Readonly<Record<DetailId, readonly [DetailRef, Partial<ExerciseOu
 };
 
 describe('«Подробнее» (spec §7.6)', () => {
-  it.each(Object.entries(DETAILS))('%s', (_id, [ref, over, label, value]) => {
+  it.each(Object.entries(DETAILS).filter(([id]) => id !== 'set_lesson'))('%s', (_id, [ref, over, label, value]) => {
     expect(view(outcome({ key: null, ...over, details: [ref] })).details).toEqual([pair(label, value)]);
+  });
+
+  it('no «Как решать» row in this release: lessons are not shown (ruling U-R38)', () => {
+    const [ref, over] = DETAILS.set_lesson;
+    const card = view(outcome({ key: null, ...over, details: [d('set_correct', [8, 10]), ref] }));
+    expect(card.details).toEqual([pair('Верно', '8 из 10')]);
+    expect(card.details.some((p) => p.label === 'Как решать' || p.value.includes('Как решать'))).toBe(false);
   });
 
   it('«Ровность: неровно»; one window when it did not change', () => {

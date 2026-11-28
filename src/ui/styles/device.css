@@ -1,7 +1,333 @@
 /*
- * The device world's own screens: the rule, rest, result panel, pause and the end of a card in a training or a
- * diagnostic session (spec §9.1, §9.5). They are built on the base of paper.css, whose rules read the tokens and so
- * already take the device's colours; what only the device draws (key caps, the result panel, the verdict in the
- * interface font) comes with those screens (task U5a). Like paper.css, every selector starts with :where(.app-chrome);
- * the signal screens are drawn by stimulus.css alone.
+ * The device world's own screens: the rule, rest, result panel and the end of a card in a training or a diagnostic
+ * session (spec §9.1, §9.4, §9.5; the mockup's «Прибор» block: `.dev`, `.dev-rule`, `.keycaps`, `.rest`, `.panel`,
+ * `.world-device .verdict`, `.keyline`, `.tip`, `.next`, `.day-rows`). They are built on the base of paper.css (buttons,
+ * the key badge, «Подробнее», focus), whose rules read the tokens and so already take the device's colours. Like
+ * paper.css, every selector starts with :where(.app-chrome); the signal screens are drawn by stimulus.css alone and
+ * never sit inside .app-chrome, so none of these rules reaches them (§9.6).
  */
+
+/*
+ * The mockup's frame resets its text elements; so do these screens (the old element rules of legacy.css sit below).
+ * No specificity: every rule of a component below wins over the reset.
+ */
+:where(.app-chrome) :where(.dev h2),
+:where(.app-chrome) :where(.dev p),
+:where(.app-chrome) :where(.dev ul),
+:where(.app-chrome) :where(.dev li),
+:where(.app-chrome) :where(.panel h2),
+:where(.app-chrome) :where(.panel p),
+:where(.app-chrome) :where(.panel ul),
+:where(.app-chrome) :where(.panel li) {
+  margin: 0;
+  padding: 0;
+}
+
+:where(.app-chrome) :where(.dev ul),
+:where(.app-chrome) :where(.panel ul) {
+  list-style: none;
+}
+
+/* ---------- the 640 px column of the device's text screens ---------- */
+
+:where(.app-chrome) .dev {
+  width: 640px;
+  max-width: calc(100% - 32px);
+  margin: 0 auto;
+  padding: 120px 0 24px;
+}
+
+:where(.app-chrome) .btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+/* ---------- the rule (§8.4; mockup frame 11) ---------- */
+
+:where(.app-chrome) .dev.instruction {
+  padding-top: 88px;
+}
+
+/* «Часть 3 из 7» above the exercise, when the rule comes between parts (§7.8). */
+:where(.app-chrome) .instruction-part {
+  margin-bottom: 8px;
+  font: 500 18px/1.55 var(--font-ui);
+}
+
+/* «Реакция с выбором · 7 частей, около 5 минут»: the line of the exercise, soft, in the body size. */
+:where(.app-chrome) .dev-title {
+  color: var(--text-soft);
+  font: 400 18px/1.55 var(--font-ui);
+}
+
+:where(.app-chrome) .dev-rule {
+  margin-top: 16px;
+  font: 500 32px/43px var(--font-ui);
+  letter-spacing: -0.01em;
+  /* A rule of a set is one sentence per line (§8.4). */
+  white-space: pre-line;
+}
+
+:where(.app-chrome) .dev-rule.is-long {
+  font-size: 24px;
+  line-height: 34px;
+  letter-spacing: 0;
+}
+
+/* The keys: a 56 × 56 cap per key, its meaning next to it, one line per key. */
+:where(.app-chrome) .keycaps {
+  display: grid;
+  gap: 12px;
+  margin: 32px 0 28px;
+}
+
+:where(.app-chrome) .keycaps li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+:where(.app-chrome) .keycaps i {
+  color: var(--text-soft);
+  font-style: normal;
+}
+
+:where(.app-chrome) .keycaps kbd {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--border);
+  border-bottom-width: 3px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: 500 26px/1 var(--font-mono);
+}
+
+/* «Пробел», «левая кнопка»: a word needs a wider cap and the interface font. */
+:where(.app-chrome) .keycaps kbd.is-word {
+  width: auto;
+  min-width: 56px;
+  padding: 0 16px;
+  font: 500 18px/1 var(--font-ui);
+}
+
+/* Keys whose meaning only the rule says stand in one row. */
+:where(.app-chrome) .keycaps.is-row {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+/* Four keys with their meanings: two columns; five or six: three, so that the longest rule still fits the window. */
+:where(.app-chrome) .keycaps.is-two {
+  grid-template-columns: repeat(2, max-content);
+  column-gap: 40px;
+}
+
+:where(.app-chrome) .keycaps.is-three {
+  grid-template-columns: repeat(3, auto);
+  justify-content: start;
+  column-gap: 32px;
+}
+
+/* «Мышь», «Цифры, Backspace, Enter»: the keys of a table or the memory in one phrase. */
+:where(.app-chrome) .keycaps-note {
+  margin: 24px 0 28px;
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .keycaps + .keycaps-note {
+  margin-top: -12px;
+}
+
+:where(.app-chrome) .badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+:where(.app-chrome) .badge {
+  display: inline-block;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  color: var(--text);
+  font: 500 15px/22px var(--font-ui);
+}
+
+/* «На отборе это называют: …». */
+:where(.app-chrome) .dev-alias {
+  color: var(--text-soft);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+:where(.app-chrome) .dev .btn-row {
+  margin-top: 36px;
+}
+
+/* «Esc — пауза» next to the button. */
+:where(.app-chrome) .dev-esc {
+  color: var(--text-soft);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+/* A long rule (and with it up to six keys) takes the room the large type would: the screen still fits 1280 × 720. */
+:where(.app-chrome) .dev.instruction:has(.dev-rule.is-long) {
+  padding-top: 48px;
+}
+
+:where(.app-chrome) .dev.instruction:has(.dev-rule.is-long) .keycaps {
+  margin: 24px 0 20px;
+}
+
+:where(.app-chrome) .dev.instruction:has(.dev-rule.is-long) .btn-row {
+  margin-top: 24px;
+}
+
+/* ---------- the rest between parts (§7.8; mockup frame 12б) ---------- */
+
+:where(.app-chrome) .dev.rest {
+  padding-top: 264px;
+  text-align: center;
+}
+
+:where(.app-chrome) .rest-line {
+  margin-top: 8px;
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .dev.rest .btn {
+  margin-top: 36px;
+}
+
+/* ---------- the result panel (§9.5; mockup .panel) ---------- */
+
+:where(.app-chrome) .panel {
+  width: 720px;
+  max-width: calc(100% - 32px);
+  margin: 44px auto 24px;
+  padding: 32px 40px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* The name of the exercise, or the card and its date. */
+:where(.app-chrome) .panel .who {
+  font: 500 18px/1.55 var(--font-ui);
+}
+
+/* The verdict in words: the interface font, the text colour, upright (§9.4, «оценка словами, прибор»). */
+:where(.app-chrome) .panel .verdict {
+  margin: 6px 0 10px;
+  color: var(--text);
+  font: 600 36px/45px var(--font-ui);
+  letter-spacing: -0.01em;
+}
+
+/* «286 мс · обычно 301 мс»: the numbers' font, the second half softer (§9.4, «ключевое число»). */
+:where(.app-chrome) .panel .keyline {
+  font: 500 22px/31px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  word-spacing: -0.18em;
+}
+
+:where(.app-chrome) .panel .keyline span {
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .panel .tip {
+  margin-top: 10px;
+}
+
+/* The difficulty in words. */
+:where(.app-chrome) .panel .next {
+  margin-top: 4px;
+  color: var(--text-soft);
+}
+
+/* The one flag of the card (§7.7): on the card, next to the number it speaks about. */
+:where(.app-chrome) .panel .flag {
+  margin-top: 10px;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+:where(.app-chrome) .panel .btn-row {
+  margin: 20px 0;
+}
+
+/* The rows of «Подробнее» are a list; the colon between label and value is there for reading, not drawn. */
+:where(.app-chrome) .panel .kv-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:where(.app-chrome) .kv b {
+  min-width: 0;
+  text-align: right;
+}
+
+:where(.app-chrome) .kv-sep {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A row without a label: a flag of the card that is not shown on it (§7.6). */
+:where(.app-chrome) .kv.is-note {
+  display: block;
+  color: var(--text-soft);
+  font-size: 16px;
+  line-height: 24px;
+}
+
+/* ---------- the end of a card (§7.9; mockup frame 7 on the device panel, without handwriting) ---------- */
+
+:where(.app-chrome) .card-done .t-title {
+  margin-top: 12px;
+}
+
+:where(.app-chrome) .day-rows {
+  margin: 20px 0;
+}
+
+:where(.app-chrome) .day-rows li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 24px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+:where(.app-chrome) .day-rows li:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+/* The verdict on the right, in the interface font (the handwriting is the paper's). */
+:where(.app-chrome) .day-verdict {
+  font: 600 20px/28px var(--font-ui);
+  white-space: nowrap;
+}
+
+:where(.app-chrome) .card-done > .btn {
+  margin: 20px 0;
+}
+
+:where(.app-chrome) .card-done-other {
+  margin-bottom: 24px;
+  color: var(--text-soft);
+}

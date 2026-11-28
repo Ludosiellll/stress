@@ -1,7 +1,9 @@
 import type { ExerciseId } from '../../engine/types';
-import type { ResultCardView } from '../../session/wording/result';
+import { DETAILS_LABEL, mistakesButton, type ResultCardView } from '../../session/wording/result';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
 import { dataAction, dataScreen } from '../screenIds';
+import Details from './Details';
+import ResultPanel from './ResultPanel';
 
 export interface ResultCardProps {
   /** The exercise of the result (`data-exercise`, §8.14). */
@@ -16,11 +18,25 @@ export interface ResultCardProps {
   onMistakes?: () => void;
 }
 
+/** «286 мс · обычно 301 мс» → the number and «· обычно 301 мс», which the card draws softer (§9.4, «ключевое число»). */
+const SEPARATOR = ' · ';
+
+function KeyLine({ text }: { text: string }) {
+  const at = text.indexOf(SEPARATOR);
+  if (at < 0) return <p className="keyline">{text}</p>;
+  return (
+    <p className="keyline">
+      {`${text.slice(0, at)} `}
+      <span>{text.slice(at + 1)}</span>
+    </p>
+  );
+}
+
 /**
- * The result of an exercise (spec §7.1, task U4b1: the markup; the look comes with task U5a): name, verdict, the number
- * against its «обычно», one tip, the difficulty in words, one flag, the main button, «Подробнее» folded. Every string
- * comes from the view (src/session/wording/result.ts). Enter or the focused main button goes on; Esc pauses (the session
- * screen).
+ * The result of an exercise (spec §7.1; mockup frame 13, `.panel`): on the device panel the name, the verdict, the
+ * number against its «обычно», one tip, the difficulty in words, one flag, the main button and «Подробнее» folded.
+ * Every string comes from the view (src/session/wording/result.ts). Enter or the focused main button goes on; Enter
+ * on «Подробнее» opens or closes it; Esc pauses (the session screen).
  */
 export default function ResultCard({ exercise, view, primaryLabel, busy, onContinue, onMistakes }: ResultCardProps) {
   useKeyDown((e) => {
@@ -30,17 +46,19 @@ export default function ResultCard({ exercise, view, primaryLabel, busy, onConti
   });
 
   return (
-    <div className="screen-center result-card" {...dataScreen('result')} data-exercise={exercise} data-verdict={view.verdict ?? 'none'}>
-      <h2 tabIndex={-1}>{view.title}</h2>
-      {view.verdictText !== null && <p className="result-verdict">{view.verdictText}</p>}
-      {view.keyLine !== null && <p className="result-key">{view.keyLine}</p>}
-      {view.tip !== null && <p className="result-tip">{view.tip}</p>}
-      {view.difficulty !== null && <p className="result-difficulty">{view.difficulty}</p>}
-      {view.flag !== null && <p className="result-flag">{view.flag}</p>}
-      <div className="actions">
+    <ResultPanel className="result-card" {...dataScreen('result')} data-exercise={exercise} data-verdict={view.verdict ?? 'none'}>
+      <h2 className="who" tabIndex={-1}>
+        {view.title}
+      </h2>
+      {view.verdictText !== null && <p className="verdict">{view.verdictText}</p>}
+      {view.keyLine !== null && <KeyLine text={view.keyLine} />}
+      {view.tip !== null && <p className="tip">{view.tip}</p>}
+      {view.difficulty !== null && <p className="next">{view.difficulty}</p>}
+      {view.flag !== null && <p className="flag">{view.flag}</p>}
+      <div className="btn-row">
         <button
           type="button"
-          className="primary"
+          className="btn btn-primary"
           {...dataAction('primary')}
           aria-label={`${primaryLabel} (Enter)`}
           autoFocus
@@ -51,21 +69,12 @@ export default function ResultCard({ exercise, view, primaryLabel, busy, onConti
           {primaryLabel} <kbd>Enter</kbd>
         </button>
         {onMistakes !== undefined && view.mistakes.length > 0 && (
-          <button type="button" {...dataAction('secondary')} disabled={busy} onClick={onMistakes}>
-            Ошибки ({view.mistakes.length})
+          <button type="button" className="btn btn-quiet" {...dataAction('secondary')} disabled={busy} onClick={onMistakes}>
+            {mistakesButton(view.mistakes.length)}
           </button>
         )}
       </div>
-      {view.details.length > 0 && (
-        <details className="result-details">
-          <summary>Подробнее</summary>
-          <ul aria-label="Подробнее">
-            {view.details.map((d, i) => (
-              <li key={i}>{d.label === '' ? d.value : `${d.label}: ${d.value}`}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </div>
+      {view.details.length > 0 && <Details label={DETAILS_LABEL} rows={view.details} />}
+    </ResultPanel>
   );
 }

@@ -26,6 +26,12 @@ if (hooks.probe === 'pzmr') {
   void import('./testing/ProbeHarness').then(({ default: ProbeHarness }) => {
     show(<ProbeHarness />);
   });
+} else if (hooks.gallery !== null) {
+  // One screen of the e2e screen gallery (task U5a), in its own chunk too.
+  const name = hooks.gallery;
+  void import('./testing/ScreenGallery').then(({ default: ScreenGallery }) => {
+    show(<ScreenGallery name={name} />);
+  });
 } else {
   show(<App />);
 }

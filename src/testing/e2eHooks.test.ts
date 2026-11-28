@@ -25,6 +25,7 @@ describe('e2e hooks', () => {
     expect(hooks.enabled).toBe(false);
     expect(hooks.scale).toBe(1);
     expect(hooks.probe).toBeNull();
+    expect(hooks.gallery).toBeNull();
     expect(window.__trainer).toBeUndefined();
     expect(e2eHooks()).toBe(hooks);
     expect(() => {
@@ -71,6 +72,16 @@ describe('e2e hooks', () => {
     expect(installE2eHooks(host('?e2e=1')).probe).toBeNull();
     expect(installE2eHooks(host('?e2e=1&probe=rdo')).probe).toBeNull();
     expect(installE2eHooks(host('?probe=pzmr')).probe).toBeNull();
+  });
+
+  it('read the screen of the gallery only in e2e mode (`probe=gallery:{name}`)', () => {
+    const gallery = installE2eHooks(host('?e2e=1&probe=gallery:result-device-better'));
+    expect(gallery.gallery).toBe('result-device-better');
+    expect(gallery.probe).toBeNull();
+    expect(installE2eHooks(host('?e2e=1&probe=pzmr')).gallery).toBeNull();
+    expect(installE2eHooks(host('?e2e=1')).gallery).toBeNull();
+    expect(installE2eHooks(host('?e2e=1&probe=gallery:')).gallery).toBeNull();
+    expect(installE2eHooks(host('?probe=gallery:result-device-better')).gallery).toBeNull();
   });
 
   it('remove __trainer when reinstalled without e2e', () => {

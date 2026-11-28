@@ -38,8 +38,10 @@ const TABLE: InstructionView = {
 describe('Instruction', () => {
   it('draws the view: the part above, the title with the parts line, the rule, the keys one per line, the badges, the alias', () => {
     render(<Instruction view={VIEW} onStart={vi.fn()} />);
-    expect(screen.getByText('Часть 3 из 7')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Реакция с выбором · 7 частей, около 5 минут' })).toBeTruthy();
+    const part = screen.getByText('Часть 3 из 7');
+    const heading = screen.getByRole('heading', { name: 'Реакция с выбором · 7 частей, около 5 минут' });
+    // «Часть k из n» stands above the line of the exercise (§7.8: the rest screen gives way to the rule).
+    expect(part.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText('Красный круг — F, зелёный круг — J.')).toBeTruthy();
     const keys = within(screen.getByRole('list', { name: 'Клавиши' })).getAllByRole('listitem');
     expect(keys.map((li) => li.textContent)).toEqual(['F — красный круг', 'J — зелёный круг']);
@@ -47,7 +49,29 @@ describe('Instruction', () => {
     const badges = within(screen.getByRole('list', { name: 'Значки' })).getAllByRole('listitem');
     expect(badges.map((li) => li.textContent)).toEqual(['Усиленное', 'Сегодня кнопки: стрелки и цифры']);
     expect(screen.getByText('На отборе это называют: СЗМР.')).toBeTruthy();
-    expect(screen.getByText('Esc — пауза')).toBeTruthy();
+    const esc = screen.getByText((_, el) => el?.className === 'dev-esc');
+    expect(esc.textContent).toBe('Esc — пауза');
+    expect(esc.querySelector('kbd')?.textContent).toBe('Esc');
+  });
+
+  it('at most two badges, whatever the view holds', () => {
+    render(<Instruction view={{ ...VIEW, badges: ['Длинная серия: 70 сигналов подряд, как на отборе. Первые 5 — пробные.', 'Усиленное', 'Разминка'] }} onStart={vi.fn()} />);
+    expect(within(screen.getByRole('list', { name: 'Значки' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('a rule longer than 140 characters is set smaller (spec §8.4: 32/43 px, longer 24/34 px)', () => {
+    const rule = (n: number): string => 'а'.repeat(n);
+    const { unmount } = render(<Instruction view={{ ...VIEW, rule: rule(140) }} onStart={vi.fn()} />);
+    expect(document.querySelector('.dev-rule')?.classList.contains('is-long')).toBe(false);
+    unmount();
+    render(<Instruction view={{ ...VIEW, rule: rule(141) }} onStart={vi.fn()} />);
+    expect(document.querySelector('.dev-rule')?.classList.contains('is-long')).toBe(true);
+  });
+
+  it('keeps the line breaks of the rule (the rule of a set is one line per sentence, §8.4)', () => {
+    const rule = 'Реши задачу и введи число.\nСчитать можно на бумаге.';
+    render(<Instruction view={{ ...VIEW, rule }} onStart={vi.fn()} />);
+    expect(document.querySelector('.dev-rule')?.textContent).toBe(rule);
   });
 
   it('without a part label, a parts line, keys or badges: none of them; the line about the keys instead', () => {
@@ -77,10 +101,27 @@ describe('Instruction', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Начать (Enter)' }));
   });
 
+  it('Enter while another button has the focus does not start (fromControl)', async () => {
+    const onStart = vi.fn();
+    render(
+      <>
+        <Instruction view={VIEW} onStart={onStart} />
+        <button type="button">Другая</button>
+      </>,
+    );
+    await nextTask();
+    const other = screen.getByRole('button', { name: 'Другая' });
+    other.focus();
+    fireEvent.keyDown(other, { key: 'Enter', code: 'Enter' });
+    expect(onStart).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a number with its unit on one line (T-R26, T-R61)', () => {
     const rule = 'Нажми Пробел точно на отметке. Скорость: оборот за 1,5 с.';
     render(<Instruction view={{ ...VIEW, rule }} onStart={vi.fn()} />);
-    expect(document.querySelector('.instruction-text')?.textContent).toBe('Нажми Пробел точно на отметке. Скорость: оборот за 1,5\u00a0с.');
+    expect(document.querySelector('.dev-rule')?.textContent).toBe('Нажми Пробел точно на отметке. Скорость: оборот за 1,5\u00a0с.');
   });
 
   it('the button starts too; a held Enter on it does not press it again', () => {

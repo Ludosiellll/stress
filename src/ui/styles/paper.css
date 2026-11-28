@@ -431,6 +431,11 @@
   color: var(--pen);
 }
 
+/* The cross of the correction (Mark kind="no"). */
+:where(.app-chrome) .mark.no {
+  color: var(--correction);
+}
+
 /* A link that does something here (not a page to open) is a button drawn as the link. */
 :where(.app-chrome) button.link {
   min-height: 0;

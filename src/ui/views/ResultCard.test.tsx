@@ -58,6 +58,27 @@ describe('ResultCard', () => {
     expect(rows.map((li) => li.textContent)).toEqual(['Скорость: 286 мс', 'Верных нажатий: 57 из 60', 'Сегодня другие кнопки — первые нажатия обычно медленнее.']);
   });
 
+  it('the number against its «обычно»: the second half an element of its own (drawn in --text-soft); without «обычно» none', () => {
+    const { container, unmount } = card();
+    const key = container.querySelector('.keyline');
+    expect(key?.textContent).toBe('286 мс · обычно 301 мс');
+    expect(key?.querySelector('span')?.textContent).toBe('· обычно 301 мс');
+    expect(key?.firstChild?.textContent).toBe('286 мс ');
+    unmount();
+    const first = card({ view: { ...VIEW, keyLine: '286 мс' } });
+    expect(first.container.querySelector('.keyline')?.textContent).toBe('286 мс');
+    expect(first.container.querySelector('.keyline span')).toBeNull();
+  });
+
+  it('everything stands on one panel: the flag on the same card as the number (spec §7.1, mockup frame 13)', () => {
+    const { container } = card();
+    const panel = container.querySelector('.panel');
+    expect(panel).not.toBeNull();
+    expect(screen.getByText(VIEW.flag ?? '').closest('.panel')).toBe(panel);
+    expect(container.querySelector('.keyline')?.closest('.panel')).toBe(panel);
+    expect(container.querySelector('details')?.closest('.panel')).toBe(panel);
+  });
+
   it('a card without a number: the name, «Без оценки», the button; no «Подробнее» without a row', () => {
     const { container } = card({ view: EMPTY });
     expect([...container.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Без оценки']);
@@ -118,6 +139,11 @@ describe('ResultCard', () => {
     expect(onContinue).not.toHaveBeenCalled();
     fireEvent.click(summary);
     expect(container.querySelector('details')?.open).toBe(true);
+    expect(onContinue).not.toHaveBeenCalled();
+    // And closes it the same way.
+    expect(fireEvent.keyDown(summary, { key: 'Enter', code: 'Enter' })).toBe(true);
+    fireEvent.click(summary);
+    expect(container.querySelector('details')?.open).toBe(false);
     expect(onContinue).not.toHaveBeenCalled();
   });
 

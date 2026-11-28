@@ -1,5 +1,6 @@
 import type { ExerciseId } from '../../engine/types';
 import { partLabel } from '../../session/wording/instruction';
+import { NEXT_LABEL } from '../../session/wording/task';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
 import { dataAction, dataScreen } from '../screenIds';
 
@@ -16,9 +17,9 @@ export interface RestProps {
 }
 
 /**
- * Between two parts of an exercise (spec §7.8, task U4a2: the markup; the look comes with task U5a): «Часть k из n» of the
- * next part, at most one line about the one just finished. Enter or the focused «Дальше» starts the next part; Esc
- * pauses (the session screen).
+ * Between two parts of an exercise (spec §7.8; mockup frame 12б, `.dev.rest`): «Часть k из n» of the next part, at
+ * most one line about the one just finished, «Дальше» with Enter, all in the middle of the window. Enter or the
+ * focused «Дальше» starts the next part; Esc pauses (the session screen).
  */
 export default function Rest({ exercise, part, of, line, busy, onContinue }: RestProps) {
   useKeyDown((e) => {
@@ -28,23 +29,23 @@ export default function Rest({ exercise, part, of, line, busy, onContinue }: Res
   });
 
   return (
-    <div className="screen-center rest" {...dataScreen('rest')} data-exercise={exercise} data-part={part} data-parts={of}>
-      <h2 tabIndex={-1}>{partLabel(part, of)}</h2>
+    <div className="dev rest" {...dataScreen('rest')} data-exercise={exercise} data-part={part} data-parts={of}>
+      <h2 className="t-title" tabIndex={-1}>
+        {partLabel(part, of)}
+      </h2>
       {line !== null && <p className="rest-line">{line}</p>}
-      <div className="actions">
-        <button
-          type="button"
-          className="primary"
-          {...dataAction('primary')}
-          aria-label="Дальше (Enter)"
-          autoFocus
-          disabled={busy}
-          onClick={onContinue}
-          onKeyDown={ignoreRepeat}
-        >
-          Дальше <kbd>Enter</kbd>
-        </button>
-      </div>
+      <button
+        type="button"
+        className="btn btn-primary"
+        {...dataAction('primary')}
+        aria-label={`${NEXT_LABEL} (Enter)`}
+        autoFocus
+        disabled={busy}
+        onClick={onContinue}
+        onKeyDown={ignoreRepeat}
+      >
+        {NEXT_LABEL} <kbd>Enter</kbd>
+      </button>
     </div>
   );
 }

@@ -1,18 +1,26 @@
 import type { InstructionView } from '../../session/instructionView';
+import { PAUSE_HINT, START_BUTTON } from '../../session/wording/instruction';
 import { noBreakUnits } from '../format';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
 import { dataAction, dataScreen } from '../screenIds';
+import Badge from './Badge';
+import KeyCaps from './KeyCaps';
 
 export interface InstructionProps {
   view: InstructionView;
   onStart: () => void;
 }
 
+/** A rule longer than this is set at 24/34 px instead of 32/43 px (spec §8.4). */
+const LONG_RULE = 140;
+/** The badges a rule screen shows (spec §8.4). */
+const MAX_BADGES = 2;
+
 /**
- * The rule of the next part (spec §8.4, task U4a2: the markup; the look comes with task U5a): «Часть k из n» above when
- * it comes between parts, the title and the parts line, the rule (a number keeps its unit, T-R26), the keys one per line
- * or the line about them, the badges, the alias. Enter or the focused «Начать» starts the part; Esc pauses (the session
- * screen).
+ * The rule of the next part (spec §8.4; mockup frame 11, `.dev`, `.dev-rule`, `.keycaps`): «Часть k из n» above when it
+ * comes between parts, the exercise and its parts, the rule large (its line breaks kept, a number with its unit), the
+ * keys, at most two badges, «На отборе это называют: …», «Начать» with Enter and «Esc — пауза». Enter or the focused
+ * «Начать» starts the part; Enter on another control does not; Esc pauses (the session screen).
  */
 export default function Instruction({ view, onStart }: InstructionProps) {
   useKeyDown((e) => {
@@ -21,44 +29,46 @@ export default function Instruction({ view, onStart }: InstructionProps) {
     onStart();
   });
 
+  const badges = view.badges.slice(0, MAX_BADGES);
   return (
-    <div className="screen-center instruction" {...dataScreen('instruction')} data-exercise={view.exercise}>
+    <div className="dev instruction" {...dataScreen('instruction')} data-exercise={view.exercise}>
       {view.partLabel !== null && <p className="instruction-part">{view.partLabel}</p>}
-      <h2 tabIndex={-1}>{view.partsLine === null ? view.title : `${view.title} · ${view.partsLine}`}</h2>
-      <p className="instruction-text">{noBreakUnits(view.rule)}</p>
-      {view.keys.length > 0 && (
-        <ul className="instruction-keys" aria-label="Клавиши">
-          {view.keys.map(({ key, meaning }) => (
-            <li key={key}>
-              <kbd>{key}</kbd>
-              {meaning === null ? null : ` — ${meaning}`}
+      <h2 className="dev-title" tabIndex={-1}>
+        {view.partsLine === null ? view.title : `${view.title} · ${view.partsLine}`}
+      </h2>
+      {/* The module's own text and the alias are no words of this app: the screen lint skips them (data-lint, I6b). */}
+      <p className={view.rule.length > LONG_RULE ? 'dev-rule is-long' : 'dev-rule'} data-lint="off">
+        {noBreakUnits(view.rule)}
+      </p>
+      <KeyCaps keys={view.keys} note={view.keysNote} />
+      {badges.length > 0 && (
+        <ul className="badges" aria-label="Значки">
+          {badges.map((badge) => (
+            <li key={badge}>
+              <Badge text={badge} />
             </li>
           ))}
         </ul>
       )}
-      {view.keysNote !== null && <p className="instruction-keys-note">{view.keysNote}</p>}
-      {view.badges.length > 0 && (
-        <ul className="instruction-badges" aria-label="Значки">
-          {view.badges.map((badge) => (
-            <li key={badge}>{badge}</li>
-          ))}
-        </ul>
-      )}
-      <p className="muted">{view.alias}</p>
-      <div className="actions">
+      <p className="dev-alias" data-lint="off">
+        {view.alias}
+      </p>
+      <div className="btn-row">
         <button
           type="button"
-          className="primary"
+          className="btn btn-primary"
           {...dataAction('primary')}
-          aria-label="Начать (Enter)"
+          aria-label={`${START_BUTTON} (Enter)`}
           autoFocus
           onClick={onStart}
           onKeyDown={ignoreRepeat}
         >
-          Начать <kbd>Enter</kbd>
+          {START_BUTTON} <kbd>Enter</kbd>
         </button>
+        <span className="dev-esc">
+          <kbd className="key">{PAUSE_HINT.key}</kbd> — {PAUSE_HINT.meaning}
+        </span>
       </div>
-      <p className="hint">Esc — пауза</p>
     </div>
   );
 }

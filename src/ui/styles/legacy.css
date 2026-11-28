@@ -173,7 +173,6 @@
     color: var(--text-soft);
   }
 
-  :where(.app-chrome) .instruction-text,
   :where(.app-chrome) .notice,
   :where(.app-chrome) .lesson-points {
     font-size: 1.35rem;

@@ -43,13 +43,25 @@ describe('CardDone', () => {
     expect(container.textContent).not.toContain('Ещё не сделано');
   });
 
-  it('carries the e2e hooks: data-screen="done" on the root, «На главную» the main action, focused (spec §8.14)', () => {
+  it('carries the e2e hooks: data-screen="done" on the root, «На главную» the main action (spec §8.14)', () => {
     const { container } = render(<CardDone view={VIEW} onHome={vi.fn()} />);
     expect(container.firstElementChild?.getAttribute('data-screen')).toBe('done');
     const home = screen.getByRole('button', { name: 'На главную (Enter)' });
     expect(home.getAttribute('data-action')).toBe('primary');
     expect(home.querySelector('kbd')?.textContent).toBe('Enter');
-    expect(document.activeElement).toBe(home);
+  });
+
+  it('opens with the focus on the heading: the rows are read first, Tab reaches the button', () => {
+    render(<CardDone view={VIEW} onHome={vi.fn()} />);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Готово · 15 минут' }));
+  });
+
+  it('two columns on the device panel: the name on the left, the verdict on the right (mockup frame 7, spec §7.9)', () => {
+    const { container } = render(<CardDone view={VIEW} onHome={vi.fn()} />);
+    expect(container.firstElementChild?.classList.contains('panel')).toBe(true);
+    const rows = within(screen.getByRole('list', { name: 'Результаты' })).getAllByRole('listitem');
+    expect(rows.map((r) => r.lastElementChild?.className)).toEqual(Array(4).fill('day-verdict'));
+    expect(rows.map((r) => r.textContent)).toEqual(['Разминка Как обычно', 'Реакция с выбором Лучше обычного', 'Нажать или удержаться Слабее обычного', 'Память Первый результат']);
   });
 
   it('Enter goes home once; repeats and the key that opened the screen do not; so does the button', async () => {

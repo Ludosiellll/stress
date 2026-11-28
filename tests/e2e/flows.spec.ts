@@ -168,7 +168,8 @@ test('full training session at scale 0.02: one result per exercise, none for the
   await expect(rows).toHaveCount(4);
   await expect(rows.first()).toHaveText(/^Разминка /);
   const verdicts = results.map((r) => (r.verdict === 'none' ? 'Без оценки' : 'Первый результат'));
-  expect((await rows.allInnerTexts()).slice(1)).toEqual(results.map((r, i) => `${r.title} ${verdicts[i] ?? ''}`));
+  // The name and the verdict stand in two columns (§7.9): read as their text, one space between them.
+  expect((await rows.allTextContents()).slice(1)).toEqual(results.map((r, i) => `${r.title} ${verdicts[i] ?? ''}`));
   await primary(page);
   await screenIs(page, 'home');
   // The card is done, with the line of its results; one day is no series yet (§8.2, §7.9).

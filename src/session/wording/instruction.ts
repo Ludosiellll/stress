@@ -32,6 +32,12 @@ export function tasksLine(n: number): string {
   return `${String(n)} ${plural(n, 'задание', 'задания', 'заданий')}`;
 }
 
+/** The main button of the rule screen: «Начать — Enter» (§8.4). */
+export const START_BUTTON = 'Начать';
+
+/** The small line next to it: «Esc — пауза» (§8.4), the key drawn as a key. */
+export const PAUSE_HINT = { key: 'Esc', meaning: 'пауза' } as const;
+
 /** «Часть 3 из 5». */
 export function partLabel(k: number, n: number): string {
   return `Часть ${String(k)} из ${String(n)}`;

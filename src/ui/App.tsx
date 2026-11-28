@@ -59,7 +59,7 @@ function Screens({ route, go, lock }: { route: Route; go: (next: Route) => void;
       return <Home onStart={(plan, otherCard) => { go({ screen: 'session', plan, from: 'home', otherCard }); }} onSettings={() => { go({ screen: 'settings' }); }} />;
     case 'session': {
       const { from } = route;
-      return <Session plan={route.plan} otherCard={route.otherCard ?? null} onExit={() => { go({ screen: from }); }} />;
+      return <Session plan={route.plan} otherCard={route.otherCard ?? null} onExit={() => { go({ screen: from }); }} onHome={() => { go({ screen: 'home' }); }} />;
     }
     case 'exercises':
       return <Free onStart={(plan) => { go({ screen: 'session', plan, from: 'exercises' }); }} />;

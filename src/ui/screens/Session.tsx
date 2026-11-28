@@ -51,7 +51,10 @@ export interface SessionProps {
   plan: SessionPlan;
   /** A card of the day: the other card while it is not done (the end of the card names it, §7.9). */
   otherCard?: PartId | null;
+  /** Leaves the session for the section it was started from. */
   onExit: () => void;
+  /** The way out of the three error exits — start failure, crash, history error: «Сегодня», whatever `from` is (U-R31). */
+  onHome: () => void;
   /** Frame timestamps for the pre-session check; tests replace the 1-second sampler. */
   measureFrames?: (signal: AbortSignal) => Promise<number[]>;
   /** Tests pass a controller double. */
@@ -123,6 +126,7 @@ function SessionFlow({
   plan,
   otherCard = null,
   onExit,
+  onHome,
   measureFrames = sampleFrames,
   startSession = startController,
   rootRef,
@@ -208,6 +212,11 @@ function SessionFlow({
   const exit = (): void => {
     fullscreen(false);
     onExit();
+  };
+
+  const home = (): void => {
+    fullscreen(false);
+    onHome();
   };
 
   const begin = (nominalFrameMs: number): void => {
@@ -346,7 +355,7 @@ function SessionFlow({
         <div className="screen-center" {...dataScreen('start-failed')}>
           <p role="alert">Не удалось начать сессию: {phase.message}</p>
           <div className="actions">
-            <button type="button" {...dataAction('primary')} autoFocus onClick={exit}>
+            <button type="button" {...dataAction('primary')} autoFocus onClick={home}>
               На главную
             </button>
           </div>
@@ -572,7 +581,7 @@ function SessionFlow({
       return (
         <HistoryError
           busy={busy}
-          onExit={exit}
+          onExit={home}
           onRetry={() => {
             run((c) => c.retryHistory());
           }}
@@ -593,7 +602,8 @@ function SessionFlow({
 interface BoundaryProps {
   repo: Repository;
   platform: Platform;
-  onExit: () => void;
+  /** «На главную» of the fallback: «Сегодня» (U-R31). */
+  onHome: () => void;
   children: ReactNode;
 }
 
@@ -617,7 +627,7 @@ class SessionBoundary extends Component<BoundaryProps, { failed: boolean }> {
       <div className="screen-center" {...dataScreen('crash')}>
         <p role="alert">Что-то пошло не так. Данные пройденных блоков сохранены.</p>
         <div className="actions">
-          <button type="button" className="primary" {...dataAction('primary')} autoFocus onClick={this.props.onExit}>
+          <button type="button" className="primary" {...dataAction('primary')} autoFocus onClick={this.props.onHome}>
             На главную
           </button>
         </div>
@@ -626,7 +636,7 @@ class SessionBoundary extends Component<BoundaryProps, { failed: boolean }> {
   }
 }
 
-/** The session screen (fills the window); `onExit` goes back home. */
+/** The session screen (fills the window); `onExit` goes back where it was started, `onHome` to «Сегодня». */
 export default function Session(props: SessionProps) {
   const { platform, repo } = useApp();
   const root = useRef<HTMLElement>(null);
@@ -635,7 +645,7 @@ export default function Session(props: SessionProps) {
   const [signal, setSignal] = useState(false);
   return (
     <section className={signal ? 'session' : 'session app-chrome'} aria-label="Сессия" ref={root}>
-      <SessionBoundary repo={repo} platform={platform} onExit={props.onExit}>
+      <SessionBoundary repo={repo} platform={platform} onHome={props.onHome}>
         <SessionFlow {...props} rootRef={root} onSignal={setSignal} />
       </SessionBoundary>
     </section>

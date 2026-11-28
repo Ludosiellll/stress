@@ -2,6 +2,7 @@ import { CONTINUE_LABEL, START_LABEL } from '../../session/wording/home';
 import type { DayCardModel } from '../homeModel';
 import { ignoreRepeat } from '../keys';
 import { dataAction } from '../screenIds';
+import Mark from './Mark';
 
 export interface DayCardProps {
   card: DayCardModel;
@@ -10,15 +11,6 @@ export interface DayCardProps {
   onStart: () => void;
   /** «Не сегодня — обычная тренировка» of a special day; without it the link is not shown. */
   onPostpone?: () => void;
-}
-
-/** The blue tick of the pen (mockup symbol `i-ok`); the words next to it say what it marks. */
-function Tick() {
-  return (
-    <svg className="mark ok" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 13.2 9.6 19 20.5 5.5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
 }
 
 /**
@@ -41,7 +33,7 @@ export default function DayCard({ card, primary, onStart, onPostpone }: DayCardP
         <section className="card part is-row" aria-labelledby={titleId}>
           {heading}
           <p className="done">
-            <Tick />
+            <Mark kind="ok" />
             {card.doneLine}
           </p>
         </section>

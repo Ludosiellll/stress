@@ -181,3 +181,20 @@ export async function openProgress(page: Page): Promise<void> {
   if (!(await more.evaluate((el) => (el as HTMLDetailsElement).open))) await more.locator('summary').click();
   await expect(page.getByRole('region', { name: 'Прогресс' })).toBeVisible();
 }
+
+/**
+ * The screen on display fits the window without scrolling (spec §9.7 p. 5): neither the page nor the session window
+ * (which scrolls on its own, `.session`) holds more than it shows, in either direction.
+ */
+export async function expectFitsViewport(page: Page, what: string): Promise<void> {
+  const { size, over } = await page.evaluate(() => {
+    const boxes = [document.documentElement, ...document.querySelectorAll<HTMLElement>('.session')];
+    return {
+      size: `${String(window.innerWidth)}×${String(window.innerHeight)}`,
+      over: boxes
+        .filter((el) => el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)
+        .map((el) => `${el.tagName.toLowerCase()}: ${String(el.scrollWidth)}×${String(el.scrollHeight)} in ${String(el.clientWidth)}×${String(el.clientHeight)}`),
+    };
+  });
+  expect(over, `${what} fits the ${size} window without scrolling`).toEqual([]);
+}

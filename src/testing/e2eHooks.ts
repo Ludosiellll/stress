@@ -6,7 +6,8 @@ import type { StimulusRenderer } from '../runtime/reactionRunner';
 /**
  * Hooks for the Playwright tests (Task 17), active only with `?e2e=1` in the address. Then
  * `window.__trainer` lets a test follow the stimuli and read the last block's results, `&scale=0.02`
- * shrinks segment budgets and block sizes, and `&probe=pzmr` opens the timing probe instead of the app.
+ * shrinks segment budgets and block sizes, `&probe=pzmr` opens the timing probe instead of the app, and
+ * `&probe=gallery:{name}` one screen of the screen gallery (src/testing/ScreenGallery.tsx).
  * In normal use nothing is exposed and every call is a no-op.
  */
 
@@ -48,6 +49,8 @@ export interface E2eHooks {
   readonly scale: number;
   /** The timing probe to open instead of the app (e2e mode with `probe=pzmr`); null otherwise. */
   readonly probe: ProbeId | null;
+  /** The gallery screen to open instead of the app (e2e mode with `probe=gallery:{name}`); null otherwise. */
+  readonly gallery: string | null;
   emitStimulus(e: StimulusEvent): void;
   setLastResults(results: TrialResult[]): void;
 }
@@ -56,11 +59,21 @@ const DISABLED: E2eHooks = {
   enabled: false,
   scale: 1,
   probe: null,
+  gallery: null,
   emitStimulus: () => undefined,
   setLastResults: () => undefined,
 };
 
 let active: E2eHooks = DISABLED;
+
+const GALLERY_PREFIX = 'gallery:';
+
+/** The name after `gallery:`; null without one. */
+function parseGallery(raw: string | null): string | null {
+  if (raw?.startsWith(GALLERY_PREFIX) !== true) return null;
+  const name = raw.slice(GALLERY_PREFIX.length);
+  return name === '' ? null : name;
+}
 
 function parseScale(raw: string | null): number {
   const n = raw === null ? NaN : Number(raw);
@@ -88,6 +101,7 @@ export function installE2eHooks(host: E2eHost): E2eHooks {
     enabled: true,
     scale: trainer.scale,
     probe: params.get('probe') === 'pzmr' ? 'pzmr' : null,
+    gallery: parseGallery(params.get('probe')),
     emitStimulus(e) {
       for (const cb of listeners) {
         try {

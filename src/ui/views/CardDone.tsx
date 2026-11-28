@@ -1,6 +1,8 @@
-import type { CardDoneView } from '../../session/wording/cardDone';
+import { useEffect, useRef } from 'react';
+import { HOME_BUTTON, type CardDoneView } from '../../session/wording/cardDone';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
 import { dataAction, dataScreen } from '../screenIds';
+import ResultPanel from './ResultPanel';
 
 export interface CardDoneProps {
   view: CardDoneView;
@@ -8,11 +10,16 @@ export interface CardDoneProps {
 }
 
 /**
- * The end of a card of the day (spec §7.9, task U4b1: the markup; the look comes with task U5a): the card and its date,
- * «Готово · N минут», one row per result — the name and the verdict in two columns —, the one tip, «На главную» and,
- * under it, the card still to do. Enter or the focused button goes home.
+ * The end of a card of the day (spec §7.9; mockup frame 7 on the device panel, without handwriting): the card and its
+ * date, «Готово · N минут», one row per result — the name on the left, the verdict on the right —, the one tip,
+ * «На главную» and, under it, the card still to do. It opens with the focus on the heading, so the rows are read
+ * first; Enter or the focused button goes home.
  */
 export default function CardDone({ view, onHome }: CardDoneProps) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
   useKeyDown((e) => {
     if (!isEnter(e) || fromControl(e)) return;
     e.preventDefault();
@@ -20,23 +27,23 @@ export default function CardDone({ view, onHome }: CardDoneProps) {
   });
 
   return (
-    <div className="screen-center card-done" {...dataScreen('done')}>
-      <p className="card-done-who">{view.who}</p>
-      <h2 tabIndex={-1}>{view.title}</h2>
-      <ul className="card-done-rows" aria-label="Результаты">
+    <ResultPanel className="card-done" {...dataScreen('done')}>
+      <p className="who card-done-who">{view.who}</p>
+      <h2 className="t-title" tabIndex={-1} ref={heading}>
+        {view.title}
+      </h2>
+      <ul className="day-rows" aria-label="Результаты">
         {view.rows.map((r, i) => (
           <li key={i}>
-            <span className="card-done-name">{r.name}</span> <span className="card-done-verdict">{r.verdict}</span>
+            <span>{r.name}</span> <span className="day-verdict">{r.verdict}</span>
           </li>
         ))}
       </ul>
-      <p className="card-done-tip">{view.tip}</p>
-      <div className="actions">
-        <button type="button" className="primary" {...dataAction('primary')} aria-label="На главную (Enter)" autoFocus onClick={onHome} onKeyDown={ignoreRepeat}>
-          На главную <kbd>Enter</kbd>
-        </button>
-      </div>
+      <p className="tip">{view.tip}</p>
+      <button type="button" className="btn btn-primary" {...dataAction('primary')} aria-label={`${HOME_BUTTON} (Enter)`} onClick={onHome} onKeyDown={ignoreRepeat}>
+        {HOME_BUTTON} <kbd>Enter</kbd>
+      </button>
       {view.otherCardLine !== null && <p className="card-done-other">{view.otherCardLine}</p>}
-    </div>
+    </ResultPanel>
   );
 }

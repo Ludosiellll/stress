@@ -27,6 +27,9 @@ export const GOOD_TRAINING = 'Хорошая тренировка.';
 
 const WARMUP_NAME = 'Разминка';
 
+/** The main button of the end of the card: «На главную — Enter» (§7.9). */
+export const HOME_BUTTON = 'На главную';
+
 export function cardDoneView(m: CardDoneModel): CardDoneView {
   const date = dayMonth(new Date(m.at));
   return {
