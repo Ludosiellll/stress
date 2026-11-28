@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { openApp, playSession } from './bot';
-import { E2E_URL, goTo, primary, screenIs, startExercise, test as guarded } from './fixtures';
+import { E2E_URL, goTo, screenIs, startExercise, test as guarded } from './fixtures';
 
 test('открывается главная страница с верхней панелью; название — в заголовке окна', async ({ page }) => {
   await page.goto('/');
@@ -17,12 +17,12 @@ guarded('the bot never meets a screen without data-screen', async ({ page }) => 
   await openApp(page, E2E_URL);
   for (const where of ['results', 'exercises', 'settings', 'home'] as const) await goTo(page, where);
 
-  // A free ПЗМР to its end: every screen on the way is one the bot knows.
+  // A free ПЗМР to its end: every screen on the way is one the bot knows, and «Готово» on its result returns to
+  // «Упражнения» (§7.9).
   await startExercise(page, 'pzmr');
   const screens = await playSession(page);
   expect(screens).not.toContain('unknown');
-  expect(screens).toEqual(expect.arrayContaining(['instruction', 'reaction', 'summary', 'done']));
-  await primary(page);
+  expect(screens).toEqual(expect.arrayContaining(['instruction', 'reaction', 'result', 'exercises']));
   await screenIs(page, 'exercises');
 
   // The same session screen without its mark: the bot throws instead of acting on it.

@@ -208,8 +208,8 @@ export async function playSession(
       case 'rest':
         await ctl.continueAfterRest();
         break;
-      case 'summary':
-        await ctl.continueAfterSummary();
+      case 'result':
+        await ctl.continueAfterResult();
         break;
       case 'fatigue_prompt': // this player never tires; kept for safety
         await ctl.answerFatigue(false);

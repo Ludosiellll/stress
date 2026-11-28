@@ -26,8 +26,7 @@ export const SCREEN_IDS = [
   'result',
   'mistakes',
   'done',
-  // 0.3.0 screens, until U4b removes them
-  'summary',
+  // a 0.3.0 screen, until U4b2 removes it
   'wellbeing',
   // block screens of 0.3.0 (`series`: the number series of the check)
   'reaction',

@@ -11,7 +11,7 @@ import { logEvent } from '../errorLog';
 import { collectFrameTimestamps, FALLBACK_FRAME_MS } from '../frameSampler';
 import { useKeyDown } from '../keys';
 import { dataAction, dataScreen } from '../screenIds';
-import BlockSummary from '../views/BlockSummary';
+import CardDone from '../views/CardDone';
 import Done from '../views/Done';
 import Instruction from '../views/Instruction';
 import MemoryView from '../views/MemoryView';
@@ -19,6 +19,7 @@ import NumSeriesView from '../views/NumSeriesView';
 import { FatiguePrompt, HistoryError, Lesson, Notice, PauseMenu, SaveError } from '../views/Prompts';
 import ReactionView from '../views/ReactionView';
 import Rest from '../views/Rest';
+import ResultCard from '../views/ResultCard';
 import TableView from '../views/TableView';
 import Warnings from '../views/Warnings';
 import Wellbeing from '../views/Wellbeing';
@@ -33,7 +34,7 @@ export type SessionDriver = Pick<
   | 'submitNumSeries'
   | 'submitMemory'
   | 'discardBlock'
-  | 'continueAfterSummary'
+  | 'continueAfterResult'
   | 'continueAfterRest'
   | 'answerFatigue'
   | 'retrySave'
@@ -43,7 +44,6 @@ export type SessionDriver = Pick<
   | 'ackNotice'
   | 'ackLesson'
   | 'escAllowed'
-  | 'summaries'
 >;
 
 export interface SessionProps {
@@ -167,6 +167,16 @@ function SessionFlow({
   useEffect(() => {
     if (stepKind === 'done') fullscreen(false);
   }, [stepKind, fullscreen]);
+
+  // A free session has no end screen: once it is done (after «Готово» on its last result, §7.9) it leaves for the
+  // section it was started from (fullscreen is off from the effect above). Once only, whatever re-renders.
+  const leaves = step?.kind === 'done' && step.view.kind === 'none';
+  const left = useRef(false);
+  useEffect(() => {
+    if (!leaves || left.current) return;
+    left.current = true;
+    onExit();
+  }, [leaves, onExit]);
 
   // After every render: if focus is not on something inside the session screen, put it on the heading.
   useEffect(() => {
@@ -477,13 +487,15 @@ function SessionFlow({
           {hint}
         </>
       );
-    case 'summary':
+    case 'result':
       return (
-        <BlockSummary
+        <ResultCard
+          exercise={step.exercise}
           view={step.view}
+          primaryLabel={step.last ? 'Готово' : 'Дальше'}
           busy={busy}
           onContinue={() => {
-            run((c) => c.continueAfterSummary());
+            run((c) => c.continueAfterResult());
           }}
         />
       );
@@ -556,17 +568,14 @@ function SessionFlow({
         />
       );
     case 'done':
-      return (
-        <Done
-          diagnostic={step.diagnostic}
-          seriesTotal={step.seriesTotal}
-          summaries={phase.c.summaries}
-          indexDeferred={step.indexDeferred}
-          comparison={step.comparison}
-          layout={step.layout}
-          onHome={exit}
-        />
-      );
+      switch (step.view.kind) {
+        case 'card':
+          return <CardDone view={step.view.view} onHome={exit} />;
+        case 'check':
+          return <Done legacy={step.view.legacy} onHome={exit} />;
+        case 'none':
+          return null;
+      }
   }
 }
 

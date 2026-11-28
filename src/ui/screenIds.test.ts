@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dataAction, dataNav, dataScreen, SCREEN_IDS } from './screenIds';
 
-/** The data-screen values of spec §8.14, every row of its table. */
+/** The data-screen values of spec §8.14, every row of its table; `summary` of 0.3.0 is gone with task U4b1. */
 const SPEC_8_14 = [
   'home',
   'results',
@@ -21,7 +21,6 @@ const SPEC_8_14 = [
   'result',
   'mistakes',
   'done',
-  'summary',
   'wellbeing',
   'reaction',
   'table',

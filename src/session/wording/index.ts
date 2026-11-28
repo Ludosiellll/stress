@@ -1,4 +1,5 @@
-/** The wording catalogue (spec §7.3): every string the result, rest, instruction and home screens show. */
+/** The wording catalogue (spec §7.3): every string the result, rest, instruction, end-of-card and home screens show. */
+export * from './cardDone';
 export * from './glossary';
 export * from './home';
 export * from './instruction';

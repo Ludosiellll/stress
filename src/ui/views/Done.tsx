@@ -12,25 +12,19 @@ import {
   diagnosticValueText,
   type DiagnosticRowId,
 } from '../../session/diagnosticCompare';
-import { whole, type BlockSummaryView, type DiagnosticComparison } from '../../session/steps';
-import { decimal, noBreakUnits } from '../format';
+import { whole, type DiagnosticComparison, type LegacyCheckDone } from '../../session/steps';
+import { noBreakUnits } from '../format';
 import { ruDate, THREE_TABLES } from '../progressModel';
 import { dataAction, dataScreen } from '../screenIds';
 import { DEFERRED_NOTE } from './ReadinessBlock';
 
 export interface DoneProps {
-  /** Results of a diagnostic session; null for training and free sessions. */
-  diagnostic: DiagnosticResults | null;
-  /** Number-series items in the diagnostic, for «14 из 20». */
-  seriesTotal: number | null;
-  /** Every block summary shown in this session, in order. */
-  summaries: readonly BlockSummaryView[];
-  /** Parts of this diagnostic count in the readiness index from the next one (W2-R31). */
-  indexDeferred?: boolean;
-  /** A diagnostic: the previous one and the indexes (§3.3); null: training, free, or the earlier ones unreadable. */
-  comparison?: DiagnosticComparison | null;
-  /** The layout the diagnostic played (the user's own; default the keyboard): on the mouse ПЗМР and СЗМР get no norm (T-R23). */
-  layout?: LayoutId;
+  /**
+   * The end of a diagnostic as in 0.3.0 (until task U7): its results, the number-series items («14 из 20»), whether its
+   * parts count in the readiness index from the next one (W2-R31), the previous one and the indexes (§3.3; null: the
+   * earlier ones unreadable), the layout it played (on the mouse ПЗМР and СЗМР get no norm, T-R23).
+   */
+  legacy: LegacyCheckDone;
   onHome: () => void;
 }
 
@@ -199,55 +193,25 @@ function ResultsTable({
   );
 }
 
-/**
- * «ПЗМР: блоков 3, уровень 4,0 → 5,5» per module, in the order the modules were played; no level where none is
- * shown. Overload blocks count as blocks, but the level change is that of the other blocks (none: no level).
- */
-function moduleLines(summaries: readonly BlockSummaryView[]): string[] {
-  const byModule = new Map<ModuleId, BlockSummaryView[]>();
-  for (const s of summaries) byModule.set(s.module, [...(byModule.get(s.module) ?? []), s]);
-  return [...byModule.values()].map((list) => {
-    const head = `${(list[0] as BlockSummaryView).title}: блоков ${String(list.length)}`;
-    const levelled = list.filter((s) => s.showLevel && !s.flags.includes('overload'));
-    const first = levelled[0];
-    const last = levelled.at(-1);
-    return first && last ? `${head}, уровень ${decimal(first.lBefore)} → ${decimal(last.lAfter)}` : head;
-  });
-}
-
-export default function Done({
-  diagnostic,
-  seriesTotal,
-  summaries,
-  indexDeferred = false,
-  comparison = null,
-  layout = 'keyboard',
-  onHome,
-}: DoneProps) {
-  const lines = moduleLines(summaries);
+/** The end of a diagnostic (until task U7 brings its new result screen): the table of 0.3.0 and its notes. */
+export default function Done({ legacy, onHome }: DoneProps) {
+  const { diagnostic, seriesTotal, indexDeferred, comparison, layout } = legacy;
   const index = comparison === null ? null : indexLine(comparison);
   return (
     <div className="screen-center done" {...dataScreen('done')}>
       <h2 tabIndex={-1}>Сессия завершена</h2>
-      {diagnostic !== null && <ResultsTable d={diagnostic} seriesTotal={seriesTotal} comparison={comparison} layout={layout} />}
-      {diagnostic !== null && <DetailLines d={diagnostic} />}
-      {diagnostic !== null && firstOneTable(diagnostic, comparison) && <p className="muted">{FIRST_ONE_TABLE}</p>}
-      {diagnostic !== null && comparison !== null && comparison.previous === null && (
+      <ResultsTable d={diagnostic} seriesTotal={seriesTotal} comparison={comparison} layout={layout} />
+      <DetailLines d={diagnostic} />
+      {firstOneTable(diagnostic, comparison) && <p className="muted">{FIRST_ONE_TABLE}</p>}
+      {comparison !== null && comparison.previous === null && (
         <p>{comparison.earlierUnreadable ? 'Прошлые диагностики не прочитаны — сравнивать не с чем.' : 'Первая диагностика — сравнивать пока не с чем'}</p>
       )}
-      {diagnostic !== null && index !== null && <p>{index}</p>}
-      {diagnostic !== null && indexDeferred && <p className="muted">{DEFERRED_NOTE}</p>}
-      {diagnostic !== null && diagnostic.unreliable.length > 0 && (
+      {index !== null && <p>{index}</p>}
+      {indexDeferred && <p className="muted">{DEFERRED_NOTE}</p>}
+      {diagnostic.unreliable.length > 0 && (
         <p className="muted">
           Замер ненадёжен: в блоке были пропуски кадров и после повтора. Значение сохранено и учтено в индексе готовности.
         </p>
-      )}
-      {lines.length > 0 && (
-        <ul aria-label="Итог по модулям">
-          {lines.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
       )}
       <div className="actions">
         <button type="button" className="primary" {...dataAction('primary')} autoFocus onClick={onHome}>

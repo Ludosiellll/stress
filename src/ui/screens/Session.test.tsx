@@ -9,7 +9,9 @@ import type { TimedSeriesItem } from '../../modules/numseries/generate';
 import { NO_STRESSORS } from '../../modules/reaction/common';
 import type { BlockTimeline, TrialSpec } from '../../engine/reaction/types';
 import type { DiscardOutcome, SessionStartOptions } from '../../session/controller';
-import { DIAGNOSTIC_RESTART_NOTICE, UNRELIABLE_REPLAY_NOTICE, type BlockSummaryView, type Step, type StepOf } from '../../session/steps';
+import { DIAGNOSTIC_RESTART_NOTICE, UNRELIABLE_REPLAY_NOTICE, type LegacyCheckDone, type Step, type StepOf } from '../../session/steps';
+import type { CardDoneView } from '../../session/wording/cardDone';
+import type { ResultCardView } from '../../session/wording/result';
 import { frameStamps, manualFrames, mockCanvas, nextTask, settleUntil, stamped, type ManualFrames } from '../../testing/domFakes';
 import { createAudioOut, type AudioOut } from '../../runtime/audio/audioOut';
 import { FakeAudioContext } from '../../testing/fakeAudio';
@@ -56,18 +58,41 @@ const INSTRUCTION: StepOf<'instruction'> = {
 
 const REST: StepOf<'rest'> = { kind: 'rest', module: 'pzmr', part: 2, of: 9, line: 'Без ошибок.' };
 
-const SUMMARY: BlockSummaryView = {
-  module: 'pzmr',
-  title: 'ПЗМР',
-  lBefore: 2,
-  lAfter: 3.5,
-  changes: [],
-  score: 0.9,
-  lines: ['Медиана: 280 мс'],
-  flags: [],
-  showLevel: true,
-  levelNote: null,
+const RESULT_VIEW: ResultCardView = {
+  title: 'Простая реакция',
+  world: 'device',
+  verdict: 'usual',
+  verdictText: 'Как обычно',
+  keyLine: '280 мс · обычно 284 мс',
+  tip: 'Ошибок нет, темп ровный.',
+  difficulty: 'Дальше будет чуть сложнее.',
+  flag: null,
+  details: [{ label: 'Скорость', value: '280 мс' }],
+  mistakes: [],
 };
+
+const RESULT: StepOf<'result'> = { kind: 'result', exercise: 'pzmr', view: RESULT_VIEW, last: false };
+
+const CARD_DONE_VIEW: CardDoneView = {
+  who: 'Реакция и внимание · 27 ноября',
+  title: 'Готово · 15 минут',
+  world: 'device',
+  rows: [
+    { name: 'Разминка', verdict: 'Как обычно' },
+    { name: 'Простая реакция', verdict: 'Как обычно' },
+  ],
+  tip: 'Хорошая тренировка.',
+  otherCardLine: null,
+};
+
+/** The end of a card of the day; of a diagnostic (its 0.3.0 table); of a free session (nothing). */
+const CARD_DONE: StepOf<'done'> = { kind: 'done', sessionId: 's', view: { kind: 'card', view: CARD_DONE_VIEW } };
+const checkDone = (legacy: Partial<LegacyCheckDone> = {}): StepOf<'done'> => ({
+  kind: 'done',
+  sessionId: 's',
+  view: { kind: 'check', legacy: { diagnostic: EMPTY_RESULTS, seriesTotal: null, indexDeferred: false, comparison: null, layout: 'keyboard', ...legacy } },
+});
+const NONE_DONE: StepOf<'done'> = { kind: 'done', sessionId: 's', view: { kind: 'none' } };
 
 const TABLE: StepOf<'table_block'> = {
   kind: 'table_block',
@@ -106,8 +131,8 @@ const SERIES: StepOf<'numseries_block'> = {
 };
 
 /** A controller double: each test scripts what the calls do to `step`. */
-type FakeDriver = { step: Step; escAllowed: boolean; summaries: readonly BlockSummaryView[] } & {
-  [K in Exclude<keyof SessionDriver, 'step' | 'escAllowed' | 'summaries'>]: Mock<SessionDriver[K]>;
+type FakeDriver = { step: Step; escAllowed: boolean } & {
+  [K in Exclude<keyof SessionDriver, 'step' | 'escAllowed'>]: Mock<SessionDriver[K]>;
 };
 
 const RESTARTED: DiscardOutcome = { kind: 'restarted' };
@@ -121,14 +146,13 @@ function fakeDriver(first: Step): FakeDriver {
   return {
     step: first,
     escAllowed: true,
-    summaries: [],
     ackInstruction: vi.fn(),
     submitReaction: vi.fn(() => Promise.resolve()),
     submitTable: vi.fn(() => Promise.resolve()),
     submitNumSeries: vi.fn(() => Promise.resolve()),
     submitMemory: vi.fn(() => Promise.resolve()),
     discardBlock: vi.fn(() => Promise.resolve(RESTARTED)),
-    continueAfterSummary: vi.fn(() => Promise.resolve()),
+    continueAfterResult: vi.fn(() => Promise.resolve()),
     continueAfterRest: vi.fn(() => Promise.resolve()),
     answerFatigue: vi.fn(() => Promise.resolve()),
     retrySave: vi.fn(() => Promise.resolve()),
@@ -319,7 +343,7 @@ describe('Session start', () => {
   it('a step without sound never unlocks: a session without sound never creates an audio context (M4)', async () => {
     const make = vi.fn(() => new FakeAudioContext());
     const audio = createAudioOut(make);
-    for (const next of [REACTION, TABLE, MEMORY, { kind: 'summary', view: SUMMARY } as const]) {
+    for (const next of [REACTION, TABLE, MEMORY, RESULT]) {
       const c = fakeDriver(INSTRUCTION);
       c.ackInstruction.mockImplementation(() => {
         c.step = next;
@@ -406,7 +430,6 @@ describe('Session hooks (spec §8.14)', () => {
   });
 
   it('every step has its data-screen root; the text screens mark their buttons', async () => {
-    const done: Step = { kind: 'done', sessionId: 's', diagnostic: null, seriesTotal: null, indexDeferred: false, comparison: null, layout: 'keyboard' };
     const cases: Array<[Step, string, Record<string, string>]> = [
       [INSTRUCTION, 'instruction', { 'Начать (Enter)': 'primary' }],
       [REST, 'rest', { 'Дальше (Enter)': 'primary' }],
@@ -415,7 +438,8 @@ describe('Session hooks (spec §8.14)', () => {
       [SERIES, 'series', {}],
       [MEMORY, 'memory', {}],
       [{ kind: 'lesson', lines: CARD_LESSON }, 'lesson', { 'Понятно (Enter)': 'primary' }],
-      [{ kind: 'summary', view: SUMMARY }, 'summary', { Дальше: 'primary' }],
+      [RESULT, 'result', { 'Дальше (Enter)': 'primary' }],
+      [{ ...RESULT, last: true }, 'result', { 'Готово (Enter)': 'primary' }],
       [{ kind: 'fatigue_prompt', module: 'szmr' }, 'fatigue', { 'Закончить модуль': 'primary', Продолжить: 'secondary' }],
       [
         { kind: 'save_error', message: 'Не удалось сохранить результаты.', canAbandon: true, what: 'block' },
@@ -429,7 +453,8 @@ describe('Session hooks (spec §8.14)', () => {
       ],
       [{ kind: 'history_error' }, 'history-error', { Повторить: 'primary', 'На главную': 'exit' }],
       [{ kind: 'wellbeing' }, 'wellbeing', { Сохранить: 'primary', Пропустить: 'secondary' }],
-      [done, 'done', { 'На главную': 'primary' }],
+      [CARD_DONE, 'done', { 'На главную (Enter)': 'primary' }],
+      [checkDone(), 'done', { 'На главную': 'primary' }],
     ];
     for (const [step, id, actions] of cases) {
       await renderSession(fakeDriver(step));
@@ -461,12 +486,13 @@ describe('Session steps', () => {
       [REACTION, () => document.querySelector('canvas') as HTMLElement],
       [TABLE, () => screen.getByRole('group', { name: 'Таблица' })],
       [SERIES, () => screen.getByRole('textbox', { name: 'Ответ' })],
-      [{ kind: 'summary', view: SUMMARY }, () => screen.getByText('Уровень: 2,0 → 3,5')],
+      [RESULT, () => screen.getByText('280 мс · обычно 284 мс')],
       [{ kind: 'fatigue_prompt', module: 'szmr' }, () => screen.getByText(/Похоже на усталость/)],
       [{ kind: 'save_error', message: 'Не удалось сохранить результаты.', canAbandon: true, what: 'block' }, () => screen.getByText('Не удалось сохранить результаты.')],
       [{ kind: 'history_error' }, () => screen.getByText('Не удалось прочитать историю тренировок. Данные не изменены.')],
       [{ kind: 'wellbeing' }, () => screen.getByRole('button', { name: 'Пропустить' })],
-      [{ kind: 'done', sessionId: 's', diagnostic: null, seriesTotal: null, indexDeferred: false, comparison: null, layout: 'keyboard' }, () => screen.getByText('Сессия завершена')],
+      [CARD_DONE, () => screen.getByRole('heading', { name: 'Готово · 15 минут' })],
+      [checkDone(), () => screen.getByText('Сессия завершена')],
     ];
     for (const [step, find] of cases) {
       const r = await renderSession(fakeDriver(step));
@@ -484,9 +510,9 @@ describe('Session steps', () => {
       [TABLE, false],
       [SERIES, false],
       [MEMORY, false],
-      [{ kind: 'summary', view: SUMMARY }, true],
+      [RESULT, true],
       [{ kind: 'history_error' }, true],
-      [{ kind: 'done', sessionId: 's', diagnostic: null, seriesTotal: null, indexDeferred: false, comparison: null, layout: 'keyboard' }, true],
+      [CARD_DONE, true],
     ];
     for (const [step, inChrome] of cases) {
       await renderSession(fakeDriver(step));
@@ -520,13 +546,12 @@ describe('Session steps', () => {
     }
   });
 
-  it('walks instruction → summary → fatigue → wellbeing → done and back home', async () => {
+  it('walks instruction → result → fatigue → wellbeing → the end of the card and back home', async () => {
     const c = fakeDriver(INSTRUCTION);
     c.ackInstruction.mockImplementation(() => {
-      c.step = { kind: 'summary', view: SUMMARY };
-      c.summaries = [SUMMARY];
+      c.step = RESULT;
     });
-    c.continueAfterSummary.mockImplementation(() => {
+    c.continueAfterResult.mockImplementation(() => {
       c.step = { kind: 'fatigue_prompt', module: 'pzmr' };
       return Promise.resolve();
     });
@@ -535,41 +560,74 @@ describe('Session steps', () => {
       return Promise.resolve();
     });
     c.submitWellbeing.mockImplementation(() => {
-      c.step = { kind: 'done', sessionId: 's', diagnostic: null, seriesTotal: null, indexDeferred: false, comparison: null, layout: 'keyboard' };
+      c.step = CARD_DONE;
       return Promise.resolve();
     });
     const { onExit, platform } = await renderSession(c);
     await press('Enter');
     expect(c.ackInstruction).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Медиана: 280 мс')).toBeTruthy();
+    expect(screen.getByText('280 мс · обычно 284 мс')).toBeTruthy();
     await press('Enter');
-    expect(c.continueAfterSummary).toHaveBeenCalledTimes(1);
+    expect(c.continueAfterResult).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Похоже на усталость: реакция замедлилась, ошибок больше. Закончить этот модуль?')).toBeTruthy();
     await click('Продолжить');
     expect(c.answerFatigue).toHaveBeenCalledWith(false);
     await click('Пропустить');
     expect(c.submitWellbeing).toHaveBeenCalledWith(null);
-    expect(screen.getByText('Сессия завершена')).toBeTruthy();
-    // The summaries of the parts stored in the session.
-    expect(screen.getByText('ПЗМР: блоков 1, уровень 2,0 → 3,5')).toBeTruthy();
+    // The end of the card: its rows, no 0.3.0 list of the modules.
+    expect(screen.getByRole('heading', { name: 'Готово · 15 минут' })).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Результаты' })).getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.queryByRole('list', { name: 'Итог по модулям' })).toBeNull();
     await waitFor(() => {
       expect(platform.fullscreen).toEqual([true, false]);
     });
-    await click('На главную');
+    await click('На главную (Enter)');
     expect(onExit).toHaveBeenCalledTimes(1);
   });
 
-  it('moves focus to the new screen heading unless something on it has focus', async () => {
-    const c = fakeDriver({ kind: 'summary', view: SUMMARY });
-    c.continueAfterSummary.mockImplementation(() => {
-      c.step = INSTRUCTION;
+  it('the last result of a free session: «Готово — Enter» leaves the session for where it was started (§7.9, U-R31)', async () => {
+    const c = fakeDriver({ ...RESULT, last: true });
+    c.continueAfterResult.mockImplementation(() => {
+      c.step = NONE_DONE;
       return Promise.resolve();
+    });
+    const { onExit, platform } = await renderSession(c);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Готово (Enter)' }));
+    await press('Enter');
+    expect(c.continueAfterResult).toHaveBeenCalledTimes(1);
+    // No end screen: the session leaves once, fullscreen off.
+    await waitFor(() => {
+      expect(onExit).toHaveBeenCalledTimes(1);
+    });
+    expect(shownScreen()).toBeNull();
+    expect(platform.fullscreen).toEqual([true, false]);
+    await press('Enter');
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a free session that ends without a result (its writes skipped) leaves the same way', async () => {
+    const c = fakeDriver({ kind: 'save_error', message: 'Не удалось сохранить результаты.', canAbandon: true, what: 'block' });
+    c.abandonPending.mockImplementation(() => {
+      c.step = NONE_DONE;
+      return Promise.resolve();
+    });
+    const { onExit } = await renderSession(c);
+    await click('Пропустить этот блок');
+    await waitFor(() => {
+      expect(onExit).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('moves focus to the new screen heading unless something on it has focus', async () => {
+    const c = fakeDriver({ kind: 'lesson', lines: CARD_LESSON });
+    c.ackLesson.mockImplementation(() => {
+      c.step = INSTRUCTION;
     });
     c.ackInstruction.mockImplementation(() => {
       c.step = SERIES;
     });
     await renderSession(c);
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'ПЗМР' }));
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Как запоминать карточку 3×3.' }));
     await press('Enter');
     // The instruction's main button has the focus: the heading does not take it away.
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Начать (Enter)' }));
@@ -685,9 +743,9 @@ describe('Session steps', () => {
   });
 
   it('disables the controls while a call is in flight and does not call twice', async () => {
-    const c = fakeDriver({ kind: 'summary', view: SUMMARY });
+    const c = fakeDriver(RESULT);
     let finish: () => void = () => undefined;
-    c.continueAfterSummary.mockImplementation(
+    c.continueAfterResult.mockImplementation(
       () =>
         new Promise<void>((resolve) => {
           finish = () => {
@@ -698,10 +756,10 @@ describe('Session steps', () => {
     );
     await renderSession(c);
     await press('Enter');
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Дальше' }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Дальше (Enter)' }).disabled).toBe(true);
     await press('Enter');
-    fireEvent.click(screen.getByRole('button', { name: 'Дальше' }));
-    expect(c.continueAfterSummary).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Дальше (Enter)' }));
+    expect(c.continueAfterResult).toHaveBeenCalledTimes(1);
     await act(async () => {
       finish();
       await Promise.resolve();
@@ -745,7 +803,7 @@ describe('Session steps', () => {
       unreliable: [],
     };
     const comparison = { previous: null, readiness: 61.6, readinessPrevious: null, earlierUnreadable: false };
-    await renderSession(fakeDriver({ kind: 'done', sessionId: 's', diagnostic, seriesTotal: 20, indexDeferred: true, comparison, layout: 'keyboard' }), {
+    await renderSession(fakeDriver(checkDone({ diagnostic, seriesTotal: 20, indexDeferred: true, comparison })), {
       plan: { ...PLAN, kind: 'diagnostic' },
     });
     expect(screen.getByText('Новые показатели войдут в индекс со следующей диагностики.')).toBeTruthy();
@@ -773,8 +831,7 @@ describe('Session steps', () => {
   });
 
   it('marks missing diagnostic metrics', async () => {
-    const diagnostic: DiagnosticResults = EMPTY_RESULTS;
-    await renderSession(fakeDriver({ kind: 'done', sessionId: 's', diagnostic, seriesTotal: null, indexDeferred: false, comparison: null, layout: 'keyboard' }));
+    await renderSession(fakeDriver(checkDone()));
     expect(screen.getAllByText('нет данных')).toHaveLength(12);
     expect(screen.queryByText(/войдут в индекс/)).toBeNull();
   });
@@ -1074,13 +1131,13 @@ describe('Session reaction blocks', () => {
     await click('Продолжить блок заново');
 
     cleanup();
-    const s = fakeDriver({ kind: 'summary', view: SUMMARY });
+    const s = fakeDriver(RESULT);
     await renderSession(s);
     await press('Escape');
     expect(screen.getByRole('heading', { name: 'Пауза' })).toBeTruthy();
     await click('Продолжить');
     expect(s.discardBlock).not.toHaveBeenCalled();
-    expect(screen.getByText('Медиана: 280 мс')).toBeTruthy();
+    expect(screen.getByText('280 мс · обычно 284 мс')).toBeTruthy();
   });
 });
 
@@ -1136,17 +1193,17 @@ describe('Session: Esc after 30 % and the diagnostic restart (F11)', () => {
   });
 
   it('Escape while a controller call runs leaves a reaction block running: it is never stopped without a restart (T-R57)', async () => {
-    const c = fakeDriver({ kind: 'summary', view: SUMMARY });
+    const c = fakeDriver(RESULT);
     let finish: () => void = () => undefined;
     // The next block is on screen while «Дальше» is still being handled.
-    c.continueAfterSummary.mockImplementation(() => {
+    c.continueAfterResult.mockImplementation(() => {
       c.step = REACTION;
       return new Promise<void>((resolve) => {
         finish = resolve;
       });
     });
     await renderSession(c);
-    await click('Дальше');
+    await click('Дальше (Enter)');
     expect(document.querySelector('canvas')).toBeTruthy();
     frames.run(1000);
     await press('Escape');
@@ -1348,8 +1405,8 @@ describe('Session save errors and failures', () => {
 
   it('a controller call that throws ends in the same fallback', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const c = fakeDriver({ kind: 'summary', view: SUMMARY });
-    c.continueAfterSummary.mockRejectedValue(new Error('шаг не тот'));
+    const c = fakeDriver(RESULT);
+    c.continueAfterResult.mockRejectedValue(new Error('шаг не тот'));
     const { repo } = await renderSession(c);
     await press('Enter');
     expect(await screen.findByText('Что-то пошло не так. Данные пройденных блоков сохранены.')).toBeTruthy();

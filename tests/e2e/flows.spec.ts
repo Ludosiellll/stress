@@ -27,13 +27,72 @@ import {
 // Whole sessions at scale 0.02 still take tens of seconds each.
 test.describe.configure({ timeout: 240_000 });
 
-/** Every block summary the bot reaches says 100 %: the bot plays perfectly, so anything less is a bug. */
-function checkSummaries(page: Page, titles: string[]): (kind: Screen) => Promise<void> {
+/** What a result card says (§7.1), read when the bot reaches it; texts with plain spaces. */
+interface ResultSeen {
+  exercise: string;
+  verdict: string;
+  title: string;
+  /** The lines under the title: verdict, number, tip, difficulty, flag. */
+  lines: string[];
+  /** «Подробнее», row by row. */
+  details: string[];
+}
+
+/** The result card on screen, by its hooks (§8.14) and its «Подробнее» list. */
+async function readResult(page: Page): Promise<ResultSeen> {
+  return page.locator('.session [data-screen="result"]').evaluate((el) => {
+    const plain = (t: string | null): string => (t ?? '').replace(/\s+/g, ' ').trim();
+    return {
+      exercise: el.getAttribute('data-exercise') ?? '',
+      verdict: el.getAttribute('data-verdict') ?? '',
+      title: plain(el.querySelector('h2')?.textContent ?? null),
+      lines: [...el.querySelectorAll(':scope > p')].map((p) => plain(p.textContent)),
+      details: [...el.querySelectorAll('[aria-label="Подробнее"] li')].map((li) => plain(li.textContent)),
+    };
+  });
+}
+
+/** The row of «Подробнее» in which a perfect player made no mistake, by exercise (§7.6). */
+const PERFECT_ROWS: Readonly<Record<string, RegExp>> = {
+  pzmr: /^Верных нажатий: (\d+) из \1$/,
+  szmr: /^Верных нажатий: (\d+) из \1$/,
+  gonogo: /^Верных нажатий: (\d+) из \1$/,
+  pomeh: /^Верных нажатий: (\d+) из \1$/,
+  stroop: /^Верных нажатий: (\d+) из \1$/,
+  taskswitch: /^Верных нажатий: (\d+) из \1$/,
+  rdo: /^Попал точно: (\d+) из \1$/,
+  memory: /^Рядов без единой ошибки: (\d+) из \1$/,
+  gorbov: /^Лишних нажатий: 0$/,
+  schulte: /^Лишних нажатий: 0$/,
+  numseries: /^Верно: (\d+) из \1$/,
+};
+
+/** Headless Chromium can drop frames: a card whose every part did is not counted, and says so (§7.7, flag 1). */
+const NOTHING_COUNTED = 'Компьютер притормозил — результат мог получиться неточным и не засчитан.';
+
+/**
+ * Every result card the bot reaches is that of a perfect player: its row of «Подробнее» names no mistake (the bot plays
+ * perfectly, so anything less is a bug) — unless every part dropped frames, and then the card says so.
+ */
+function checkResults(page: Page, results: ResultSeen[]): (kind: Screen) => Promise<void> {
   return async (kind) => {
-    if (kind !== 'summary') return;
-    const summary = page.locator('[data-screen="summary"]');
-    titles.push(await summary.locator('h2').innerText());
-    await expect(summary.getByText(/^Успешно: \d+ %$/)).toHaveText('Успешно: 100 %');
+    if (kind !== 'result') return;
+    const r = await readResult(page);
+    results.push(r);
+    if (r.verdict === 'none') {
+      expect(r.lines, `${r.exercise}: a card without a verdict says why`).toContain(NOTHING_COUNTED);
+      return;
+    }
+    const row = PERFECT_ROWS[r.exercise];
+    expect(row, `a perfect row for ${r.exercise}`).toBeDefined();
+    expect(r.details.filter((d) => row?.test(d) === true), `${r.exercise}: ${r.details.join(' | ')}`).toHaveLength(1);
+  };
+}
+
+/** The exercise of every rule screen the bot passes (`data-exercise`, §8.14). */
+function collectRules(page: Page, exercises: string[]): (kind: Screen) => Promise<void> {
+  return async (kind) => {
+    if (kind === 'instruction') exercises.push((await page.locator('[data-screen="instruction"]').getAttribute('data-exercise')) ?? '');
   };
 }
 
@@ -44,10 +103,12 @@ function checkSummaries(page: Page, titles: string[]): (kind: Screen) => Promise
  */
 async function runDiagnostic(page: Page): Promise<void> {
   await startDiagnostic(page);
-  const titles: string[] = [];
-  await playSession(page, { onScreen: checkSummaries(page, titles), stopAt: 'series', timeoutMs: 300_000 });
+  const rules: string[] = [];
+  const first = await playSession(page, { onScreen: collectRules(page, rules), stopAt: 'series', timeoutMs: 300_000 });
   expect(await playSeries(page)).toEqual(['number', 'letter', 'number']);
-  await playSession(page, { onScreen: checkSummaries(page, titles), timeoutMs: 300_000 });
+  const rest = await playSession(page, { onScreen: collectRules(page, rules), timeoutMs: 300_000 });
+  // A diagnostic shows no result card (§7.10): its parts follow one another, its results come at the end.
+  expect([...first, ...rest]).not.toContain('result');
   await screenIs(page, 'done');
   await expect(page.getByRole('heading', { name: 'Сессия завершена' })).toBeVisible();
   const results = page.getByRole('table', { name: 'Результаты диагностики' });
@@ -55,10 +116,7 @@ async function runDiagnostic(page: Page): Promise<void> {
   // Every indicator has a value: the diagnostic covered all ten modules, each condition with enough RTs.
   await expect(results).not.toContainText('нет данных');
   await expect(page.getByText(/^Индекс: \d+/)).toBeVisible();
-  expect(titles.length).toBeGreaterThanOrEqual(10);
-  for (const module of ['Помехоустойчивость', 'Струп', 'Переключение правил', 'Память']) {
-    expect(titles, `a ${module} block was played`).toContain(module);
-  }
+  expect(new Set(rules)).toEqual(new Set(['pzmr', 'szmr', 'gonogo', 'rdo', 'gorbov', 'numseries', 'pomeh', 'stroop', 'taskswitch', 'memory']));
 }
 
 /** Waits until the reaction bot has seen at least `n` stimuli. */
@@ -76,26 +134,40 @@ async function reactionListening(page: Page): Promise<void> {
   await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => { requestAnimationFrame(() => { r(); }); })));
 }
 
-test('full training session at scale 0.02 reaches done and wellbeing; Home then shows the card done', async ({ page }) => {
+test('full training session at scale 0.02: one result per exercise, none for the warm-up, wellbeing, the end of the card; Home then shows the card done', async ({ page }) => {
   await openApp(page, E2E_URL);
   // The first day is a check day: the check is put off, the card is a training (§6.5).
   await startTraining(page);
-  const titles: string[] = [];
-  const screens = await playSession(page, { onScreen: checkSummaries(page, titles) });
+  const results: ResultSeen[] = [];
+  const rules: string[] = [];
+  const screens = await playSession(page, {
+    onScreen: async (kind) => {
+      await checkResults(page, results)(kind);
+      await collectRules(page, rules)(kind);
+    },
+  });
   expect(screens).toContain('wellbeing');
   expect(screens.indexOf('wellbeing')).toBeLessThan(screens.lastIndexOf('done'));
   // Number series left the card «Реакция и внимание» (§6.3): a training has no series screen.
   expect(screens).not.toContain('series');
-  await screenIs(page, 'done');
-  await expect(page.getByRole('heading', { name: 'Сессия завершена' })).toBeVisible();
   // The first day's plan («База», no history): the ПЗМР warm-up, СЗМР and Go/No-Go, Память as the short one; no finisher.
-  const lines = page.getByRole('list', { name: 'Итог по модулям' }).getByRole('listitem');
-  await expect(lines).toHaveCount(4);
-  await expect(lines.first()).toContainText('ПЗМР: блоков');
-  for (const module of ['ПЗМР', 'Сложная реакция (СЗМР)', 'Go/No-Go', 'Память']) {
-    expect(titles.some((t) => t.includes(module)), `a ${module} block was played`).toBe(true);
-  }
-  expect(titles.some((t) => t.includes('Числовые ряды')), 'no number-series block').toBe(false);
+  expect([...new Set(rules)]).toEqual(['pzmr', 'szmr', 'gonogo', 'memory']);
+  // One result per exercise after its last part; the warm-up has none (§7.2, §12.4).
+  expect(results.map((r) => r.exercise)).toEqual(['szmr', 'gonogo', 'memory']);
+  expect(results.map((r) => r.title)).toEqual(['Реакция с выбором', 'Нажать или удержаться', 'Память']);
+  // The first exercise after the warm-up names it in «Подробнее» (§7.6); the others do not.
+  expect(results[0]?.details.some((d) => d.startsWith('Разминка сегодня: '))).toBe(true);
+  expect(results.slice(1).some((r) => r.details.some((d) => d.startsWith('Разминка')))).toBe(false);
+  // The end of the card (§7.9): its name and date, the minutes, the warm-up first, then a row per result.
+  await screenIs(page, 'done');
+  const done = page.locator('[data-screen="done"]');
+  await expect(done.locator('.card-done-who')).toHaveText(/^Реакция и внимание · \d{1,2} [а-я]+$/);
+  await expect(done.getByRole('heading', { level: 2 })).toHaveText(/^Готово · \d+ минут[аы]?$/);
+  const rows = done.getByRole('list', { name: 'Результаты' }).getByRole('listitem');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.first()).toHaveText(/^Разминка /);
+  const verdicts = results.map((r) => (r.verdict === 'none' ? 'Без оценки' : 'Первый результат'));
+  expect((await rows.allInnerTexts()).slice(1)).toEqual(results.map((r, i) => `${r.title} ${verdicts[i] ?? ''}`));
   await primary(page);
   await screenIs(page, 'home');
   // The card is done, with the line of its results; one day is no series yet (§8.2, §7.9).
@@ -129,7 +201,7 @@ test('9 days before the test Home shows the line of the taper; the card is short
   await expect(dayCard(page, 'reaction').locator('.part-head span')).toHaveText('около 15 минут');
 });
 
-test('on day 21 the session starts with a test-format run that shows the personal best', async ({ page }) => {
+test('on day 21 the session starts with a long series; its result compares with the earlier one and names the best', async ({ page }) => {
   await openApp(page, E2E_URL);
   // Four trainings 20, 16, 12 and 8 days ago, each with a run: ПЗМР (mean 250), СЗМР, Go/No-Go, РДО. Today is day 21
   // and the fifth run is ПЗМР again.
@@ -153,20 +225,22 @@ test('on day 21 the session starts with a test-format run that shows the persona
   await expect(first.locator('b')).toHaveText('Длинная серия: простая реакция');
   await expect(first.locator('span')).toHaveText('50 сигналов подряд');
   await startCard(page);
-  // The session opens with the run: its instruction (the long series is a badge, §8.4), then its block and its summary.
+  // The session opens with the run: its instruction (the long series is a badge, §8.4), then its block and its result.
   await playSession(page, { stopAt: 'instruction' });
   const instruction = page.locator('[data-screen="instruction"]');
   await expect(instruction).toHaveAttribute('data-exercise', 'pzmr');
   await expect(instruction.getByRole('list', { name: 'Значки' })).toContainText(/^Длинная серия: \d+ сигнал(а|ов)? подряд, как на отборе\. Первые 5 — пробные\.$/);
-  const titles: string[] = [];
-  await playSession(page, { stopAt: 'summary', onScreen: checkSummaries(page, titles) });
-  const summary = page.locator('[data-screen="summary"]');
-  await expect(summary.locator('h2')).toHaveText('Прогон в формате теста · ПЗМР');
-  const lines = summary.getByRole('list', { name: 'Показатели' }).getByRole('listitem');
-  // A unit follows its number after a no-break space (A-R22): \s matches it.
-  // At scale 0.02 all scored trials can drop their onset frames: then there is no clean hit and the mean is a dash.
-  await expect(lines.first()).toHaveText(/^Среднее (\d+\sмс|—) \(лучшее 250\) · SD /);
-  await expect(summary.getByText('Прогон в формате теста: на сохранённый уровень не влияет')).toBeVisible();
+  await playSession(page, { stopAt: 'result' });
+  const result = await readResult(page);
+  expect(result).toMatchObject({ exercise: 'pzmr', title: 'Длинная серия: простая реакция' });
+  // The run moves no difficulty (§7.7, flag 6): on the card or, under a flag about dropped frames, in «Подробнее».
+  const longRun = /^Это длинная серия: \d+ сигнал(а|ов)? подряд, как на отборе\. На сложность она не влияет\.$/;
+  expect([...result.lines, ...result.details].some((t) => longRun.test(t))).toBe(true);
+  // At scale 0.02 all scored trials can drop their onset frames: then the run has no number, and the card no verdict.
+  if (result.verdict !== 'none') {
+    expect(result.lines).toContainEqual(expect.stringMatching(/^\d+ мс · обычно 250 мс$/));
+    expect(result.details).toContainEqual(expect.stringMatching(/^Лучшая длинная серия: \d+ мс \(\d{1,2} [а-я]+( \d{4})?\)$/));
+  }
   await pauseWithEscape(page);
   await action(page, 'exit');
   await screenIs(page, 'home');
@@ -241,89 +315,66 @@ test('a check writes results, Home shows the card done; two weeks later the next
   expect(later.errors, 'console errors of the later page').toEqual([]);
 });
 
-test('free training of rdo shows the assessment and compares with the previous session', async ({ page }) => {
+test('free «Поймай момент» twice: the second result compares with the first', async ({ page }) => {
   // Two whole free sessions of РДО.
   test.setTimeout(360_000);
   await openApp(page, E2E_URL);
-  /**
-   * Every block summary of both sessions in order: its «Оценка» lines, the speed it played (F14: the history is kept
-   * by speed) and whether it was marked «Замер ненадёжен» (headless Chromium can drop frames; such a block stays out
-   * of the history).
-   */
-  const blocks: { session: number; lines: string[]; speed: string; unreliable: boolean }[] = [];
+  const results: ResultSeen[] = [];
   for (let session = 0; session < 2; session++) {
     await startExercise(page, 'rdo');
-    const titles: string[] = [];
-    const summaries = checkSummaries(page, titles);
-    const screens = await playSession(page, {
-      onScreen: async (kind) => {
-        await summaries(kind);
-        if (kind !== 'summary') return;
-        const lines = await page.getByRole('list', { name: 'Оценка' }).getByRole('listitem').allInnerTexts();
-        const metrics = await page.getByRole('list', { name: 'Показатели' }).getByRole('listitem').allInnerTexts();
-        const speed = metrics.map((l) => /^Скорость: оборот за ([\d,]+)\sс · /.exec(l)?.[1]).find((v) => v !== undefined);
-        expect(speed, 'the speed line').toMatch(/^(1,5|2|3|4)$/);
-        const unreliable = (await page.locator('[data-screen="summary"] .warning').filter({ hasText: /^Замер ненадёжен/ }).count()) > 0;
-        blocks.push({ session, lines, speed: speed ?? '', unreliable });
-      },
-    });
-    expect(blocks.filter((b) => b.session === session).length, `session ${String(session + 1)}: block summaries`).toBeGreaterThan(0);
+    const screens = await playSession(page, { onScreen: checkResults(page, results) });
     expect(screens).not.toContain('wellbeing');
-    expect(titles.length).toBeGreaterThan(0);
-    expect(new Set(titles)).toEqual(new Set(['Реакция на движущийся объект']));
+    // A free exercise has no end screen: «Готово» on its result returns to «Упражнения» (§7.9).
+    expect(screens).not.toContain('done');
+    expect(screens.at(-1)).toBe('exercises');
     const kinds = await page.evaluate(() => [...new Set(window.__bot?.stimuli.map((s) => `${s.module}:${s.kind}`))]);
     expect(kinds).toEqual(['rdo:timed']);
-    await expect(page.getByRole('list', { name: 'Итог по модулям' })).toContainText('Реакция на движущийся объект: блоков');
-    await primary(page);
-    await screenIs(page, 'exercises');
   }
-  // The very first РДО block: step 1 at the start level, no history yet. Only a block that enters the history
-  // promises a comparison (FW4).
-  const [first] = blocks;
-  expect(first?.lines[0]).toMatch(/^Ступень 1 из 5\+ — начальная \(уровень [\d,]+; формат теста — 10\)$/);
-  expect(first?.lines.at(-1)).toBe(first?.unreliable === true ? 'Первый такой блок' : 'Первый такой блок — будет с чем сравнивать');
-  // Every later block, the second session's included, is compared with the reliable blocks before it at its speed.
-  blocks.forEach((b, i) => {
-    const kept = blocks.slice(0, i).some((x) => !x.unreliable && x.speed === b.speed);
-    const history = kept ? /^Раньше в этом блоке: прошлый раз \d+\sмс \(ур\. [\d,]+\) · лучший \d+\sмс/ : /^Первый такой блок/;
-    expect(b.lines.at(-1), `block ${String(i + 1)} (session ${String(b.session + 1)})`).toMatch(history);
-  });
+  expect(results.map((r) => [r.exercise, r.title])).toEqual([
+    ['rdo', 'Поймай момент'],
+    ['rdo', 'Поймай момент'],
+  ]);
+  const [first, second] = results;
+  // The first result has nothing to compare with; the second compares with it when the first had a number (headless
+  // Chromium can drop frames, and then a session counts nothing).
+  if (first?.verdict !== 'none') expect(first?.verdict).toBe('first');
+  if (first?.verdict !== 'none' && second?.verdict !== 'none') {
+    expect(['better', 'usual', 'worse']).toContain(second?.verdict);
+    expect(second?.lines).toContainEqual(expect.stringMatching(/^В среднем мимо на \d+ мс · обычно \d+ мс$/));
+  }
 });
 
-test('free training of Струп reaches a summary with 100 %', async ({ page }) => {
+test('free training of Струп: its result has every press right', async ({ page }) => {
   await openApp(page, E2E_URL);
   await startExercise(page, 'stroop');
-  const titles: string[] = [];
-  const screens = await playSession(page, { onScreen: checkSummaries(page, titles) });
-  expect(screens).toContain('summary');
-  expect(new Set(titles)).toEqual(new Set(['Струп']));
+  const results: ResultSeen[] = [];
+  await playSession(page, { onScreen: checkResults(page, results) });
+  expect(results.map((r) => r.title)).toEqual(['Цвет и слово']);
   const kinds = await page.evaluate(() => [...new Set(window.__bot?.stimuli.map((s) => `${s.module}:${s.kind}`))]);
   expect(kinds).toEqual(['stroop:press']);
-  await expect(page.getByRole('list', { name: 'Итог по модулям' })).toContainText('Струп: блоков');
+  await screenIs(page, 'exercises');
 });
 
-test('free training of Переключение правил reaches 100 %', async ({ page }) => {
+test('free training of Переключение правил: its result has every press right', async ({ page }) => {
   await openApp(page, E2E_URL);
   await startExercise(page, 'taskswitch');
-  const titles: string[] = [];
-  const screens = await playSession(page, { onScreen: checkSummaries(page, titles) });
-  expect(screens).toContain('summary');
-  expect(new Set(titles)).toEqual(new Set(['Переключение правил']));
+  const results: ResultSeen[] = [];
+  await playSession(page, { onScreen: checkResults(page, results) });
+  expect(results.map((r) => r.title)).toEqual(['Смена правил']);
   const kinds = await page.evaluate(() => [...new Set(window.__bot?.stimuli.map((s) => `${s.module}:${s.kind}`))]);
   expect(kinds).toEqual(['taskswitch:press']);
-  await expect(page.getByRole('list', { name: 'Итог по модулям' })).toContainText('Переключение правил: блоков');
+  await screenIs(page, 'exercises');
 });
 
-test('free training of Помехоустойчивость reaches 100 %', async ({ page }) => {
+test('free training of Помехоустойчивость: its result has every press right', async ({ page }) => {
   await openApp(page, E2E_URL);
   await startExercise(page, 'pomeh');
-  const titles: string[] = [];
-  const screens = await playSession(page, { onScreen: checkSummaries(page, titles) });
-  expect(screens).toContain('summary');
-  expect(new Set(titles)).toEqual(new Set(['Помехоустойчивость']));
+  const results: ResultSeen[] = [];
+  await playSession(page, { onScreen: checkResults(page, results) });
+  expect(results.map((r) => r.title)).toEqual(['Реакция при помехах']);
   const kinds = await page.evaluate(() => [...new Set(window.__bot?.stimuli.map((s) => `${s.module}:${s.kind}`))]);
   expect(kinds).toEqual(['pomeh:press']);
-  await expect(page.getByRole('list', { name: 'Итог по модулям' })).toContainText('Помехоустойчивость: блоков');
+  await screenIs(page, 'exercises');
 });
 
 test('free training of Память: four parts, the four modes in turn, each reproduced exactly', async ({ page }) => {
@@ -333,10 +384,10 @@ test('free training of Память: four parts, the four modes in turn, each re
   // history the mode cycle starts at digits (U-R27).
   await openApp(page, '/?e2e=1&scale=0.9');
   await startExercise(page, 'memory');
-  const titles: string[] = [];
+  const results: ResultSeen[] = [];
   const instructions: { text: string; part: string | null }[] = [];
   const counters = new Set<string>();
-  const summaries = checkSummaries(page, titles);
+  const check = checkResults(page, results);
   const screens = await playSession(page, {
     timeoutMs: 380_000,
     onScreen: async (kind) => {
@@ -353,7 +404,7 @@ test('free training of Память: four parts, the four modes in turn, each re
         await expect(counter).toHaveText(/^Проба 1 из \d+$/, { timeout: 30_000 });
         counters.add(await counter.innerText());
       }
-      await summaries(kind);
+      await check(kind);
     },
   });
   expect(screens.filter((s) => s === 'memory')).toHaveLength(4);
@@ -371,13 +422,14 @@ test('free training of Память: four parts, the four modes in turn, each re
   expect(screens[screens.indexOf('lesson') + 1]).toBe('instruction');
   // Every part plays 9 rows under this scale.
   expect([...counters]).toEqual(['Проба 1 из 9']);
-  // The summary after the last part is 100 %; the end screen counts the four parts.
-  expect(titles).toEqual(['Память']);
-  await expect(page.getByRole('list', { name: 'Итог по модулям' }).getByRole('listitem')).toHaveText([/^Память: блоков 4, уровень /]);
-  // A free exercise returns to «Упражнения».
-  await primary(page);
+  // One result after the last part: every position right, every row exact, a mode per row of «Подробнее» (§7.6).
+  expect(results.map((r) => [r.exercise, r.title, r.verdict])).toEqual([['memory', 'Память', 'first']]);
+  expect(results[0]?.lines).toContain('Запомнил 100 %');
+  expect(results[0]?.details).toEqual(expect.arrayContaining(['Рядов без единой ошибки: 36 из 36', 'Цифры: 100 %', 'Клетки: 100 %', 'Карточка 3×3: 100 %', 'Буквы: 100 %']));
+  // «Готово» on the last result of a free exercise returns to «Упражнения» (§7.9).
+  expect(screens).not.toContain('done');
   await screenIs(page, 'exercises');
-  // Every part reproduced exactly: the stored parts, from the export (a part has no summary of its own any more).
+  // Every part reproduced exactly: the stored parts, from the export (a part has no card of its own).
   const bundle = JSON.parse(await exportedFile(page)) as { blocks: Pick<BlockRow, 'module' | 'score' | 'summaryJson'>[] };
   const parts = bundle.blocks.filter((b) => b.module === 'memory');
   expect(parts.map((b) => (JSON.parse(b.summaryJson) as { mode?: unknown }).mode)).toEqual(['digits', 'positions', 'card3x3', 'letters']);
@@ -390,8 +442,10 @@ test('free «Красно-чёрная таблица»: three tasks on one tabl
   const tasks: string[] = [];
   const tables: string[] = [];
   const parts: (string | null)[] = [];
+  const results: ResultSeen[] = [];
   const screens = await playSession(page, {
     onScreen: async (kind) => {
+      await checkResults(page, results)(kind);
       if (kind === 'instruction') {
         const instruction = page.locator('[data-screen="instruction"]');
         await expect(instruction).toHaveAttribute('data-exercise', 'gorbov');
@@ -413,9 +467,13 @@ test('free «Красно-чёрная таблица»: three tasks on one tabl
   expect(parts).toEqual([null, 'Часть 2 из 3', 'Часть 3 из 3']);
   expect(screens.filter((s) => s === 'instruction')).toHaveLength(3);
   expect(screens).not.toContain('rest');
-  // Then done: «Сессия завершена» with the three parts.
-  await screenIs(page, 'done');
-  await expect(page.getByRole('list', { name: 'Итог по модулям' }).getByRole('listitem')).toHaveText([/^Красно-чёрные таблицы Горбова: блоков 3/]);
+  // Then one result of the three tasks: the time of the task with alternation (§7.2), the two others in «Подробнее».
+  expect(results.map((r) => [r.exercise, r.title])).toEqual([['gorbov', 'Красно-чёрная таблица']]);
+  expect(results[0]?.lines).toContainEqual(expect.stringMatching(/^Чередование цветов: \d+,\d с$/));
+  expect(results[0]?.details).toEqual(expect.arrayContaining([expect.stringMatching(/^Чёрные по порядку: /), expect.stringMatching(/^Красные в обратном порядке: /)]));
+  // No word about a fourth table: the per-block summary that promised one is gone (U-R14).
+  expect([...(results[0]?.lines ?? []), ...(results[0]?.details ?? [])].join(' ')).not.toMatch(/таблиц[аеуы]? (будет|следующ)|Перемешивание|Лимит времени/);
+  await screenIs(page, 'exercises');
 });
 
 test('number series: a skipped item counts as wrong', async ({ page }) => {
@@ -430,12 +488,15 @@ test('number series: a skipped item counts as wrong', async ({ page }) => {
   await expect(input).toBeEnabled();
   await input.press('Space');
   await expect(counter).toHaveText('Задача 2 из 3');
-  await playSession(page, { stopAt: 'summary' });
-  await expect(page.locator('[data-screen="summary"]')).toContainText(/Верно 2 из 3 · пропущено 1 · среднее время \d+,\d\sс/);
-  // A free number-series exercise is one block (§6.3): the session ends after it.
+  await playSession(page, { stopAt: 'result' });
+  const result = await readResult(page);
+  expect(result).toMatchObject({ exercise: 'numseries', title: 'Числовые ряды' });
+  expect(result.lines).toContain('Верно 2 из 3');
+  expect(result.details).toEqual(expect.arrayContaining(['Верно: 2 из 3', 'Пропустил: 1', 'Не успел: 0']));
+  // A free number-series exercise is one block (§6.3): «Готово» on its result ends the session (§7.9).
+  await expect(page.locator('[data-screen="result"] [data-action="primary"]')).toHaveAccessibleName('Готово (Enter)');
   await playSession(page);
-  await screenIs(page, 'done');
-  await expect(page.getByRole('list', { name: 'Итог по модулям' }).getByRole('listitem')).toHaveText(['Числовые ряды: блоков 1']);
+  await screenIs(page, 'exercises');
 });
 
 test('settings layout pult changes key hints to arrows', async ({ page }) => {
@@ -447,10 +508,13 @@ test('settings layout pult changes key hints to arrows', async ({ page }) => {
   await playSession(page, { stopAt: 'instruction' });
   await expect(page.locator('[data-screen="instruction"]').getByRole('list', { name: 'Клавиши' })).toHaveText('↓');
   await expect(page.locator('[data-screen="instruction"]')).not.toContainText('Пробел');
-  // The bot presses the block's expected key: ArrowDown.
-  const titles: string[] = [];
-  await playSession(page, { stopAt: 'summary', onScreen: checkSummaries(page, titles) });
-  expect(titles).toEqual(['ПЗМР']);
+  // The bot presses the block's expected key: ArrowDown. The warm-up has no result: the first one is «Реакция с
+  // выбором», and it names the warm-up's hits (§7.6).
+  const results: ResultSeen[] = [];
+  await playSession(page, { stopAt: 'result', onScreen: checkResults(page, results) });
+  const result = await readResult(page);
+  expect(result.exercise).toBe('szmr');
+  expect(result.details).toContainEqual(expect.stringMatching(/^Разминка сегодня: \d+ мс$/));
   await pauseWithEscape(page);
   await action(page, 'exit');
   await screenIs(page, 'home');
@@ -469,10 +533,10 @@ test('on a remote-control day the bot presses the arrows', async ({ page }) => {
   // The first rule of a reaction exercise on the keys of the day has the badge (§8.4).
   await expect(instruction.getByRole('list', { name: 'Значки' })).toHaveText('Сегодня кнопки: стрелки и цифры');
   await expect(instruction.getByRole('list', { name: 'Клавиши' })).toHaveText('↓');
-  // The bot presses the block's expected key: ArrowDown.
-  const titles: string[] = [];
-  await playSession(page, { stopAt: 'summary', onScreen: checkSummaries(page, titles) });
-  expect(titles).toEqual(['ПЗМР']);
+  // The bot presses the block's expected key: ArrowDown; every press right on the result.
+  const results: ResultSeen[] = [];
+  await playSession(page, { stopAt: 'result', onScreen: checkResults(page, results) });
+  expect(results.map((r) => r.exercise)).toEqual(['pzmr']);
   await pauseWithEscape(page);
   await action(page, 'exit');
   await screenIs(page, 'exercises');
@@ -489,10 +553,10 @@ test('focus loss mid-block shows repeat message', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Блок прерван' })).toBeVisible();
   await expect(page.getByText('Окно потеряло фокус. Блок будет повторён.')).toBeVisible();
   await primary(page);
-  // A fresh block is played to the end.
-  const titles: string[] = [];
-  await playSession(page, { stopAt: 'summary', onScreen: checkSummaries(page, titles) });
-  expect(titles).toEqual(['ПЗМР']);
+  // A fresh block is played to the end: the warm-up's one part, then the rule of the next exercise (no result for it).
+  const screens = await playSession(page, { stopAt: 'instruction' });
+  expect(screens).not.toContain('result');
+  await expect(page.locator('[data-screen="instruction"]')).toHaveAttribute('data-exercise', 'szmr');
 });
 
 test('escape pauses and the pause menu resumes or ends the session', async ({ page }) => {
@@ -517,17 +581,17 @@ test('escape pauses and the pause menu resumes or ends the session', async ({ pa
   await primary(page);
 
   // Escape after two of the five signals: the block counts as 0; a warm-up keeps its level. At this scale the warm-up is
-  // one part (2 minutes × 0.3 = 36 s, §6.4): the part counted as 0 takes its number, it has no summary, and the next
-  // exercise follows; its two parts have the rest between them.
+  // one part (2 minutes × 0.3 = 36 s, §6.4): the part counted as 0 takes its number, the warm-up has no result, and the
+  // next exercise follows; its two parts have the rest between them, then its result.
   await waitForStimuli(page, 2);
   await cancelPendingPresses(page);
   await pauseWithEscape(page);
   await expect(page.getByText(/^Блок прерван на \d+\s% — засчитан как 0, уровень не меняется\.$/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Продолжить', exact: true })).toBeVisible();
   await primary(page);
-  const titles: string[] = [];
-  const screens = await playSession(page, { stopAt: 'summary', onScreen: checkSummaries(page, titles) });
-  expect(titles).toEqual(['Сложная реакция (СЗМР)']);
+  const results: ResultSeen[] = [];
+  const screens = await playSession(page, { stopAt: 'result', onScreen: checkResults(page, results) });
+  expect(results.map((r) => r.exercise)).toEqual(['szmr']);
   expect(screens).toContain('rest');
 
   await pauseWithEscape(page);
@@ -558,9 +622,10 @@ test('in a diagnostic the second Esc is ignored and the results say «да»', a
   await reactionListening(page);
   await escapeUntil(page, page.getByText('Перезапуск уже использован — доведи задание до конца.'));
   await expect(page.locator('[data-screen="pause"]')).toHaveCount(0);
-  const titles: string[] = [];
-  await playSession(page, { onScreen: checkSummaries(page, titles), timeoutMs: 300_000 });
-  expect(titles[0]).toBe('ПЗМР');
+  // The task is played to its end; the next one is «Реакция с выбором».
+  const rules: string[] = [];
+  await playSession(page, { onScreen: collectRules(page, rules), timeoutMs: 300_000 });
+  expect(rules[0]).toBe('szmr');
   const rows = page.getByRole('table', { name: 'Результаты диагностики' }).locator('tbody tr');
   await expect(rows).toHaveCount(12);
   await expect(page.getByRole('columnheader', { name: 'Перезапуск' })).toBeVisible();

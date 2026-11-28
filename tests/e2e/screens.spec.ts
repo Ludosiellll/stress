@@ -13,7 +13,6 @@ import {
   setPressDelay,
   type Screen,
 } from './bot';
-import { NORM_HINTS } from '../../src/engine/norms';
 import {
   action,
   dayCard,
@@ -440,17 +439,8 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   });
   await setPressDelay(page, 280);
 
-  let summaryShot = false;
-  await playSession(page, {
-    stopAt: 'instruction',
-    onScreen: async (kind) => {
-      if (kind === 'summary' && !summaryShot) {
-        summaryShot = true;
-        await shot(page, 'summary');
-      }
-    },
-  });
-  expect(summaryShot).toBe(true);
+  // A diagnostic shows no result card between its tasks (§7.10).
+  expect(await playSession(page, { stopAt: 'instruction' })).not.toContain('result');
   await untilInstruction(page, 'rdo');
   await begin(page);
   await shootStimulus(page, 'rdo', 'reaction-rdo');
@@ -613,7 +603,7 @@ test('screens: «Сегодня» — the first day, the taper, a training day, 
   await shot(page, 'home-all-done');
 });
 
-test('screens: a training session with pause, wellbeing and done; schulte', async ({ page }) => {
+test('screens: a training session with pause, result cards, wellbeing and the end of the card; schulte', async ({ page }) => {
   await openApp(page, E2E_URL);
   await startTraining(page);
   await playSession(page, { stopAt: 'instruction' });
@@ -623,31 +613,43 @@ test('screens: a training session with pause, wellbeing and done; schulte', asyn
   await expect(page.locator('[data-screen="pause"] [data-action="primary"]')).toHaveText('Продолжить');
   await primary(page);
 
-  // The first summary of the day is ПЗМР's, the longest one: six metric lines and the «Оценка» of a first block
-  // (step, goal, two norm lines, history). On a 720 px high window «Дальше» is reached by scrolling the session.
-  let summaryShot = false;
+  // The first result of the day is «Реакция с выбором»'s (the warm-up has none): the card as task U4b1 marks it up (its
+  // look comes with task U5a), «Подробнее» folded and open, in both windows of §9.7.
+  let resultShot = false;
   await playSession(page, {
     stopAt: 'wellbeing',
     onScreen: async (kind) => {
-      if (kind !== 'summary' || summaryShot) return;
-      summaryShot = true;
-      await expect(page.locator('[data-screen="summary"] h2')).toHaveText('ПЗМР');
-      await shot(page, 'summary-training');
+      if (kind !== 'result' || resultShot) return;
+      resultShot = true;
+      const card = page.locator('[data-screen="result"]');
+      await expect(card).toHaveAttribute('data-exercise', 'szmr');
+      await expect(card.locator('h2')).toHaveText('Реакция с выбором');
+      await expect(card.locator('[data-action="primary"]')).toBeFocused();
+      await shot(page, 'result-device');
       await page.setViewportSize({ width: 1280, height: 720 });
-      await shot(page, 'summary-training-720');
-      const next = page.locator('[data-screen="summary"] [data-action="primary"]');
-      await next.scrollIntoViewIfNeeded();
-      await expect(next).toBeInViewport({ ratio: 1 });
-      await expect(page.getByText('Enter — дальше')).toBeInViewport({ ratio: 1 });
-      await shot(page, 'summary-training-720-scrolled');
+      await shot(page, 'result-device-720');
+      await expect(card.locator('[data-action="primary"]')).toBeInViewport({ ratio: 1 });
+      await card.locator('summary').click();
+      await expect(card.getByRole('list', { name: 'Подробнее' })).toBeVisible();
+      await shot(page, 'result-device-details-720');
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await shot(page, 'result-device-details');
+    },
+  });
+  expect(resultShot).toBe(true);
+  await shot(page, 'wellbeing');
+  await playSession(page, {
+    onScreen: async (kind) => {
+      if (kind !== 'done') return;
+      await shot(page, 'card-done-device');
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await shot(page, 'card-done-device-720');
+      await expect(page.locator('[data-screen="done"] [data-action="primary"]')).toBeInViewport({ ratio: 1 });
       await page.setViewportSize({ width: 1280, height: 800 });
     },
   });
-  expect(summaryShot).toBe(true);
-  await shot(page, 'wellbeing');
-  await playSession(page, { onScreen: async (kind) => { if (kind === 'done') await shot(page, 'done-training'); } });
   await screenIs(page, 'done');
-  await expect(page.getByRole('heading', { name: 'Сессия завершена' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(/^Готово · \d+ минут[аы]?$/);
   await primary(page);
 
   /** The grid size of every Шульте table played; the bot finishes each one. */
@@ -661,24 +663,18 @@ test('screens: a training session with pause, wellbeing and done; schulte', asyn
   await begin(page);
   await expect(page.locator('.table-grid')).toHaveAttribute('data-task', 'schulte');
   await shot(page, 'table-schulte');
-  // The first Шульте session ends after its first summary, so exactly one 5×5 block is stored before the second (A-R4).
-  await playSession(page, { stopAt: 'summary', onScreen: recordGrid });
-  await endSession(page, 'exercises');
-
-  // The second session's first block is compared with the first one and gets the paper norm.
-  await startExercise(page, 'schulte');
-  await playSession(page, { stopAt: 'summary', onScreen: recordGrid });
-  const assessment = page.getByRole('list', { name: 'Оценка' }).getByRole('listitem');
-  await expect(assessment.filter({ hasText: 'Раньше в этом блоке: прошлый раз' })).toHaveCount(1);
-  await expect(assessment.filter({ hasText: NORM_HINTS.schulte5 })).toHaveCount(1);
-  await shot(page, 'summary-assessment');
-  // The rest of the session is played through to «Сессия завершена» (FW12). The bot is fast, so the level may pass 8
-  // and the grid grow to 6×6.
+  // A free Шульте at this scale is one table (§6.4): its result, then «Готово» back to «Упражнения».
   await playSession(page, { onScreen: recordGrid });
-  await screenIs(page, 'done');
-  await expect(page.getByRole('heading', { name: 'Сессия завершена' })).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Итог по модулям' }).getByRole('listitem')).toHaveText([/^Таблицы Шульте: блоков \d+, уровень /]);
-  await primary(page);
+  await screenIs(page, 'exercises');
+
+  // The second session's result compares with the first one's: «обычно» (§7.2).
+  await startExercise(page, 'schulte');
+  await playSession(page, { stopAt: 'result', onScreen: recordGrid });
+  const card = page.locator('[data-screen="result"]');
+  await expect(card).toContainText(/Таблица за \d+,\d\sс · обычно \d+,\d\sс/);
+  await shot(page, 'result-device-usual');
+  await playSession(page, { onScreen: recordGrid });
+  await screenIs(page, 'exercises');
 
   // «Прогресс» shows the largest finished grid.
   expect(grids[0]).toBe(5);
@@ -697,6 +693,41 @@ test('screens: a training session with pause, wellbeing and done; schulte', asyn
   await expectFitsWidth(page.getByRole('region', { name: 'Оценка по модулям' }), '«Оценка по модулям»');
   await expectFitsWidth(page.locator('html'), 'the page');
   await shot(page, 'progress-assessment', true);
+});
+
+test('screens: the result card names the errors of a part (U-R29)', async ({ page }) => {
+  // Scale 0.3: 5 minutes of «Простая реакция» at 15 signals are 3 parts of 5 signals (§6.4).
+  await openApp(page, '/?e2e=1&scale=0.3');
+  await startExercise(page, 'pzmr');
+  await playSession(page, { stopAt: 'instruction' });
+  // The first part pressed 40 ms after every signal: false starts. The others perfect.
+  await setPressDelay(page, 40);
+  await begin(page);
+  await expect(page.locator('[data-screen="rest"]')).toBeVisible({ timeout: 30_000 });
+  await cancelPendingPresses(page);
+  await setPressDelay(page, 280);
+  await playSession(page, { stopAt: 'result' });
+  const card = page.locator('[data-screen="result"]');
+  // «Подробнее» opens like a user opens it: folded, its rows are hidden.
+  const folded = card.locator('summary');
+  if ((await folded.count()) > 0) await folded.click();
+  const details = card.getByRole('list', { name: 'Подробнее' }).getByRole('listitem');
+  if ((await card.getAttribute('data-verdict')) === 'none' && (await details.count()) === 0) {
+    // Every part dropped frames (headless Chromium can): nothing counted, and the card says so (§7.7).
+    await expect(card).toContainText('Компьютер притормозил — результат мог получиться неточным и не засчитан.');
+  } else {
+    await expect(details.filter({ hasText: /^Раньше сигнала: [1-9]\d*$/ })).toHaveCount(1);
+    await expect(details.filter({ hasText: /^Верных нажатий: \d+ из \d+$/ })).toHaveCount(1);
+    await expect(card).toContainText(/\d+ раза? нажал раньше сигнала\. Дождись сигнала — потом нажимай\./);
+  }
+  await shot(page, 'result-device-errors');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await shot(page, 'result-device-errors-720');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // The last result of a free exercise: «Готово», back to «Упражнения» (§7.9).
+  await expect(card.locator('[data-action="primary"]')).toHaveAccessibleName('Готово (Enter)');
+  await primary(page);
+  await screenIs(page, 'exercises');
 });
 
 declare global {
@@ -853,30 +884,32 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await expect(first.locator('span')).toHaveText(/^\d+\sсигналов подряд$/);
   await shot(page, 'home-test-format-day');
 
-  // The run opens the session: its instruction (the long series a badge, §8.4), its block, its summary with the bests of
-  // the one earlier СЗМР run.
+  // The run opens the session: its instruction (the long series a badge, §8.4), its block, its result against the one
+  // earlier СЗМР run.
   await startCard(page);
   await playSession(page, { stopAt: 'instruction' });
   await expect(page.locator('[data-screen="instruction"]').getByRole('list', { name: 'Значки' })).toContainText(/^Длинная серия: /);
   await shot(page, 'instruction-test-format');
-  await playSession(page, { stopAt: 'summary' });
-  const summary = page.locator('[data-screen="summary"]');
-  await expect(summary.locator('h2')).toHaveText('Прогон в формате теста · СЗМР');
-  await expect(summary.getByRole('list', { name: 'Показатели' }).getByRole('listitem').first()).toContainText('(лучшее 400)');
-  await shot(page, 'summary-test-format');
+  await playSession(page, { stopAt: 'result' });
+  const result = page.locator('[data-screen="result"]');
+  await expect(result).toHaveAttribute('data-exercise', 'szmr');
+  await expect(result.locator('h2')).toHaveText('Длинная серия: реакция с выбором');
+  if ((await result.getAttribute('data-verdict')) !== 'none') await expect(result).toContainText(/\d+\sмс · обычно 400\sмс/);
+  await shot(page, 'result-long-run');
   await primary(page);
 
-  // The warm-up at L_saved − 1 = 13 (band 3): the form of the day against the usual one, the window on its floor.
-  await playSession(page, { stopAt: 'summary' });
-  await expect(summary.locator('h2')).toHaveText('ПЗМР');
-  const lines = summary.getByRole('list', { name: 'Показатели' });
-  await expect(lines).toContainText(/Форма дня: медиана \d+\sмс \(обычно \d+\) · разброс \d+\sмс \(обычно \d+\) — /);
-  await expect(lines).toContainText(/Окно ответа: \d+\sмс — твой минимум для этой нагрузки \(по уровню — 219\sмс\)\./);
-  await shot(page, 'summary-warmup');
+  // The warm-up at L_saved − 1 = 13 (band 3) has no result; the next exercise's names its form of the day against the
+  // usual one (§7.6): the history has warm-ups on five of the last 14 days on that band.
+  await playSession(page, { stopAt: 'result' });
+  await result.locator('summary').click();
+  const details = result.getByRole('list', { name: 'Подробнее' }).getByRole('listitem');
+  await expect(details.filter({ hasText: /^Разминка сегодня: \d+\sмс · обычно \d+\sмс$/ })).toHaveCount(1);
+  await expect(details.filter({ hasText: /^Ровность в разминке: \d+\sмс · обычно \d+\sмс$/ })).toHaveCount(1);
+  await shot(page, 'result-device-warmup');
   await endSession(page, 'home');
 
   // Free ПЗМР at L 13: far distractors and the jittered circle; one false start («рано»), then hits on the floor. At this
-  // scale it plays 3 parts (5 minutes × 0.3 at 15 signals, §6.4): the summary comes after the last one only.
+  // scale it plays 3 parts (5 minutes × 0.3 at 15 signals, §6.4): the result comes after the last one only.
   await startExercise(page, 'pzmr');
   await playSession(page, { stopAt: 'instruction' });
   await setPressDelay(page, 40);
@@ -1178,8 +1211,8 @@ test('screens: the rest between two parts, 1280×800 and 1280×720', async ({ pa
   await expect(page.locator('[data-screen="pause"] [data-action="primary"]')).toHaveText('Продолжить');
   await primary(page);
   await screenIs(page, 'rest');
-  // The second part is the last: no rest after it, the summary.
-  const screens = await playSession(page, { stopAt: 'summary' });
+  // The second part is the last: no rest after it, the result.
+  const screens = await playSession(page, { stopAt: 'result' });
   expect(screens.filter((k) => k === 'rest')).toEqual(['rest']);
   await endSession(page, 'exercises');
 });

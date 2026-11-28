@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { ModuleId } from '../../src/engine/types';
 import { chooseExportFile, exportedFile, openApp, playSession } from './bot';
-import { E2E_URL, expect, freshPage, goTo, primary, screenIs, startExercise, test } from './fixtures';
+import { E2E_URL, expect, freshPage, goTo, screenIs, startExercise, test } from './fixtures';
 
 /**
  * Restore from an export file in the web build (Task 14): the file a page saved with «Экспорт данных» is loaded
@@ -11,11 +11,10 @@ import { E2E_URL, expect, freshPage, goTo, primary, screenIs, startExercise, tes
 // Free trainings at scale 0.02 still take tens of seconds each.
 test.describe.configure({ timeout: 240_000 });
 
-/** Plays one free training of `module` to its end screen and goes back to «Упражнения», where it was started. */
+/** Plays one free training of `module` to its end: «Готово» on its result goes back to «Упражнения» (§7.9). */
 async function freeTraining(page: Page, module: ModuleId): Promise<void> {
   await startExercise(page, module);
   await playSession(page);
-  await primary(page);
   await screenIs(page, 'exercises');
 }
 

@@ -17,16 +17,17 @@ import {
   planDiagnostic,
   type DiagnosticResults,
 } from '../engine/diagnostic';
+import type { PartId } from '../engine/dayPlan';
 import { currentPhase, type PhaseInfo } from '../engine/phases';
 import { planFree, planTraining, type ModuleState, type Segment, type SessionPlan, type TestFormatId } from '../engine/planner';
 import type { TrialSpec } from '../engine/reaction/types';
 import { readinessOfLatest } from '../engine/readiness';
 import { createRng, deriveSeed } from '../engine/rng';
 import { sdTrimmed } from '../engine/stats';
-import { MODULE_IDS, type InputKey, type LayoutId, type ModuleId } from '../engine/types';
-import { describeMemoryChanges } from '../modules/describe';
+import { NBSP } from '../engine/text';
+import { MODULE_IDS, type BlockFlag, type InputKey, type LayoutId, type ModuleId } from '../engine/types';
 import { generateMemoryTrials, spanProtocolTrials, type MemoryTrial } from '../modules/memory/generate';
-import { CARD_AUDIO, CARD_LESSON, memoryInstruction, memoryParams, nextMemoryMode } from '../modules/memory/params';
+import { CARD_AUDIO, CARD_LESSON, memoryInstruction, memoryParams } from '../modules/memory/params';
 import { spanProtocolStops, type MemoryAnswer } from '../modules/memory/score';
 import { TRAINING_FAMILIES } from '../modules/numseries/families';
 import { diagnosticSeriesItems } from '../modules/numseries/generate';
@@ -46,31 +47,19 @@ import {
   playTimeline,
   type Respond,
 } from '../testing/sessionPlayers';
-import { assessBlock } from './assessment';
-import { appendBlock } from './blockHistory';
 import { diagnosticBlockSeed, trainingBlockSeed } from './blocks';
 import { SessionController, type DiscardOutcome, type SessionStartOptions } from './controller';
 import type { InstructionView } from './instructionView';
-import { restPart } from './resultModel';
-import {
-  AUDIO_NOT_PLAYED,
-  MEMORY_SPAN_INSTRUCTION,
-  rdoSpeedNote,
-  WARMUP_LEVEL_NOTE,
-  type BlockSummaryView,
-  type Step,
-  type StepOf,
-} from './steps';
+import { appendPast } from './pastBlocks';
+import { buildResultHistory, exerciseOutcome, restPart } from './resultModel';
+import { MEMORY_SPAN_INSTRUCTION, rdoSpeedNote, type LegacyCheckDone, type Step, type StepOf } from './steps';
 import { restLine } from './wording/rest';
+import { resultCard } from './wording/result';
 
-// The real functions, observed: a test can make one call throw (A-R19).
-vi.mock('./assessment', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./assessment')>();
-  return { ...actual, assessBlock: vi.fn(actual.assessBlock) };
-});
-vi.mock('./blockHistory', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./blockHistory')>();
-  return { ...actual, appendBlock: vi.fn(actual.appendBlock) };
+// The real function, observed: a test can make one call throw inside the commit (A-R19).
+vi.mock('./pastBlocks', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./pastBlocks')>();
+  return { ...actual, appendPast: vi.fn(actual.appendPast) };
 });
 
 const MIN = 60_000;
@@ -108,7 +97,7 @@ interface Harness {
 
 async function begin(
   plan: SessionPlan,
-  o: { repo?: Repository; clock?: Clock; layout?: LayoutId; scale?: number } = {},
+  o: { repo?: Repository; clock?: Clock; layout?: LayoutId; scale?: number; otherCard?: PartId | null } = {},
 ): Promise<Harness> {
   const repo = o.repo ?? new MemoryRepository();
   const clock = o.clock ?? new Clock();
@@ -125,6 +114,7 @@ async function begin(
     },
   };
   if (o.scale !== undefined) opts.scale = o.scale;
+  if (o.otherCard !== undefined) opts.otherCard = o.otherCard;
   const c = await SessionController.start(opts);
   return { c, repo, clock, sleeps };
 }
@@ -144,6 +134,10 @@ function label(s: Step): string {
     case 'reaction_block':
     case 'fatigue_prompt':
       return `${s.kind}:${s.module}`;
+    case 'result':
+      return `${s.kind}:${s.exercise}`;
+    case 'done':
+      return `${s.kind}:${s.view.kind}`;
     case 'table_block':
       return `${s.kind}:${s.module}:${s.task}`;
     default:
@@ -189,8 +183,8 @@ async function drive(h: Harness, o: DriveOptions = {}): Promise<string[]> {
       case 'lesson':
         h.c.ackLesson();
         break;
-      case 'summary':
-        await h.c.continueAfterSummary();
+      case 'result':
+        await h.c.continueAfterResult();
         break;
       case 'rest':
         await h.c.continueAfterRest();
@@ -217,33 +211,64 @@ async function toPart(h: Harness): Promise<void> {
 }
 
 /**
- * Past what follows a part as continueAfterSummary was in 0.3.0: the summary after a segment's last part, the rest
- * between parts (§7.8). What comes then: the next part, its instruction when the rule changed, the next segment.
+ * Past what follows a part: the result after a segment's last part (§7.1), the rest between parts (§7.8). What comes
+ * then: the next part, its instruction when the rule changed, the next segment.
  */
 async function afterPart(h: Harness): Promise<void> {
-  if (h.c.step.kind === 'summary') await h.c.continueAfterSummary();
+  if (h.c.step.kind === 'result') await h.c.continueAfterResult();
   else if (h.c.step.kind === 'rest') await h.c.continueAfterRest();
 }
 
-/** The summary of the part stored last (the summary step shows it only after a segment's last part). */
-function partView(h: Harness): BlockSummaryView {
-  const view = h.c.summaries.at(-1);
-  if (view === undefined) throw new Error(`no part stored yet; the step is ${h.c.step.kind}`);
-  return view;
+/** A part as stored: its row, its levels and flags, and what its summaryJson says. */
+interface Part {
+  row: BlockRow;
+  lBefore: number;
+  lAfter: number;
+  flags: BlockFlag[];
+  /** «Успешно»: the share of successes of a reaction part (summaryJson.score, Р4), the block score of the others. */
+  score: number;
+  summary: Record<string, unknown>;
 }
 
-/**
- * Plays the next reaction part (after its instruction or the rest) and returns its summary: the step after the last
- * part of the segment, the controller's `summaries` after any part.
- */
-async function playReaction(h: Harness, respond: Respond = perfectPlayer, dropped?: (idx: number) => boolean): Promise<{ view: BlockSummaryView }> {
+function partOf(row: BlockRow): Part {
+  const summary = JSON.parse(row.summaryJson) as Record<string, unknown>;
+  const share = summary['score'];
+  return { row, lBefore: row.lBefore, lAfter: row.lAfter, flags: row.flags, score: typeof share === 'number' ? share : row.score, summary };
+}
+
+/** The part stored last. */
+async function lastPart(h: Pick<Harness, 'repo'>): Promise<Part> {
+  const row = (await h.repo.listBlocks()).at(-1);
+  if (row === undefined) throw new Error('no part stored yet');
+  return partOf(row);
+}
+
+/** Plays the next reaction part (after its instruction or the rest) and returns it as stored. */
+async function playReaction(h: Harness, respond: Respond = perfectPlayer, dropped?: (idx: number) => boolean): Promise<Part> {
   await toPart(h);
   const block = expectStep(h.c, 'reaction_block');
-  const stored = h.c.summaries.length;
+  const stored = (await h.repo.listBlocks()).length;
   await h.c.submitReaction(playTimeline(block.specs, respond, dropped ? { dropped } : {}));
-  const view = h.c.summaries[stored];
-  if (view === undefined) throw new Error(`no summary of the part; the step is ${h.c.step.kind}`);
-  return { view };
+  const row = (await h.repo.listBlocks())[stored];
+  if (row === undefined) throw new Error(`the part was not stored; the step is ${h.c.step.kind}`);
+  return partOf(row);
+}
+
+/** The result on screen (§7.1), its no-break spaces as plain ones (the tests write plain spaces). */
+function resultView(h: Harness): StepOf<'result'>['view'] {
+  return JSON.parse(JSON.stringify(expectStep(h.c, 'result').view).replaceAll(NBSP, ' ')) as StepOf<'result'>['view'];
+}
+
+/** The end of a diagnostic on screen: its results as in 0.3.0 (until task U7). */
+function legacyOf(h: Pick<Harness, 'c'>): LegacyCheckDone {
+  const { view } = expectStep(h.c, 'done');
+  if (view.kind !== 'check') throw new Error(`expected the results of a diagnostic, got ${view.kind}`);
+  return view.legacy;
+}
+
+/** The rows of «Подробнее» of the result on screen, «label: value» (a row without a label: its value). */
+function detailLines(h: Harness): string[] {
+  return resultView(h).details.map((d) => (d.label === '' ? d.value : `${d.label}: ${d.value}`));
 }
 
 function stateWith(module: ModuleId, over: Partial<ModuleState>): ModuleState {
@@ -313,7 +338,7 @@ describe('SessionController — flow', () => {
       const goColors = new Set(block.specs.flatMap((t) => (t.expected.kind === 'press' && t.stimulus.kind === 'shape' ? [t.stimulus.color] : [])));
       expect([...goColors]).toEqual([i === 0 ? 'red' : 'green']);
       await h.c.submitReaction(playTimeline(block.specs, perfectPlayer));
-      scores.push(partView(h).score);
+      scores.push((await lastPart(h)).score);
       h.clock.advance(1);
       await afterPart(h);
     }
@@ -327,19 +352,7 @@ describe('SessionController — flow', () => {
     expect(swapped).toEqual([false, true]);
   });
 
-  it('the changes of a swapped Go/No-Go block name the swapped colours (T-R41)', async () => {
-    let seed = 1;
-    while (!isSwappedSegment(seed, 0)) seed++;
-    const yesterday = new Date(new Date(T0).getTime() - DAY).toISOString();
-    const repo = await calibratedRepo(stateWith('gonogo', { lSaved: 16, lastTrainedAt: yesterday }));
-    const h = await begin({ kind: 'free', seed, segments: [segment('gonogo', 1)] }, { repo });
-    const { view } = await playReaction(h);
-    // The start drop takes the segment to 15; a perfect block crosses 16, where the no-go becomes the square.
-    expect([view.lBefore < 16, view.lAfter >= 16]).toEqual([true, true]);
-    expect(view.changes).toContainEqual({ label: 'Нагрузка', from: 'no-go 15 %, интервал 0,3–1 с', to: 'no-go — зелёный квадрат, интервал 0,3–1 с' });
-  });
-
-  it('walks a full training plan to done: each exercise plays its parts, one screen between two parts, the summary after the last', async () => {
+  it('walks a full training plan to done: each exercise plays its parts, one screen between two parts, one result after the last', async () => {
     const repo = new MemoryRepository();
     const plan = firstDayPlan(await repo.getModuleStates(), T0, 42);
     const h = await begin(plan, { repo });
@@ -351,39 +364,44 @@ describe('SessionController — flow', () => {
     // the short one (3 minutes, 2 parts); no number series.
     expect(seen).toEqual([
       'instruction:pzmr',
+      // The warm-up has no result: the rule of the next exercise follows its last part (§7.2, §11.4).
       ...parts('reaction_block:pzmr', 3),
-      'summary',
       'instruction:szmr',
       // СЗМР gets a third colour at level 8 and a fourth key at 12: a changed rule instead of the rest (§8.4).
       ...parts('reaction_block:szmr', 7, [5, 7]),
-      'summary',
+      'result:szmr',
       'instruction:gonogo',
       ...parts('reaction_block:gonogo', 7),
-      'summary',
+      'result:gonogo',
       // Each memory part plays another mode, so each has its own instruction.
       'instruction:memory',
       'memory_block',
       'instruction:memory',
       'memory_block',
-      'summary',
+      'result:memory',
       'wellbeing',
-      'done',
+      'done:card',
     ]);
     const [session] = await repo.listSessions();
     expect(session).toMatchObject({ id: h.c.sessionId, kind: 'training', phase: 'base', appVersion: '0.1.0-test', startedAt: new Date(T0).toISOString() });
     expect(session?.endedAt).toBe(h.clock.now().toISOString());
     const modules = (await repo.listBlocks()).map((b) => b.module);
     expect(modules).toEqual([...Array<string>(3).fill('pzmr'), ...Array<string>(7).fill('szmr'), ...Array<string>(7).fill('gonogo'), 'memory', 'memory']);
-    // The summaries of every part, for «Сессия завершена» (until task U4b1).
-    expect(h.c.summaries.map((v) => v.module)).toEqual(modules);
-    expect(expectStep(h.c, 'done')).toEqual({
-      kind: 'done',
-      sessionId: h.c.sessionId,
-      diagnostic: null,
-      seriesTotal: null,
-      indexDeferred: false,
-      comparison: null,
-      layout: 'keyboard',
+    // The end of the card «Реакция и внимание» (§7.9): the warm-up first, then one row per result; nothing to compare
+    // with on the first day.
+    const done = expectStep(h.c, 'done');
+    expect(done.sessionId).toBe(h.c.sessionId);
+    if (done.view.kind !== 'card') throw new Error(`expected the end of the card, got ${done.view.kind}`);
+    expect(done.view.view).toMatchObject({
+      who: 'Реакция и внимание · 14 октября',
+      world: 'device',
+      rows: [
+        { name: 'Разминка', verdict: 'Первый результат' },
+        { name: 'Реакция с выбором', verdict: 'Первый результат' },
+        { name: 'Нажать или удержаться', verdict: 'Первый результат' },
+        { name: 'Память', verdict: 'Первый результат' },
+      ],
+      otherCardLine: null,
     });
   });
 
@@ -399,7 +417,7 @@ describe('SessionController — flow', () => {
     expect((await diagnostic.repo.listSessions())[0]).toMatchObject({ kind: 'diagnostic', phase: 'none' });
   });
 
-  it('free session ends with done, no wellbeing', async () => {
+  it('free session ends with its result, then done without an end screen; no wellbeing', async () => {
     const h = await begin(planFree('rdo', 3));
     const seen = await drive(h, { blockMs: 100_000 });
     // Each part of «Поймай момент» plays another speed, a condition, not a rule (§8.4, U-R26): one rule, then 7 rests.
@@ -407,8 +425,8 @@ describe('SessionController — flow', () => {
       'instruction:rdo',
       'reaction_block:rdo',
       ...Array.from({ length: 7 }, (_, i) => [`rest:${String(i + 2)}/8`, 'reaction_block:rdo']).flat(),
-      'summary',
-      'done',
+      'result:rdo',
+      'done:none',
     ]);
     expect((await h.repo.listSessions())[0]?.endedAt).not.toBeNull();
     expect(await h.repo.listWellbeing()).toEqual([]);
@@ -430,9 +448,9 @@ describe('SessionController — flow', () => {
       ['pzmr', 2, 3],
       ['pzmr', 3, 3],
     ]);
-    // After the last part no rest: the summary, then the next exercise. A budget too short for a part still plays one.
-    expectStep(h.c, 'summary');
-    await h.c.continueAfterSummary();
+    // After the last part no rest: the result, then the next exercise. A budget too short for a part still plays one.
+    expect(expectStep(h.c, 'result')).toMatchObject({ exercise: 'pzmr', last: false });
+    await h.c.continueAfterResult();
     expect(expectStep(h.c, 'instruction').view).toMatchObject({ exercise: 'rdo', partLabel: null, partsLine: '1 часть, около 1 минуты' });
     expect((await h.repo.listBlocks()).map((b) => b.module)).toEqual(['pzmr', 'pzmr', 'pzmr']);
   });
@@ -443,7 +461,7 @@ describe('SessionController — flow', () => {
     expect(expectStep(h.c, 'instruction').view.partsLine).toBe('2 части, около 5 минут');
     h.c.ackInstruction();
     expect(expectStep(h.c, 'reaction_block').specs).toHaveLength(6);
-    expect(await drive(h)).toEqual(['reaction_block:szmr', 'rest:2/2', 'reaction_block:szmr', 'summary', 'done']);
+    expect(await drive(h)).toEqual(['reaction_block:szmr', 'rest:2/2', 'reaction_block:szmr', 'result:szmr', 'done:none']);
     const tiny = await begin(planFree('szmr', 2), { scale: 0.02 });
     expect(expectStep(tiny.c, 'instruction').view.partsLine).toBe('1 часть, около 5 минут');
   });
@@ -488,12 +506,12 @@ describe('SessionController — flow', () => {
     expect(expectStep(h.c, 'rest')).toMatchObject({ part: 3, of: 3 });
     await toPart(h);
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    expectStep(h.c, 'summary');
     const rows = await h.repo.listBlocks();
     expect(rows.map((b) => b.flags.includes('discarded'))).toEqual([false, true, false]);
     expect(h.c.discards.map((d) => d.reason)).toEqual(['user', 'focus_lost', 'error']);
-    // The part counted as 0 has no summary; the other two have.
-    expect(h.c.summaries).toHaveLength(2);
+    // The result counts the three parts: the one counted as failed is in it with its flag (§7.7, flag 3).
+    expect(resultView(h).flag).toBe('Одна часть была прервана и считается неудачной.');
+    expect(detailLines(h)).not.toContain('Сыграно частей: 3 из 3');
   });
 
   it('a diagnostic replay because of the timing takes no number either (I1)', async () => {
@@ -506,8 +524,8 @@ describe('SessionController — flow', () => {
     expectStep(dg.c, 'notice');
     dg.c.ackNotice();
     await dg.c.submitReaction(playTimeline(expectStep(dg.c, 'reaction_block').specs, perfectPlayer));
-    // One part of one: the summary, then the end.
-    expectStep(dg.c, 'summary');
+    // One part of one, and a diagnostic shows no result (§7.10): the end with its 0.3.0 table.
+    expect(expectStep(dg.c, 'done').view.kind).toBe('check');
     expect(await dg.repo.listBlocks()).toHaveLength(1);
   });
 
@@ -524,8 +542,8 @@ describe('SessionController — flow', () => {
       'table_block:gorbov:red_down',
       'instruction:gorbov',
       'table_block:gorbov:alternate',
-      'summary',
-      'done',
+      'result:gorbov',
+      'done:none',
     ]);
     const again = await begin(planFree('gorbov', 4));
     for (let i = 0; i < 3; i++) {
@@ -559,7 +577,8 @@ describe('SessionController — flow', () => {
       'table_block:schulte:schulte',
     ]);
     expect(trained.filter((s) => s.startsWith('rest'))).toEqual([]);
-    expect(trained.slice(-2)).toEqual(['wellbeing', 'done']);
+    expect(trained.filter((s) => s.startsWith('result'))).toEqual(['result:gorbov', 'result:schulte']);
+    expect(trained.slice(-2)).toEqual(['wellbeing', 'done:card']);
     // Free number series: one block.
     const series = await drive(await begin(planFree('numseries', 1)), { blockMs: 1 });
     expect(series.filter((s) => s === 'numseries_block')).toHaveLength(1);
@@ -637,7 +656,7 @@ describe('SessionController — flow', () => {
     expect(expectStep(h.c, 'reaction_block').L).toBe(7);
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
     // The segment's first block: g = 2 (F6).
-    expect(partView(h).lAfter).toBe(9);
+    expect((await lastPart(h)).lAfter).toBe(9);
     // The segment's key mapping for three colours on two keys, from the segment's seed (F9): no rest, the rule instead.
     expect(expectStep(h.c, 'instruction').view).toMatchObject({
       rule: szmr.instruction('keyboard', szmrSegment(9, 1)),
@@ -670,9 +689,9 @@ describe('SessionController — flow', () => {
     const h = await begin(planFree('pzmr', 1));
     await expect(h.c.submitReaction({ onsets: [], droppedOnset: [], presses: [] })).rejects.toThrow(/instruction/);
     expect(() => {
-      h.c.continueAfterSummary().catch(() => undefined);
+      h.c.continueAfterResult().catch(() => undefined);
     }).not.toThrow();
-    await expect(h.c.continueAfterSummary()).rejects.toThrow();
+    await expect(h.c.continueAfterResult()).rejects.toThrow(/expected step result/);
     h.c.ackInstruction();
     expect(() => {
       h.c.ackInstruction();
@@ -699,43 +718,25 @@ describe('SessionController — levels and persistence', () => {
   it('level rises for perfect player and is saved', async () => {
     const h = await begin(planFree('pzmr', 1));
     const first = await playReaction(h);
-    expect(first.view.lBefore).toBe(0);
-    expect(first.view.lAfter).toBeGreaterThan(first.view.lBefore);
+    expect(first.lBefore).toBe(0);
+    expect(first.lAfter).toBeGreaterThan(first.lBefore);
     let st = (await h.repo.getModuleStates()).pzmr;
-    expect(st).toMatchObject({ lifetimeBlocks: 1, lSaved: first.view.lAfter, lastTrainedAt: new Date(T0).toISOString() });
+    expect(st).toMatchObject({ lifetimeBlocks: 1, lSaved: first.lAfter, lastTrainedAt: new Date(T0).toISOString() });
 
     await afterPart(h);
     const second = await playReaction(h);
-    expect(second.view.lBefore).toBe(first.view.lAfter);
-    expect(second.view.lAfter).toBeGreaterThan(second.view.lBefore);
+    expect(second.lBefore).toBe(first.lAfter);
+    expect(second.lAfter).toBeGreaterThan(second.lBefore);
     st = (await h.repo.getModuleStates()).pzmr;
-    expect(st).toMatchObject({ lifetimeBlocks: 2, lSaved: second.view.lAfter, sessionEndLevels: [second.view.lAfter] });
+    expect(st).toMatchObject({ lifetimeBlocks: 2, lSaved: second.lAfter, sessionEndLevels: [second.lAfter] });
   });
 
-  it('summary view of a perfect first block', async () => {
+  it('a perfect first block as stored: its levels, calibration and numbers', async () => {
     const h = await begin(planFree('pzmr', 1));
-    const { view } = await playReaction(h);
-    expect(view).toEqual({
-      module: 'pzmr',
-      title: 'ПЗМР',
-      lBefore: 0,
-      lAfter: 2,
-      changes: [{ label: 'Окно ответа', from: '1000 мс', to: '727 мс' }],
-      score: 1,
-      lines: ['Ошибок нет.', 'Медиана: 300 мс', 'Среднее: 300 мс', 'Разброс (SD): 0 мс', 'Стабильность (CV): 0,00', 'Пропуски: 0'],
-      flags: ['calibration'],
-      showLevel: true,
-      levelNote: null,
-      assessment: {
-        step: 'Ступень 1 из 5+ — начальная (уровень 2; формат теста — 8)',
-        goal: 'До ступени 2 «на подходе к формату теста»: уровень 4 (+2). Там: окно ответа: 727 → 542 мс',
-        norms: [
-          'Норма (ориентир), среднее: 300 мс — низкий; ниже среднего — до 277 мс. Мальцев 2026, юноши 18–21; норма для аппаратной кнопки + 30 мс на клавиатуру',
-          'Норма (ориентир), разброс (SD): 0 мс — высокий. Мальцев 2026, юноши 18–21, аппаратная кнопка',
-        ],
-        history: 'Первый такой блок — будет с чем сравнивать',
-      },
-    });
+    const part = await playReaction(h);
+    expect(part).toMatchObject({ lBefore: 0, lAfter: 2, score: 1, flags: ['calibration'] });
+    expect(part.summary).toMatchObject({ n: 15, score: 1, penalizedScore: 1, medianRt: 300, meanRt: 300, sdRt: 0 });
+    expect(part.summary['stability']).toMatchObject({ cvAll: 0, held: false });
   });
 
   it('the staircase runs on the penalised score; «Успешно» keeps the share of successes', async () => {
@@ -753,7 +754,7 @@ describe('SessionController — levels and persistence', () => {
       return idx <= 2 ? { ...r, key: otherKey(r.key) } : r;
     };
     await h.c.submitReaction(playTimeline(block.specs, respond));
-    const view = partView(h);
+    const view = await lastPart(h);
     const row = (await repo.listBlocks()).at(-1);
     const summary = JSON.parse(row?.summaryJson ?? '{}') as {
       counts: unknown;
@@ -771,7 +772,6 @@ describe('SessionController — levels and persistence', () => {
     // The share 0.85 would have raised the level; s 0.65 takes 0.75 off it.
     expect(view.lAfter).toBe(view.lBefore - 0.75);
     expect(view.score).toBe(0.85);
-    expect(view.lines[0]).toBe('Ошибки: неверная клавиша — 2, фальстарты — 1. Штраф −4 из 20, балл 0,65.');
   });
 
   it('the g = 2 rule and fatigue use the penalised score', async () => {
@@ -786,35 +786,32 @@ describe('SessionController — levels and persistence', () => {
       };
     // 19 hits and 1 false start: the share 0.95 would give the next block g = 2; s 0.85 does not.
     const first = await playReaction(h, player(1, 300));
-    expect(first.view.score).toBe(0.95);
-    expect(first.view.lines[0]).toBe('Ошибки: неверная клавиша — 0, фальстарты — 1. Штраф −2 из 20, балл 0,85.');
+    expect(first.score).toBe(0.95);
+    expect(first.row.score).toBeCloseTo(0.85, 12);
     // The first block of the segment: g = 1 on the penalised s 0.85 (below 0.9), although the share is 0.95.
-    expect(first.view.lAfter - first.view.lBefore).toBe(0.25);
+    expect(first.lAfter - first.lBefore).toBe(0.25);
     await afterPart(h);
     const second = await playReaction(h, player(0, 300));
-    expect(second.view.lBefore).toBe(first.view.lAfter);
-    expect(second.view.lAfter - second.view.lBefore).toBe(1);
+    expect(second.lBefore).toBe(first.lAfter);
+    expect(second.lAfter - second.lBefore).toBe(1);
     // Then 2 blocks at 400 ms with 2 false starts each: share 0.9, s 0.7. Against the first two blocks s fell by
     // 0.925 − 0.7 = 0.225 ≥ 0.15 (the share only by 0.975 − 0.9 = 0.075), and the median RT rose by a third: fatigue.
     await afterPart(h);
     await playReaction(h, player(2, 400));
     await afterPart(h);
     const fourth = await playReaction(h, player(2, 400));
-    expect(fourth.view.score).toBe(0.9);
+    expect(fourth.score).toBe(0.9);
     await afterPart(h);
     expect(h.c.step).toEqual({ kind: 'fatigue_prompt', module: 'szmr' });
   });
 
-  it('stroop block stores conditions and shows the interference line', async () => {
+  it('stroop block stores its conditions (the result card names them, §7.6)', async () => {
     const h = await begin(planFree('stroop', 4));
     const slowerOnIncongruent: Respond = (spec, idx) => {
       const r = perfectPlayer(spec, idx);
       return r !== null && spec.cond === 'incongruent' ? { ...r, rtMs: r.rtMs + 80 } : r;
     };
-    const { view } = await playReaction(h, slowerOnIncongruent);
-    expect(view.title).toBe('Струп');
-    expect(view.lines[0]).toBe('Ошибок нет.');
-    expect(view.lines.slice(-3)).toEqual(['Цвет совпадает со словом: 300 мс', 'Не совпадает: 380 мс', 'Интерференция: +80 мс']);
+    await playReaction(h, slowerOnIncongruent);
     const [row] = await h.repo.listBlocks();
     const summary = JSON.parse(row?.summaryJson ?? '{}') as { conditions?: unknown; frameMs?: unknown };
     expect(summary.conditions).toEqual({
@@ -829,16 +826,13 @@ describe('SessionController — levels and persistence', () => {
     ]);
   });
 
-  it('taskswitch block shows the switch cost', async () => {
+  it('taskswitch block stores its conditions', async () => {
     const h = await begin(planFree('taskswitch', 4));
     const slowerOnSwitch: Respond = (spec, idx) => {
       const r = perfectPlayer(spec, idx);
       return r !== null && spec.cond === 'switch' ? { ...r, rtMs: r.rtMs + 150 } : r;
     };
-    const { view } = await playReaction(h, slowerOnSwitch);
-    expect(view.title).toBe('Переключение правил');
-    expect(view.lines[0]).toBe('Ошибок нет.');
-    expect(view.lines.slice(-3)).toEqual(['Правило повторяется: 300 мс', 'Правило сменилось: 450 мс', 'Цена переключения: +150 мс']);
+    await playReaction(h, slowerOnSwitch);
     const [row] = await h.repo.listBlocks();
     // L = 0: 20 trials, the first without a condition, round(0.2 · 19) = 4 switches.
     expect((JSON.parse(row?.summaryJson ?? '{}') as { conditions?: unknown }).conditions).toEqual({
@@ -851,17 +845,13 @@ describe('SessionController — levels and persistence', () => {
     expect(first).not.toHaveProperty('cond');
   });
 
-  it('pomeh block shows quiet and noisy medians', async () => {
+  it('pomeh block stores its quiet and noisy medians', async () => {
     const h = await begin(planFree('pomeh', 4));
     const slowerOnNoisy: Respond = (spec, idx) => {
       const r = perfectPlayer(spec, idx);
       return r !== null && spec.cond === 'noisy' ? { ...r, rtMs: r.rtMs + 35 } : r;
     };
-    const { view } = await playReaction(h, slowerOnNoisy);
-    expect(view.title).toBe('Помехоустойчивость');
-    expect(view.lines[0]).toBe('Ошибок нет.');
-    expect(view.lines.slice(-3)).toEqual(['Без помех: 300 мс', 'С помехами: 335 мс', 'Разница: +35 мс']);
-    expect(view.lines).not.toContain(AUDIO_NOT_PLAYED);
+    await playReaction(h, slowerOnNoisy);
     const [row] = await h.repo.listBlocks();
     const summary = JSON.parse(row?.summaryJson ?? '{}') as { conditions?: Record<string, { n: number }> };
     expect(summary.conditions).toMatchObject({ quiet: { errors: 0, medianRt: 300 }, noisy: { errors: 0, medianRt: 335 } });
@@ -869,7 +859,7 @@ describe('SessionController — levels and persistence', () => {
     expect(summary).not.toHaveProperty('audioPlayed');
   });
 
-  it('a block with sound that did not play says so', async () => {
+  it('a block with sound that did not play stores it (the result card says so, flag 9 §7.7)', async () => {
     const repo = new MemoryRepository();
     await repo.saveModuleState(stateWith('pomeh', { lSaved: 19, lastTrainedAt: T0, lifetimeBlocks: 10 }));
     const h = await begin(planFree('pomeh', 4), { repo });
@@ -877,8 +867,7 @@ describe('SessionController — levels and persistence', () => {
     const block = expectStep(h.c, 'reaction_block');
     expect(block).toMatchObject({ L: 18, layers: { audio: { layers: ['hum', 'beeps'], gain: 0.6 }, gate: 'noisy' } });
     await h.c.submitReaction({ ...playTimeline(block.specs, perfectPlayer), audioPlayed: false });
-    const view = partView(h);
-    expect(view.lines.at(-1)).toBe(AUDIO_NOT_PLAYED);
+    const view = await lastPart(h);
     // The level follows the visible task as usual.
     expect(view.score).toBe(1);
     expect(view.lAfter).toBeGreaterThan(view.lBefore);
@@ -889,31 +878,26 @@ describe('SessionController — levels and persistence', () => {
     if (h.c.step.kind === 'instruction') h.c.ackInstruction();
     const next = expectStep(h.c, 'reaction_block');
     await h.c.submitReaction({ ...playTimeline(next.specs, perfectPlayer), audioPlayed: true });
-    expect(partView(h).lines).not.toContain(AUDIO_NOT_PLAYED);
     expect(JSON.parse((await h.repo.listBlocks())[1]?.summaryJson ?? '{}')).toHaveProperty('audioPlayed', true);
   });
 
-  it('reaction blocks without conditions store an empty conditions object and no condition lines', async () => {
+  it('reaction blocks without conditions store an empty conditions object', async () => {
     const h = await begin(planFree('pzmr', 1));
-    const { view } = await playReaction(h);
-    expect(view.lines.some((l) => l.startsWith('Интерференция'))).toBe(false);
+    await playReaction(h);
     const [row] = await h.repo.listBlocks();
     expect((JSON.parse(row?.summaryJson ?? '{}') as { conditions?: unknown }).conditions).toEqual({});
   });
 
-  it('the CV cap lifts the level by 0.5 and says so after the errors line', async () => {
+  it('the CV cap lifts the level by 0.5 and the stored summary says why', async () => {
     // A first block ever (calibration, g = 2): s = 1 would give +2. Answers alternate 250 and 450 ms: CV_all 0.293.
     const h = await begin(planFree('szmr', 1));
-    const { view } = await playReaction(h, (spec, idx) => {
+    const view = await playReaction(h, (spec, idx) => {
       const r = perfectPlayer(spec, idx);
       return r === null ? null : { ...r, rtMs: idx % 2 === 0 ? 250 : 450 };
     });
     expect(view.score).toBe(1);
     expect(view.lBefore).toBe(0);
     expect(view.lAfter).toBe(0.5);
-    expect(view.lines[0]).toBe('Ошибок нет.');
-    expect(view.lines[1]).toBe('Уровень повышен только на 0,5: разброс 29,3 % при пороге 22 %.');
-    expect(view.lines).toContain('Стабильность (CV): 0,29');
     const { stability } = storedSummary(await h.repo.listBlocks());
     expect(stability).toEqual({ cvAll: expect.closeTo(0.29314, 5) as number, lapses: 0, lapseLimit: 2, cvMax: 0.22, held: true, cap: 0.5 });
   });
@@ -922,17 +906,15 @@ describe('SessionController — levels and persistence', () => {
     const repo = await calibratedRepo(stateWith('szmr', { lSaved: 4, lastTrainedAt: T0, lifetimeBlocks: 3 }));
     const h = await begin(planFree('szmr', 1), { repo });
     // 17 answers at 300 ms and 3 misses: s 0.85 would give +0.25; 3 lapses reach the limit of 2 and hold it.
-    const { view } = await playReaction(h, (spec, idx) => (idx < 3 ? null : perfectPlayer(spec, idx)));
+    const view = await playReaction(h, (spec, idx) => (idx < 3 ? null : perfectPlayer(spec, idx)));
     expect(view.score).toBe(0.85);
     expect(view.lAfter).toBe(view.lBefore);
-    expect(view.lines[1]).toBe('Уровень не повышен: провалов 3 (пропуск или ответ дольше 1,5 медианы), допускается 1.');
     expect(storedSummary(await repo.listBlocks()).stability).toEqual({ cvAll: 0, lapses: 3, lapseLimit: 2, cvMax: 0.22, held: true, cap: 0 });
   });
 
-  it('no stability line when the rule did not lower the step', async () => {
+  it('the rule holds nothing when it did not lower the step', async () => {
     const repo = await calibratedRepo(stateWith('szmr', { lSaved: 4, lastTrainedAt: T0, lifetimeBlocks: 3 }));
     const h = await begin(planFree('szmr', 1), { repo });
-    const hasLine = (v: BlockSummaryView): boolean => v.lines.some((l) => l.startsWith('Уровень '));
     /** Answers alternate 250 and 450 ms (CV_all 0.29); `wrong` trials get the other key, `missed` ones none. */
     const uneven =
       (wrong: (idx: number) => boolean, missed: (idx: number) => boolean): Respond =>
@@ -947,8 +929,7 @@ describe('SessionController — levels and persistence', () => {
       h,
       uneven(() => false, (idx) => idx % 5 === 0),
     );
-    expect(weak.view.score).toBe(0.8);
-    expect(hasLine(weak.view)).toBe(false);
+    expect(weak.score).toBe(0.8);
     expect(storedSummary(await repo.listBlocks()).stability).toMatchObject({ lapses: 4, held: false, cap: null });
     // s 0.9 (one wrong key) gives +0.5: the CV cap fires but lowers nothing.
     await afterPart(h);
@@ -956,18 +937,16 @@ describe('SessionController — levels and persistence', () => {
       h,
       uneven((idx) => idx === 0, () => false),
     );
-    expect(capped.view.lAfter - capped.view.lBefore).toBe(0.5);
-    expect(hasLine(capped.view)).toBe(false);
+    expect(capped.lAfter - capped.lBefore).toBe(0.5);
     expect(storedSummary(await repo.listBlocks()).stability).toMatchObject({ lapses: 0, held: false, cap: 0.5 });
     // s 1, every answer at 300 ms: the rule does not fire.
     await afterPart(h);
     const steady = await playReaction(h);
-    expect(steady.view.lAfter - steady.view.lBefore).toBe(1);
-    expect(hasLine(steady.view)).toBe(false);
+    expect(steady.lAfter - steady.lBefore).toBe(1);
     expect(storedSummary(await repo.listBlocks()).stability).toMatchObject({ cvAll: 0, held: false, cap: null });
   });
 
-  it('a late answer enters CV_all: the CV line shows it and the rule uses it (Р6)', async () => {
+  it('a late answer enters CV_all: the rule uses it (Р6)', async () => {
     const repo = await calibratedRepo(stateWith('szmr', { lSaved: 4, lastTrainedAt: T0, lifetimeBlocks: 3 }));
     const h = await begin(planFree('szmr', 1), { repo });
     h.c.ackInstruction();
@@ -979,11 +958,10 @@ describe('SessionController — levels and persistence', () => {
     const lateTs = (tl.onsets[5] as number) + late.windowMs + 300;
     expect(lateTs).toBeLessThan(tl.onsets[6] as number);
     await h.c.submitReaction({ ...tl, presses: [...tl.presses, { key: late.expected.key, ts: lateTs }] });
-    const view = partView(h);
+    const view = await lastPart(h);
     const stored = storedSummary(await repo.listBlocks());
     expect(stored.cvRt).toBe(0);
     expect(stored.stability.cvAll).toBeGreaterThan(0.22);
-    expect(view.lines).toContain(`Стабильность (CV): ${stored.stability.cvAll.toFixed(2).replace('.', ',')}`);
     // s 0.95 (+0.75) capped at +0.5 by the spread of that one slow answer; it is 1 lapse, below the limit of 2.
     expect(stored.stability).toMatchObject({ lapses: 1, held: true, cap: 0.5 });
     expect(view.lAfter - view.lBefore).toBe(0.5);
@@ -1024,7 +1002,7 @@ describe('SessionController — levels and persistence', () => {
   it('the first block of a segment gets g = 2 at s ≥ 0.9', async () => {
     const repo = await calibratedRepo(stateWith('pzmr', { lSaved: 6, lastTrainedAt: T0, lifetimeBlocks: 3 }));
     const h = await begin(planFree('pzmr', 1), { repo });
-    const { view } = await playReaction(h);
+    const view = await playReaction(h);
     expect(view).toMatchObject({ lBefore: 5, lAfter: 7, flags: [] });
   });
 
@@ -1033,7 +1011,7 @@ describe('SessionController — levels and persistence', () => {
     const h = await begin({ kind: 'free', seed: 3, segments: [segment('pzmr', 1), segment('rdo', 1), segment('pzmr', 1)] }, { repo });
     // One miss: s 14/15 is below 0.95, so the previous-score rule gives the later block nothing.
     const first = await playReaction(h, (spec, idx) => (idx === 0 ? null : perfectPlayer(spec, idx)));
-    expect(first.view.lBefore).toBe(5);
+    expect(first.lBefore).toBe(5);
     h.clock.advance(1);
     await afterPart(h);
     await playReaction(h);
@@ -1041,8 +1019,8 @@ describe('SessionController — levels and persistence', () => {
     await afterPart(h);
     // The module comes back at its level in the session, without a drop: s 1.0 gets g = 1.
     const again = await playReaction(h);
-    expect(again.view.lBefore).toBe(first.view.lAfter);
-    expect(again.view.lAfter - again.view.lBefore).toBe(1);
+    expect(again.lBefore).toBe(first.lAfter);
+    expect(again.lAfter - again.lBefore).toBe(1);
   });
 
   it('calibration covers the first 3 blocks of a module ever', async () => {
@@ -1050,7 +1028,7 @@ describe('SessionController — levels and persistence', () => {
     const h = await begin(planFree('pzmr', 1), { repo });
     const flags: string[][] = [];
     for (let i = 0; i < 3; i++) {
-      flags.push((await playReaction(h)).view.flags);
+      flags.push((await playReaction(h)).flags);
       await afterPart(h);
     }
     expect(flags).toEqual([['calibration'], ['calibration'], []]);
@@ -1136,7 +1114,7 @@ describe('SessionController — levels and persistence', () => {
     expect(h.c.discards).toEqual([{ module: 'szmr', reason: 'focus_lost' }]);
     // The replacement counts as the same block: its result moves the level once.
     await h.c.submitReaction(playTimeline(after.specs, perfectPlayer));
-    expect(partView(h).lBefore).toBe(before.L);
+    expect((await lastPart(h)).lBefore).toBe(before.L);
     expect(await h.repo.listBlocks()).toHaveLength(2);
   });
 
@@ -1163,9 +1141,9 @@ describe('SessionController — levels and persistence', () => {
     const repo = await calibratedRepo(state);
     const h = await begin(planFree('pzmr', 1), { repo });
     const unreliable = await playReaction(h, perfectPlayer, (idx) => idx < 2); // 2 of 15 onsets dropped > 5 %
-    expect(unreliable.view.flags).toEqual(['timing_unreliable']);
-    expect(unreliable.view.lBefore).toBe(9);
-    expect(unreliable.view.lAfter).toBe(9);
+    expect(unreliable.flags).toEqual(['timing_unreliable']);
+    expect(unreliable.lBefore).toBe(9);
+    expect(unreliable.lAfter).toBe(9);
     // Module state is re-derived from history: the block counts, but gives no session-end level.
     expect((await h.repo.getModuleStates()).pzmr).toMatchObject({ lifetimeBlocks: 4, sessionEndLevels: [10], lSaved: 10 });
 
@@ -1173,12 +1151,12 @@ describe('SessionController — levels and persistence', () => {
     // segment's first-block boost (T-R35): the next block, s 14/15 ≥ 0.9, gets g = 2 as the first one.
     await afterPart(h);
     const next = await playReaction(h, (spec, idx) => (idx === 0 ? null : perfectPlayer(spec, idx)));
-    expect(next.view.score).toBeCloseTo(14 / 15, 12);
-    expect(next.view.lAfter).toBeCloseTo(9 + (2 * (14 / 15 - 0.8)) / 0.2, 9);
+    expect(next.score).toBeCloseTo(14 / 15, 12);
+    expect(next.lAfter).toBeCloseTo(9 + (2 * (14 / 15 - 0.8)) / 0.2, 9);
     // That block was stored: the one after it is not the first any more (s 14/15 again, g = 1).
     await afterPart(h);
     const third = await playReaction(h, (spec, idx) => (idx === 0 ? null : perfectPlayer(spec, idx)));
-    expect(third.view.lAfter - third.view.lBefore).toBeCloseTo((14 / 15 - 0.8) / 0.2, 9);
+    expect(third.lAfter - third.lBefore).toBeCloseTo((14 / 15 - 0.8) / 0.2, 9);
   });
 
   it('state writes never read the whole block history (R26); it is read once at session start (О11)', async () => {
@@ -1252,7 +1230,7 @@ describe('SessionController — levels and persistence', () => {
     h.clock.advance(1);
     await afterPart(h);
     h.c.ackInstruction();
-    expect(expectStep(h.c, 'reaction_block').L).toBe(first.view.lAfter);
+    expect(expectStep(h.c, 'reaction_block').L).toBe(first.lAfter);
   });
 });
 
@@ -1261,76 +1239,98 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
   const warmup = (minutes: number): Segment => ({ module: 'pzmr', budgetMs: minutes * MIN, purpose: 'warmup' });
   const training = (...segments: Segment[]): SessionPlan => ({ kind: 'training', seed: 1, phase: 'base', segments });
   /** Plays the parts of the segment on screen, `blockMs` each, until it is over (its level never changes the instruction). */
-  async function playSegment(h: Harness, respond: Respond = perfectPlayer, blockMs = 30_000): Promise<BlockSummaryView[]> {
-    const views: BlockSummaryView[] = [];
+  async function playSegment(h: Harness, respond: Respond = perfectPlayer, blockMs = 30_000): Promise<Part[]> {
+    const parts: Part[] = [];
     do {
-      views.push((await playReaction(h, respond)).view);
+      parts.push(await playReaction(h, respond));
       h.clock.advance(blockMs);
-      await afterPart(h);
+      if (h.c.step.kind === 'rest') await h.c.continueAfterRest();
     } while (h.c.step.kind === 'reaction_block');
-    return views;
+    return parts;
   }
   /** A finished training session `d` days ago with these blocks. */
   async function pastTraining(repo: Repository, id: string, d: number, blocks: Partial<BlockRow>[]): Promise<void> {
     await repo.createSession(session(id, daysAgo(d), { endedAt: daysAgo(d) }));
     for (const [i, over] of blocks.entries()) await repo.addBlock(block(`${id}b${String(i)}`, id, daysAgo(d), over), [], []);
   }
+  /** One part of «Реакция с выбором» after the warm-up: the first exercise after it. */
+  const after: Segment = { module: 'szmr', budgetMs: 1, purpose: 'reaction' };
+  /** The rows of the end of the card, once the session after the result on screen is over. */
+  async function cardRows(h: Harness): Promise<ReadonlyArray<{ name: string; verdict: string }>> {
+    await drive(h);
+    const done = expectStep(h.c, 'done');
+    if (done.view.kind !== 'card') throw new Error(`expected the end of the card, got ${done.view.kind}`);
+    return done.view.view.rows;
+  }
 
-  it('the warm-up plays every block at L_saved − 1 and moves nothing', async () => {
+  it('the warm-up plays every block at L_saved − 1, moves nothing and has no result of its own (§7.2, §11.4)', async () => {
     const repo = new MemoryRepository();
     await pastTraining(repo, 's0', 1, [{ module: 'pzmr', lBefore: 6, lAfter: 6 }]);
     const before = deriveModuleStates(await repo.listSessions(), await repo.listBlocks()).pzmr;
     expect(before).toMatchObject({ lSaved: 6, lastTrainedAt: daysAgo(1), lifetimeBlocks: 1 });
     await repo.saveModuleState(before);
     const h = await begin(training(warmup(2)), { repo });
-    const views = await playSegment(h);
+    const parts = await playSegment(h);
+    // No result after the warm-up: the session goes on (here, to its end).
     expect(h.c.step.kind).toBe('wellbeing');
     // 2 minutes at 15 signals: 3 parts (§6.4).
-    expect(views).toHaveLength(3);
-    for (const view of views) {
-      expect(view).toMatchObject({ lBefore: 5, lAfter: 5, flags: ['warmup'], showLevel: false, levelNote: WARMUP_LEVEL_NOTE });
-      expect(view.lines[1]).toBe('Форма дня: мало данных — нужно 3 разминки за 14 дней на этой нагрузке.');
-    }
-    const rows = (await repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId);
-    expect(rows.map((b) => [b.lBefore, b.lAfter, b.flags])).toEqual(Array(3).fill([5, 5, ['warmup']]));
+    expect(parts.map((p) => [p.lBefore, p.lAfter, p.flags])).toEqual(Array(3).fill([5, 5, ['warmup']]));
     expect((await repo.getModuleStates()).pzmr).toMatchObject({ lSaved: 6, lastTrainedAt: daysAgo(1), lifetimeBlocks: 4 });
+    // Its row on the end of the card: the first warm-up on this band, nothing to compare with yet.
+    expect(await cardRows(h)).toEqual([{ name: 'Разминка', verdict: 'Первый результат' }]);
   });
 
-  it('the form of the day compares with three earlier warm-up days on the same band', async () => {
+  it('the form of the day compares with three earlier warm-up days on the same band: the next result and the end of the card', async () => {
     const repo = new MemoryRepository();
     const summaryJson = JSON.stringify({ meanRt: 300, cleanHitRts: [290, 300, 310] });
     for (const d of [1, 2, 3]) await pastTraining(repo, `s${String(d)}`, d, [{ module: 'pzmr', lBefore: 5, lAfter: 5, flags: ['warmup'], summaryJson }]);
     await repo.saveModuleState(stateWith('pzmr', { lSaved: 6, lastTrainedAt: daysAgo(1), lifetimeBlocks: 10 }));
-    const h = await begin(training(warmup(2)), { repo });
-    const { view } = await playReaction(h);
-    expect(view.lBefore).toBe(5);
-    expect(view.lines[1]).toBe('Форма дня: медиана 300 мс (обычно 300) · разброс 0 мс (обычно 10) — как обычно.');
+    const h = await begin(training(warmup(1), after, after), { repo });
+    expect((await playSegment(h)).map((p) => p.lBefore)).toEqual([5, 5]);
+    // The rule of the next exercise, not a result.
+    expect(expectStep(h.c, 'instruction').view.exercise).toBe('szmr');
+    await playReaction(h);
+    expect(detailLines(h)).toEqual(expect.arrayContaining(['Разминка сегодня: 300 мс · обычно 300 мс', 'Ровность в разминке: 0 мс · обычно 10 мс']));
+    // Only the first exercise after the warm-up carries it.
+    await h.c.continueAfterResult();
+    await playReaction(h);
+    expect(detailLines(h).some((l) => l.startsWith('Разминка'))).toBe(false);
+    expect((await cardRows(h))[0]).toEqual({ name: 'Разминка', verdict: 'Как обычно' });
   });
 
-  it('the form of the day adds up today’s warm-ups once each, and is left out when the history could not be read (Р18)', async () => {
+  it('the form of the day adds up today’s warm-ups once each; slower than usual it flags the next result (flag 7 §7.7)', async () => {
     const repo = new MemoryRepository();
     const summaryJson = JSON.stringify({ meanRt: 300, cleanHitRts: [300, 300, 300] });
     for (const d of [1, 2, 3]) await pastTraining(repo, `s${String(d)}`, d, [{ module: 'pzmr', lBefore: 5, lAfter: 5, flags: ['warmup'], summaryJson }]);
     await repo.saveModuleState(stateWith('pzmr', { lSaved: 6, lastTrainedAt: daysAgo(1), lifetimeBlocks: 10 }));
-    const h = await begin(training(warmup(2)), { repo });
-    // 300 ms, then 340 ms: today's median is 300 after the first block, 320 after the second (15 + 15 RTs; a block
-    // counted twice would keep it at 300).
-    const first = await playReaction(h, (spec, idx) => perfectPlayer(spec, idx));
-    expect(first.view.lines[1]).toMatch(/^Форма дня: медиана 300 мс \(обычно 300\)/);
+    const h = await begin(training(warmup(1), after), { repo });
+    // 300 ms, then 340 ms: today's median of the 15 + 15 RTs is 320 (a block counted twice would move it).
+    await playReaction(h);
     h.clock.advance(30_000);
-    await afterPart(h);
-    const at340: Respond = (spec, idx) => {
+    await h.c.continueAfterRest();
+    await playReaction(h, (spec, idx) => {
       const r = perfectPlayer(spec, idx);
       return r === null ? null : { ...r, rtMs: 340 };
-    };
-    const second = await playReaction(h, at340);
-    expect(second.view.lines[1]).toBe('Форма дня: медиана 320 мс (обычно 300) · разброс 20 мс (обычно 0) — хуже обычного.');
+    });
+    await playReaction(h);
+    expect(detailLines(h)).toEqual(expect.arrayContaining(['Разминка сегодня: 320 мс · обычно 300 мс', 'Ровность в разминке: 20 мс · обычно 0 мс']));
+    expect(resultView(h).flag).toBe('Разминка сегодня медленнее обычного — работай спокойно, без спешки.');
+    expect((await cardRows(h))[0]).toEqual({ name: 'Разминка', verdict: 'Слабее обычного' });
+  });
 
+  it('without the history read at start (Р18) the warm-up has today’s numbers only, and no verdict', async () => {
+    const repo = new MemoryRepository();
+    const summaryJson = JSON.stringify({ meanRt: 300, cleanHitRts: [290, 300, 310] });
+    for (const d of [1, 2, 3]) await pastTraining(repo, `s${String(d)}`, d, [{ module: 'pzmr', lBefore: 5, lAfter: 5, flags: ['warmup'], summaryJson }]);
+    await repo.saveModuleState(stateWith('pzmr', { lSaved: 6, lastTrainedAt: daysAgo(1), lifetimeBlocks: 10 }));
     vi.spyOn(repo, 'listBlocks').mockRejectedValueOnce(new Error('disk I/O error'));
-    const unread = await begin(training(warmup(2)), { repo });
-    const { view } = await playReaction(unread);
-    expect(view.levelNote).toBe(WARMUP_LEVEL_NOTE);
-    expect(view.lines.some((l) => l.startsWith('Форма дня'))).toBe(false);
+    const h = await begin(training(warmup(1), after), { repo });
+    await playSegment(h);
+    await playReaction(h);
+    expect(resultView(h).verdict).toBeNull();
+    expect(detailLines(h)).toContain('Разминка сегодня: 300 мс');
+    expect(detailLines(h).some((l) => l.startsWith('Разминка сегодня: 300 мс · обычно'))).toBe(false);
+    expect((await cardRows(h))[0]).toEqual({ name: 'Разминка', verdict: 'Без оценки' });
   });
 
   it('every reaction summary keeps cleanHitRts rounded to 0.1 ms', async () => {
@@ -1367,8 +1367,8 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
     // The third segment comes back at the module's level, so no first-block boost; the warm-up's s 1.0 is not the
     // previous score either: g = 1.
     const after = await playReaction(h);
-    expect(after.view.lBefore).toBe(first.view.lAfter);
-    expect(after.view.lAfter - after.view.lBefore).toBe(1);
+    expect(after.lBefore).toBe(first.lAfter);
+    expect(after.lAfter - after.lBefore).toBe(1);
 
     // Fatigue: two fast perfect warm-up blocks and two slow ones with false starts would be fatigue if the warm-up
     // counted; the reaction blocks alone are even.
@@ -1392,7 +1392,7 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
     expect(warm.map((v) => v.flags)).toEqual([['warmup'], ['warmup']]);
     const flags: string[][] = [];
     for (let i = 0; i < 4; i++) {
-      flags.push((await playReaction(h)).view.flags);
+      flags.push((await playReaction(h)).flags);
       h.clock.advance(30_000);
       await afterPart(h);
     }
@@ -1404,7 +1404,7 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
     const h = await begin(training({ module: 'pzmr', budgetMs: 5 * MIN, purpose: 'reaction' }), { repo });
     const flags: string[][] = [];
     for (let i = 0; i < n; i++) {
-      flags.push((await playReaction(h)).view.flags);
+      flags.push((await playReaction(h)).flags);
       h.clock.advance(30_000);
       await afterPart(h);
     }
@@ -1545,19 +1545,14 @@ describe('SessionController — test-format runs (F4)', () => {
     expect(new Set(step.specs.map((t) => t.windowMs))).toEqual(new Set([1000]));
     h.clock.advance(MIN);
     await h.c.submitReaction(playTimeline(step.specs, perfectPlayer));
-    const view = partView(h);
-    expect(view).toMatchObject({
-      module: 'pzmr',
-      title: 'Прогон в формате теста · ПЗМР',
-      lBefore: 6,
-      lAfter: 6,
-      changes: [],
-      flags: ['test_format'],
-      showLevel: false,
-      levelNote: null,
+    // Its result: the long series of «Простая реакция», the first of its kind, which moves no difficulty (§7.2, §7.7).
+    expect(resultView(h)).toMatchObject({
+      title: 'Длинная серия: простая реакция',
+      verdict: 'first',
+      keyLine: '300 мс',
+      difficulty: null,
+      flag: 'Это длинная серия: 50 сигналов подряд, как на отборе. На сложность она не влияет.',
     });
-    expect(view.lines).toEqual(['Среднее 300 мс · SD 0 мс · ошибки 0 · фальстарты 0', 'Первый прогон в этом формате: сравнивать пока не с чем.']);
-    expect(view.assessment).toMatchObject({ step: null, goal: null, history: null });
     const row = (await repo.listBlocks()).find((b) => b.sessionId === h.c.sessionId);
     expect(row).toMatchObject({ module: 'pzmr', lBefore: 6, lAfter: 6, flags: ['test_format'] });
     expect((JSON.parse(row?.summaryJson ?? '{}') as { testFormat: unknown }).testFormat).toEqual({
@@ -1568,7 +1563,6 @@ describe('SessionController — test-format runs (F4)', () => {
       thirds: [300, 300, 300],
     });
     expect(JSON.parse(row?.paramsJson ?? '{}')).toEqual({ ...DIAGNOSTIC_PARAMS.pzmr, trials: 50, layout: 'keyboard' });
-    expectStep(h.c, 'summary');
     await afterPart(h);
     expect(expectStep(h.c, 'instruction').view.exercise).toBe('szmr');
     // L_saved and the training date stay; the block counts in lifetimeBlocks.
@@ -1584,11 +1578,10 @@ describe('SessionController — test-format runs (F4)', () => {
       { module: 'pzmr', lBefore: 6, lAfter: 6, summaryJson: JSON.stringify({ meanRt: 200, testFormat: { ...stored, mean: 100, errors: 0 } }) },
     ]);
     const h = await begin(training(run('pzmr')), { repo });
-    const { view } = await playReaction(h);
-    expect(view.lines).toEqual([
-      'Среднее 300 мс (лучшее 250) · SD 0 мс (лучшее 30) · ошибки 0 (лучшее 1) · фальстарты 0 (лучшее 0)',
-      'Новый лучший результат: SD, ошибки',
-    ]);
+    await playReaction(h);
+    // «Обычно» and the best are those of the one earlier run of the format, 8 days ago.
+    expect(resultView(h)).toMatchObject({ verdict: 'worse', keyLine: '300 мс · обычно 250 мс' });
+    expect(detailLines(h)).toContain('Лучшая длинная серия: 250 мс (6 октября)');
     // One block, then the session goes on (here: to its end).
     await afterPart(h);
     expect(h.c.step.kind).toBe('wellbeing');
@@ -1603,34 +1596,36 @@ describe('SessionController — test-format runs (F4)', () => {
       return repo;
     };
     const h = await begin(training(run('pzmr')), { repo: await withRuns() });
-    // The best is that of the run of 8 days ago: the faster run of 4 days ago dropped frames.
-    expect((await playReaction(h)).view.lines).toEqual([
-      'Среднее 300 мс (лучшее 250) · SD 0 мс (лучшее 30) · ошибки 0 (лучшее 1) · фальстарты 0 (лучшее 0)',
-      'Новый лучший результат: SD, ошибки',
-    ]);
-    // The same run dropping frames itself: compared, but no new best.
+    // «Обычно» and the best are those of the run of 8 days ago: the faster run of 4 days ago dropped frames.
+    await playReaction(h);
+    expect(resultView(h).keyLine).toBe('300 мс · обычно 250 мс');
+    expect(detailLines(h)).toContain('Лучшая длинная серия: 250 мс (6 октября)');
+    // The same run dropping frames itself: no number, no best, the flag says why (§7.7, U-R23).
     const again = await begin(training(run('pzmr')), { repo: await withRuns() });
-    const { view } = await playReaction(again, perfectPlayer, (idx) => idx < 8);
+    const view = await playReaction(again, perfectPlayer, (idx) => idx < 8);
     expect(view.flags).toEqual(['timing_unreliable', 'test_format']);
-    expect(view.lines).toEqual(['Среднее 300 мс (лучшее 250) · SD 0 мс (лучшее 30) · ошибки 0 (лучшее 1) · фальстарты 0 (лучшее 0)']);
+    expect(resultView(again)).toMatchObject({ verdict: null, keyLine: null, flag: 'Компьютер притормозил — результат мог получиться неточным и не засчитан.' });
+    expect(detailLines(again).some((l) => l.startsWith('Лучшая'))).toBe(false);
   });
 
-  it('after runs with dropped frames only, a run has no best and does not call itself the first (T-R78)', async () => {
+  it('after runs with dropped frames only, a run has nothing to compare with: no «обычно» (T-R78)', async () => {
     const repo = new MemoryRepository();
     const shaky = JSON.stringify({ testFormat: stored });
     await pastTraining(repo, 's1', 4, [{ module: 'pzmr', flags: ['test_format', 'timing_unreliable'], summaryJson: shaky }]);
     const h = await begin(training(run('pzmr')), { repo });
-    expect((await playReaction(h)).view.lines).toEqual(['Среднее 300 мс · SD 0 мс · ошибки 0 · фальстарты 0']);
+    await playReaction(h);
+    expect(resultView(h)).toMatchObject({ verdict: 'first', keyLine: '300 мс' });
+    expect(detailLines(h)).toContain('Лучшая длинная серия: 300 мс (сегодня)');
   });
 
-  it('without the history read at start a run shows no best and does not call itself the first (Р18)', async () => {
+  it('without the history read at start a run has no verdict and no best (Р18)', async () => {
     const repo = new MemoryRepository();
     await pastTraining(repo, 's1', 8, [{ module: 'rdo', flags: ['test_format'], summaryJson: JSON.stringify({ testFormat: stored }) }]);
     vi.spyOn(repo, 'listBlocks').mockRejectedValueOnce(new Error('disk I/O error'));
     const h = await begin(training(run('rdo')), { repo });
-    const { view } = await playReaction(h);
-    expect(view.title).toBe('Прогон в формате теста · РДО');
-    expect(view.lines).toEqual(['Отклонение 0 мс · SD 0 мс · ошибки 0 · фальстарты 0']);
+    await playReaction(h);
+    expect(resultView(h)).toMatchObject({ title: 'Длинная серия: поймай момент', verdict: null, verdictText: 'Без оценки' });
+    expect(detailLines(h).some((l) => l.startsWith('Лучшая'))).toBe(false);
   });
 
   it('a Go/No-Go run keeps its colours in a segment the plan seed swaps in training (T-R42)', async () => {
@@ -1649,13 +1644,13 @@ describe('SessionController — test-format runs (F4)', () => {
     await pastTraining(repo, 's0', 1, [0, 1, 2].map(() => ({ module: 'szmr', lBefore: 6, lAfter: 6, paramsJson: bandParams(6) })));
     const h = await begin(training(run('szmr'), { module: 'szmr', budgetMs: 1, purpose: 'reaction' }), { repo });
     const first = await playReaction(h);
-    expect([first.view.lBefore, first.view.lAfter]).toEqual([6, 6]);
+    expect([first.lBefore, first.lAfter]).toEqual([6, 6]);
     await afterPart(h);
     const next = await playReaction(h);
     // startLevel(6, 1 day) = 5; a perfect first block of the segment takes g = 2 (F6): the run did not use it up.
-    expect(next.view.lBefore).toBe(5);
-    expect(next.view.lAfter).toBe(nextLevel(5, { score: 1, calibration: false, prevScoreSameSession: null, firstOfSegment: true, cvAll: 0, lapses: 0, lapseLimit: 2, cvMax: 0.22, timingUnreliable: false }));
-    expect(next.view.flags).toEqual([]);
+    expect(next.lBefore).toBe(5);
+    expect(next.lAfter).toBe(nextLevel(5, { score: 1, calibration: false, prevScoreSameSession: null, firstOfSegment: true, cvAll: 0, lapses: 0, lapseLimit: 2, cvMax: 0.22, timingUnreliable: false }));
+    expect(next.flags).toEqual([]);
   });
 });
 
@@ -1691,10 +1686,8 @@ describe('SessionController — the personal window floor and the load bands (F3
     expect(pzmr.params(9)).toMatchObject({ band: 2, windowMs: 299 });
     expect(step.specs[0]?.windowMs).toBe(360);
     await h.c.submitReaction(playTimeline(step.specs, perfectPlayer));
-    const view = partView(h);
-    const floor = 'Окно ответа: 360 мс — твой минимум для этой нагрузки (по уровню — 299 мс).';
-    // After the RT lines, before the condition lines.
-    expect(view.lines.slice(-2)).toEqual(['Пропуски: 0', floor]);
+    // The block stores the window it played on the floor and the nominal one of its level.
+    expect(JSON.parse((await lastPart(h)).row.paramsJson)).toMatchObject({ band: 2, windowMs: 360, nominalWindowMs: 299, floorMs: 360 });
   });
 
   it('an overload block names the floor of its own level, not of the load it plays', async () => {
@@ -1717,16 +1710,10 @@ describe('SessionController — the personal window floor and the load bands (F3
     const nominal = pzmr.params(10).windowMs;
     expect(step.specs[0]?.windowMs).toBe(360);
     await h.c.submitReaction(playTimeline(step.specs, perfectPlayer));
-    const view = partView(h);
+    const view = await lastPart(h);
     expect(view.flags).toContain('overload');
-    expect(view.lines).toContain(`Окно ответа: 360 мс — твой минимум в обычном блоке этого уровня (по уровню — ${String(nominal)} мс).`);
-    expect(view.lines.some((l) => l.includes('для этой нагрузки'))).toBe(false);
-  });
-
-  it('no floor line while the window is the nominal one', async () => {
-    const h = await begin(planFree('pzmr', 1));
-    const { view } = await playReaction(h);
-    expect(view.lines.some((l) => l.includes('твой минимум'))).toBe(false);
+    // The floor of its own level: band 2's window on the floor, the nominal one of level 10.
+    expect(JSON.parse(view.row.paramsJson)).toMatchObject({ windowMs: 360, nominalWindowMs: nominal, floorMs: 360 });
   });
 
   it('a band change inside a segment takes the floor of the new band', async () => {
@@ -1739,13 +1726,9 @@ describe('SessionController — the personal window floor and the load bands (F3
     // L_saved 8, a day's break: L 7, band 1, floor 1.2 × 500 above the nominal 548.
     expect([first.L, szmr.params(7).windowMs, first.specs[0]?.windowMs]).toEqual([7, 548, 600]);
     await h.c.submitReaction(playTimeline(first.specs, perfectPlayer));
-    const view = partView(h);
+    const view = await lastPart(h);
     // A perfect first block: +2, into band 2, whose floor is band 1's × 1.1 (its own hits at 300 ms keep band 1 at 600).
     expect(view.lAfter).toBe(9);
-    expect(view.changes).toEqual([
-      { label: 'Окно ответа', from: '600 мс', to: '660 мс' },
-      { label: 'Нагрузка', from: '2 цвета на 2 клавиши', to: '3 цвета на 2 клавиши' },
-    ]);
     h.clock.advance(30_000);
     // Three colours: a new rule, so the instruction instead of the rest.
     expect(expectStep(h.c, 'instruction').view).toMatchObject({ rule: szmr.instruction('keyboard', szmrSegment(9, 1)), partLabel: 'Часть 2 из 7' });
@@ -1764,12 +1747,8 @@ describe('SessionController — the personal window floor and the load bands (F3
     expect(first.specs[0]?.windowMs).toBe(1000);
     await h.c.submitReaction(playTimeline(first.specs, slow));
     // A perfect calibration block: L 0 → 2, still band 0, whose 15 hits give the floor 1.2 × 700 above the nominal 727.
-    const view = partView(h);
+    const view = await lastPart(h);
     expect(view.lAfter).toBe(2);
-    // The summary names the window the next block plays, on the floor of the hits just played (T-R50); so does the
-    // goal: band 1 takes that floor through its chain, so the window does not change up to the next step.
-    expect(view.changes).toEqual([{ label: 'Окно ответа', from: '1000 мс', to: '840 мс' }]);
-    expect(view.assessment?.goal).toBe('До ступени 2 «на подходе к формату теста»: уровень 4 (+2)');
     h.clock.advance(30_000);
     await afterPart(h);
     const second = expectStep(h.c, 'reaction_block');
@@ -1786,7 +1765,7 @@ describe('SessionController — the personal window floor and the load bands (F3
     expect(view.badges).toEqual(['Усиленное', 'Со звуком — надень наушники']);
     // 80 s at 20 signals: 2 parts.
     expect(view.partsLine).toBe('2 части, около 1 минуты');
-    const views: BlockSummaryView[] = [];
+    const views: Part[] = [];
     for (let i = 0; i < 2; i++) {
       if (h.c.step.kind === 'instruction') h.c.ackInstruction();
       const step = expectStep(h.c, 'reaction_block');
@@ -1795,11 +1774,10 @@ describe('SessionController — the personal window floor and the load bands (F3
       expect(step.specs[0]?.windowMs).toBe(szmr.params(9).windowMs);
       h.clock.advance(30_000);
       await h.c.submitReaction(playTimeline(step.specs, perfectPlayer));
-      views.push(partView(h));
+      views.push(await lastPart(h));
       await afterPart(h);
     }
-    expect(views.map((v) => [v.lBefore, v.lAfter, v.flags, v.changes])).toEqual(Array(2).fill([9, 9, ['overload'], []]));
-    expect(views[0]?.assessment?.step).toMatch(/\(уровень 9; формат теста — 8; перегрузка: нагрузка полосы 3\)$/);
+    expect(views.map((v) => [v.lBefore, v.lAfter, v.flags])).toEqual(Array(2).fill([9, 9, ['overload']]));
     expectStep(h.c, 'wellbeing');
     const stored = (await repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId);
     expect(stored.map((b) => [b.lBefore, b.lAfter])).toEqual(Array(2).fill([9, 9]));
@@ -1870,14 +1848,14 @@ describe('SessionController — the personal window floor and the load bands (F3
     expect(new Set(step.specs.map((t) => t.windowMs))).toEqual(new Set([330]));
     // A steady 260 ms player hits every signal.
     await h.c.submitReaction(playTimeline(step.specs, at260));
-    const view = partView(h);
+    const view = await lastPart(h);
     expect(view.score).toBe(1);
-    expect(view.lines).toContain('Окно ответа: 330 мс — твой минимум для этой нагрузки (по уровню — 153 мс).');
-    // The next block rests on the same floor, so «what changed» names no narrower window.
     expect(view.lAfter).toBeGreaterThan(29);
-    expect(view.changes.some((c) => c.label === 'Окно ответа')).toBe(false);
     const [row] = (await repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId);
     expect(JSON.parse(row?.paramsJson ?? '')).toMatchObject({ band: 7, windowMs: 330, nominalWindowMs: 153, floorMs: 330 });
+    // The next block rests on the same floor: no narrower window.
+    await toPart(h);
+    expect(new Set(expectStep(h.c, 'reaction_block').specs.map((t) => t.windowMs))).toEqual(new Set([330]));
   });
 
   it('without a window on the band the fallback takes the nearest band below; diagnostics and runs are no source (T-R78)', async () => {
@@ -1937,138 +1915,224 @@ describe('SessionController — the personal window floor and the load bands (F3
   });
 });
 
-describe('SessionController — assessment', () => {
-  it('the next block of the variant compares with the one before it: РДО at the same speed (F14, T-R9)', async () => {
-    const h = await begin(planFree('rdo', 1));
-    const first = await playReaction(h);
-    expect(first.view.assessment?.history).toBe('Первый такой блок — будет с чем сравнивать');
-    // Blocks 1–3 play the other three speeds: each is the first of its variant.
-    for (let i = 1; i < 4; i++) {
-      await afterPart(h);
-      expect((await playReaction(h)).view.assessment?.history, `block ${String(i)}`).toBe('Первый такой блок — будет с чем сравнивать');
-    }
-    await afterPart(h);
-    const fifth = await playReaction(h);
-    expect(fifth.view.assessment?.history).toMatch(/^Раньше в этом блоке: прошлый раз \d+ мс \(ур\. [\d,]+\) · лучший \d+ мс · в среднем за 7 дней \d+ мс/);
-  });
+describe('SessionController — results (§7.1, §7.9, §11.4)', () => {
+  const yesterday = new Date(new Date(T0).getTime() - DAY).toISOString();
+  /** The result steps a whole session shows, in order. */
+  async function results(h: Harness, o: DriveOptions = {}): Promise<Array<StepOf<'result'>>> {
+    const seen: Array<StepOf<'result'>> = [];
+    const next = h.c.continueAfterResult.bind(h.c);
+    h.c.continueAfterResult = () => {
+      seen.push(expectStep(h.c, 'result'));
+      return next();
+    };
+    await drive(h, o);
+    return seen;
+  }
+  /** The end of the card on screen. */
+  function card(h: Harness): Extract<StepOf<'done'>['view'], { kind: 'card' }>['view'] {
+    const { view } = expectStep(h.c, 'done');
+    if (view.kind !== 'card') throw new Error(`expected the end of a card, got ${view.kind}`);
+    return view.view;
+  }
 
-  it('an РДО block plays the speed of its slot, stores it and names it in the speed line (F14, T-R61)', async () => {
-    const h = await begin(planFree('rdo', 1));
-    for (let i = 0; i < 4; i++) {
-      if (i > 0) await afterPart(h);
-      const { view } = await playReaction(h);
-      const periodMs = rdoCyclePeriod(i);
-      const seconds = String(periodMs / 1000).replace('.', ',');
-      expect(view.lines.filter((l) => l.startsWith('Скорость: ')), `block ${String(i)}`).toEqual([
-        expect.stringMatching(new RegExp(`^Скорость: оборот за ${seconds} с · (смещение [^·]+ · )?точно \\d+ из 20 · рано \\d+, поздно \\d+\\.$`)),
-      ]);
-      expect(view.lines.some((l) => l.startsWith('Средняя ошибка по модулю: ') || l === 'Ошибок нет.')).toBe(true);
-    }
-    const stored = (await h.repo.listBlocks()).map((b) => (JSON.parse(b.paramsJson) as { periodMs: number }).periodMs);
-    expect(stored).toEqual([0, 1, 2, 3].map(rdoCyclePeriod));
-  });
-
-  it('history from earlier sessions is read at session start', async () => {
+  it('after the last part of a segment, one result: exerciseOutcome of the rows it stored against the history read at start', async () => {
     const repo = new MemoryRepository();
-    const yesterday = new Date(new Date(T0).getTime() - DAY).toISOString();
-    await repo.createSession(session('s0', yesterday, { kind: 'free' }));
-    // The block before played the speed this session's first block plays (F14, T-R9): the cycle went on past it (T-R61).
-    const paramsJson = JSON.stringify({ periodMs: rdoCyclePeriod(1) });
-    await repo.addBlock(block('b0', 's0', yesterday, { module: 'rdo', lBefore: 3, paramsJson, summaryJson: '{"meanAbsErrorMs":25}' }), [], []);
-    const h = await begin(planFree('rdo', 1), { repo });
-    const { view } = await playReaction(h);
-    expect(view.assessment?.history?.startsWith('Раньше в этом блоке: прошлый раз 25 мс (ур. 3) · лучший 25 мс')).toBe(true);
+    await repo.createSession(session('y', yesterday, { kind: 'free', endedAt: yesterday }));
+    await repo.addBlock(block('yb', 'y', yesterday, { module: 'szmr', paramsJson: JSON.stringify({ band: 0 }), summaryJson: JSON.stringify({ medianRt: 320 }) }), [], []);
+    const [rowsBefore, sessionsBefore] = [await repo.listBlocks(), await repo.listSessions()];
+    // 2 minutes of «Реакция с выбором» at 20 signals: 3 parts (§6.4).
+    const h = await begin({ kind: 'free', seed: 2, segments: [segment('szmr', 2 * MIN)] }, { repo });
+    for (let i = 0; i < 3; i++) {
+      if (i > 0) expect(h.c.step.kind).not.toBe('result');
+      await playReaction(h);
+    }
+    const step = expectStep(h.c, 'result');
+    const rows = (await repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId);
+    expect(rows).toHaveLength(3);
+    const outcome = exerciseOutcome({ blocks: rows, items: [], history: buildResultHistory(rowsBefore, sessionsBefore), now: h.clock.now(), planned: 3, warmup: null });
+    expect(step).toEqual({ kind: 'result', exercise: 'szmr', view: resultCard(outcome, h.clock.now()), last: true });
+    // Yesterday's 320 ms is «обычно»: the perfect 300 ms is better.
+    expect(resultView(h)).toMatchObject({ title: 'Реакция с выбором', verdict: 'better', keyLine: '300 мс · обычно 320 мс' });
+    expect(detailLines(h)).toContain('Верных нажатий: 60 из 60');
+    // The last result of a free session leaves it: done without an end screen.
+    await h.c.continueAfterResult();
+    expect(expectStep(h.c, 'done').view).toEqual({ kind: 'none' });
   });
 
-  it('a history read failure is logged and the session runs without a history line', async () => {
+  it('the history grows with the session: a later segment of the same exercise compares with the earlier one', async () => {
+    const h = await begin({ kind: 'free', seed: 3, segments: [segment('pzmr', 1), segment('rdo', 1), segment('pzmr', 1)] });
+    const seen = await results(h);
+    expect(seen.map((r) => [r.exercise, r.view.verdict, r.last])).toEqual([
+      ['pzmr', 'first', false],
+      ['rdo', 'first', false],
+      ['pzmr', 'usual', true],
+    ]);
+    expect(seen[2]?.view.keyLine?.replaceAll(NBSP, ' ')).toBe('300 мс · обычно 300 мс');
+  });
+
+  it('the history could not be read (logged): the result keeps its number, without «обычно» and without a verdict', async () => {
     const repo = new MemoryRepository();
     vi.spyOn(repo, 'listBlocks').mockRejectedValueOnce(new Error('disk I/O error'));
-    const h = await begin(planFree('pzmr', 1), { repo });
-    expect(h.c.step.kind).toBe('instruction');
+    const h = await begin({ kind: 'free', seed: 1, segments: [segment('pzmr', 1)] }, { repo });
     const log = await repo.listLog(5);
-    expect(log.some((r) => r.level === 'error' && r.message.includes('block history could not be read') && r.detail.includes('disk I/O error'))).toBe(
-      true,
+    expect(log.some((r) => r.level === 'error' && r.message.includes('block history could not be read') && r.detail.includes('disk I/O error'))).toBe(true);
+    await playReaction(h);
+    expect(resultView(h)).toMatchObject({ verdict: null, verdictText: 'Без оценки', keyLine: '300 мс' });
+    expect(detailLines(h).some((l) => l.startsWith('Лучший'))).toBe(false);
+  });
+
+  it('a segment whose last part was counted as failed after Esc still ends with its result (U-R29, flag 3)', async () => {
+    const h = await begin({ kind: 'free', seed: 7, segments: [segment('pzmr', 2 * MIN)] });
+    await playReaction(h);
+    await h.c.continueAfterRest();
+    await playReaction(h);
+    await toPart(h);
+    expect(await h.c.discardBlock('user', 0.5)).toMatchObject({ kind: 'counted' });
+    expect(resultView(h).flag).toBe('Одна часть была прервана и считается неудачной.');
+    // All three parts were played: no «Сыграно частей».
+    expect(detailLines(h).some((l) => l.startsWith('Сыграно частей'))).toBe(false);
+  });
+
+  it('the conditions of «Цвет и слово» and the errors of a part reach the card (§7.6)', async () => {
+    const stroop = await begin({ kind: 'free', seed: 4, segments: [segment('stroop', 1)] });
+    await playReaction(stroop, (spec, idx) => {
+      const r = perfectPlayer(spec, idx);
+      return r !== null && spec.cond === 'incongruent' ? { ...r, rtMs: r.rtMs + 80 } : r;
+    });
+    expect(detailLines(stroop)).toEqual(expect.arrayContaining(['Цвет и слово совпадают: 300 мс', 'Не совпадают: 380 мс', 'Несовпадение замедляет: на 80 мс']));
+
+    const repo = await calibratedRepo(stateWith('szmr', { lSaved: 4, lastTrainedAt: T0, lifetimeBlocks: 3 }));
+    const szmr = await begin({ kind: 'free', seed: 1, segments: [segment('szmr', 1)] }, { repo });
+    await toPart(szmr);
+    const block = expectStep(szmr.c, 'reaction_block');
+    const otherKey = (key: InputKey): InputKey => block.keys.find((k) => k !== key) as InputKey;
+    // Trial 0 a false start, trials 1 and 2 the other key.
+    await szmr.c.submitReaction(
+      playTimeline(block.specs, (spec, idx) => {
+        const r = perfectPlayer(spec, idx);
+        if (r === null) return null;
+        if (idx === 0) return { ...r, rtMs: -50 };
+        return idx <= 2 ? { ...r, key: otherKey(r.key) } : r;
+      }),
     );
-    const { view } = await playReaction(h);
-    expect(view.assessment?.history).toBeNull();
-    expect(view.assessment?.step).not.toBeNull();
+    expect(resultView(szmr).tip).toBe('2 раза нажал не ту клавишу. Лучше чуть медленнее, но точно.');
+    expect(detailLines(szmr)).toEqual(expect.arrayContaining(['Верных нажатий: 17 из 20', 'Раньше сигнала: 1', 'Не та клавиша: 2', 'Не успел: 0']));
   });
 
-  it('a failing assessment never loses the block: stored, summary without the section, logged (A-R19)', async () => {
-    const repo = new MemoryRepository();
-    const h = await begin(planFree('pzmr', 1), { repo });
-    vi.mocked(assessBlock).mockImplementationOnce(() => {
-      throw new RangeError('levelStep: bad level');
-    });
-    const { view } = await playReaction(h);
-    expect(view.assessment).toBeUndefined();
-    expect('assessment' in view).toBe(false);
-    expect(view.lines.length).toBeGreaterThan(0);
-    expect(await repo.listBlocks()).toHaveLength(1);
-    const [log] = await repo.listLog(5);
-    expect(log).toMatchObject({ level: 'error', message: 'session: block assessment failed' });
-    expect(JSON.parse(log?.detail ?? '')).toEqual({ sessionId: h.c.sessionId, module: 'pzmr', error: 'levelStep: bad level' });
-    // The next block is assessed again, and the stored one is in its history.
-    await afterPart(h);
-    const next = await playReaction(h);
-    expect(next.view.assessment?.history).toMatch(/^Раньше в этом блоке: прошлый раз 300 мс/);
+  it('a free set of number series: its result in the words of the sets', async () => {
+    const h = await begin(planFree('numseries', 1));
+    h.c.ackInstruction();
+    await h.c.submitNumSeries(perfectSeriesAnswers(expectStep(h.c, 'numseries_block').items));
+    expect(expectStep(h.c, 'result')).toMatchObject({ exercise: 'numseries', last: true });
+    expect(resultView(h)).toMatchObject({ title: 'Числовые ряды', world: 'paper', verdict: 'first', tip: 'Все ответы верные.' });
+    expect(resultView(h).keyLine).toMatch(/^Верно (\d+) из \1$/);
   });
 
-  it('a failing assessment goes unlogged when the log cannot be written; the block is still stored', async () => {
+  it('the end of the card takes each result’s verdict as it is, the warm-up first (§7.9, rule 7 §7.12, Review Focus 2)', async () => {
     const repo = new MemoryRepository();
-    vi.spyOn(repo, 'appendLog').mockRejectedValueOnce(new Error('disk I/O error'));
-    const h = await begin(planFree('pzmr', 1), { repo });
-    vi.mocked(assessBlock).mockImplementationOnce(() => {
-      throw new RangeError('boom');
+    const clock = new Clock();
+    const plan: SessionPlan = {
+      kind: 'training',
+      seed: 42,
+      phase: 'base',
+      segments: [
+        { module: 'pzmr', budgetMs: 1, purpose: 'warmup' },
+        { module: 'szmr', budgetMs: 1, purpose: 'reaction' },
+        { module: 'gonogo', budgetMs: 1, purpose: 'attention' },
+      ],
+    };
+    const day = async (respond: Respond, otherCard: PartId | null): Promise<{ h: Harness; seen: Array<StepOf<'result'>> }> => {
+      const h = await begin(plan, { repo, clock, otherCard });
+      return { h, seen: await results(h, { respond }) };
+    };
+    const first = await day(perfectPlayer, null);
+    expect(first.seen.map((r) => r.view.verdict)).toEqual(['first', 'first']);
+    expect(card(first.h)).toMatchObject({ tip: 'Хорошая тренировка.', otherCardLine: null });
+    clock.advance(DAY);
+    // The next day a hundred milliseconds slower: both results are «Слабее обычного»; the warm-up needs three earlier days.
+    const slower: Respond = (spec, idx) => {
+      const r = perfectPlayer(spec, idx);
+      return r === null ? null : { ...r, rtMs: 400 };
+    };
+    const { h, seen } = await day(slower, 'logic');
+    expect(seen.map((r) => [r.exercise, r.view.verdict])).toEqual([
+      ['szmr', 'worse'],
+      ['gonogo', 'worse'],
+    ]);
+    const view = card(h);
+    expect(view.rows).toEqual([{ name: 'Разминка', verdict: 'Первый результат' }, ...seen.map((r) => ({ name: r.view.title, verdict: r.view.verdictText }))]);
+    // The tip of the first result «Слабее обычного», after its name.
+    expect(view.tip).toBe(`Реакция с выбором. ${seen[0]?.view.tip ?? ''}`);
+    expect(view.otherCardLine).toBe('Ещё не сделано: „Счёт и логика“ — можно в любое время.');
+    expect(view.who).toBe('Реакция и внимание · 15 октября');
+    // From the session's start to its end.
+    const [, second] = await repo.listSessions();
+    const minutes = Math.max(1, Math.round((Date.parse(second?.endedAt ?? '') - Date.parse(second?.startedAt ?? '')) / MIN));
+    expect(view.title).toBe(`Готово · ${String(minutes)} ${minutes === 1 ? 'минута' : minutes < 5 ? 'минуты' : 'минут'}`);
+  });
+
+  it('a diagnostic shows no result: between its parts the rest or the rule, at the end its results as in 0.3.0 (§7.10, §11.4)', async () => {
+    const h = await begin(planDiagnostic(1), { scale: 0.02 });
+    const seen = await drive(h);
+    expect(seen.filter((l) => l.startsWith('result'))).toEqual([]);
+    // Горбов's three tasks: three rules, one per task.
+    expect(seen.filter((l) => l === 'instruction:gorbov')).toHaveLength(3);
+    const { view } = expectStep(h.c, 'done');
+    if (view.kind !== 'check') throw new Error(`expected the results of the diagnostic, got ${view.kind}`);
+    const [stored] = await h.repo.listDiagnostics();
+    const diagnostic = parseResults(stored as NonNullable<typeof stored>);
+    if (diagnostic === null) throw new Error('the stored diagnostic reads back');
+    const latest = readinessOfLatest([], diagnostic);
+    expect(view.legacy).toEqual({
+      diagnostic,
+      // The number series of the e2e scale: 3 items.
+      seriesTotal: 3,
+      indexDeferred: latest.deferred,
+      comparison: { previous: null, readiness: latest.overall, readinessPrevious: null, earlierUnreadable: false },
+      layout: 'keyboard',
     });
-    const { view } = await playReaction(h);
-    expect(view.assessment).toBeUndefined();
-    expect(await repo.listBlocks()).toHaveLength(1);
-    expect(await repo.listLog(5)).toEqual([]);
   });
 
   it('a throw after the block was counted does not count it twice when the commit runs again (A-R19)', async () => {
     const h = await begin(planFree('rdo', 3));
-    vi.mocked(appendBlock).mockImplementationOnce(() => {
+    vi.mocked(appendPast).mockImplementationOnce(() => {
       throw new Error('history: out of memory');
     });
-    await drive(h, { blockMs: 100_000 });
+    const seen = await results(h, { blockMs: 100_000 });
     // Calibration covers the first three blocks of a module: block 1 counted twice would end it at block 3.
     expect((await h.repo.listBlocks()).map((b) => b.flags)).toEqual([...Array.from({ length: 3 }, () => ['calibration']), ...Array.from({ length: 5 }, () => [])]);
+    // The result holds the eight parts once each.
+    expect(seen[0]?.view.details.find((d) => d.label === 'Попал точно')?.value).toBe('160 из 160');
   });
 
   it('a throw inside the commit goes to the log instead of vanishing on the retry', async () => {
     const h = await begin(planFree('rdo', 1));
-    vi.mocked(appendBlock).mockImplementationOnce(() => {
+    vi.mocked(appendPast).mockImplementationOnce(() => {
       throw new Error('history: out of memory');
     });
-    const { view } = await playReaction(h);
-    expect(view.module).toBe('rdo');
+    const view = await playReaction(h);
+    expect(view.row.module).toBe('rdo');
     expect(await h.repo.listBlocks()).toHaveLength(1);
     const log = (await h.repo.listLog(5)).find((r) => r.message === 'session: block commit failed');
     expect(log).toMatchObject({ level: 'error' });
     expect(JSON.parse(log?.detail ?? '')).toEqual({ sessionId: h.c.sessionId, module: 'rdo', error: 'history: out of memory' });
   });
 
-  it('a diagnostic reads no block history; its summaries carry norms only', async () => {
+  it('a diagnostic reads no block history', async () => {
     const repo = new SpyRepo();
     const h = await begin(planDiagnostic(1), { repo, scale: 0.02 });
-    const first = await playReaction(h);
     await drive(h);
     expect(repo.listBlocksCalls).toBe(0);
-    expect(first.view.module).toBe('pzmr');
-    const a = first.view.assessment;
-    expect(a).toMatchObject({ step: null, goal: null, history: null });
-    expect(a?.norms).toHaveLength(2);
-    expect(a?.norms[0]?.startsWith('Норма (ориентир), среднее:')).toBe(true);
-    expect(a?.norms[1]?.startsWith('Норма (ориентир), разброс (SD):')).toBe(true);
   });
 
-  it('number series in free training show the step by rating', async () => {
-    const h = await begin(planFree('numseries', 1));
-    h.c.ackInstruction();
-    await h.c.submitNumSeries(perfectSeriesAnswers(expectStep(h.c, 'numseries_block').items));
-    expect(partView(h).assessment?.step).toMatch(/^Ступень \d( из 5\+)? — .+ \(рейтинг \d+; формат теста — 1376\)$/);
+  it('an РДО block plays the speed of its slot and stores it (F14, T-R61)', async () => {
+    const h = await begin(planFree('rdo', 1));
+    for (let i = 0; i < 4; i++) {
+      if (i > 0) await afterPart(h);
+      await playReaction(h);
+    }
+    const stored = (await h.repo.listBlocks()).map((b) => (JSON.parse(b.paramsJson) as { periodMs: number }).periodMs);
+    expect(stored).toEqual([0, 1, 2, 3].map(rdoCyclePeriod));
   });
 });
 
@@ -2201,7 +2265,7 @@ describe('SessionController — re-adaptation after a setup change (F9)', () => 
     const changed = JSON.stringify({ layout: 'keyboard', mapping: [...today()].reverse() });
     // Dropped frames first: that block keeps the level and its setup, and the next one is marked.
     const dropped = await begin(planFree('szmr', SEED), { repo: await withPast(changed) });
-    expect((await playReaction(dropped, perfectPlayer, (idx) => idx < 2)).view.flags).toContain('timing_unreliable');
+    expect((await playReaction(dropped, perfectPlayer, (idx) => idx < 2)).flags).toContain('timing_unreliable');
     await afterPart(dropped);
     await playReaction(dropped);
     expect(await marks(dropped)).toEqual([undefined, true]);
@@ -2345,7 +2409,7 @@ describe('SessionController — the layout of the day (F9)', () => {
     const plan = planDiagnostic(1, 1);
     const h = await begin({ ...plan, segments: plan.segments.slice(0, 1) }, { layout: 'mouse' });
     await drive(h);
-    expect(expectStep(h.c, 'done')).toMatchObject({ layout: 'mouse' });
+    expect(legacyOf(h)).toMatchObject({ layout: 'mouse' });
   });
 
   it('a layout change between days is a setup change: the first block re-adapts, once (Р26)', async () => {
@@ -2393,14 +2457,15 @@ describe('SessionController — fatigue', () => {
     }
   }
 
-  it('the fatigue question comes instead of the rest; stop ends the segment before its parts, with the summary of the last one', async () => {
+  it('the fatigue question comes instead of the rest; stop ends the segment before its parts, with its result «Сыграно частей: 4 из 7»', async () => {
     const h = await begin(plan);
     await playUntilPrompt(h, tiring());
     expect(h.c.step).toEqual({ kind: 'fatigue_prompt', module: 'szmr' });
     await h.c.answerFatigue(true);
-    // 4 of the 7 parts played: the segment is over (§6.4), its last part's summary comes as after its last part.
-    expect(expectStep(h.c, 'summary').view).toBe(partView(h));
-    await h.c.continueAfterSummary();
+    // 4 of the 7 parts played: the segment is over (§6.4), with the result of the parts played (§7.6).
+    expect(expectStep(h.c, 'result').exercise).toBe('szmr');
+    expect(detailLines(h)).toContain('Сыграно частей: 4 из 7');
+    await h.c.continueAfterResult();
     expect(expectStep(h.c, 'instruction').view.exercise).toBe('gorbov');
     expect(await h.repo.listBlocks()).toHaveLength(4);
   });
@@ -2413,11 +2478,11 @@ describe('SessionController — fatigue', () => {
     const lSavedBefore = (await h.repo.getModuleStates()).szmr.lSaved;
     await h.c.answerFatigue(false);
     const fifth = await playReaction(h, respond);
-    expect(fifth.view.flags).toEqual(['fatigued']);
+    expect(fifth.flags).toEqual(['fatigued']);
     await afterPart(h);
     expectStep(h.c, 'reaction_block'); // asked once per module
     const sixth = await playReaction(h, respond);
-    expect(sixth.view.flags).toEqual(['fatigued']);
+    expect(sixth.flags).toEqual(['fatigued']);
     const blocks = await h.repo.listBlocks();
     expect(blocks.map((b) => b.flags)).toEqual([['calibration'], ['calibration'], ['calibration'], [], ['fatigued'], ['fatigued']]);
     // Fatigued blocks do not move L_saved.
@@ -2487,12 +2552,12 @@ describe('SessionController — overload', () => {
     return repo;
   }
 
-  /** Plays reaction blocks (with their summaries) until the segment ends; returns every summary view. */
-  async function playSegment(h: Harness, n: number, respond: Respond = perfectPlayer): Promise<BlockSummaryView[]> {
-    const views: BlockSummaryView[] = [];
+  /** Plays `n` reaction parts (and the screen after each); returns every part as stored. */
+  async function playSegment(h: Harness, n: number, respond: Respond = perfectPlayer): Promise<Part[]> {
+    const views: Part[] = [];
     for (let i = 0; i < n; i++) {
       h.clock.advance(30_000);
-      views.push((await playReaction(h, respond)).view);
+      views.push(await playReaction(h, respond));
       await afterPart(h);
     }
     return views;
@@ -2516,7 +2581,7 @@ describe('SessionController — overload', () => {
     const plan: SessionPlan = { kind: 'training', seed: 21, phase: 'development', segments: [overloadSegment('rdo', 'finisher', 3 * MIN)] };
     const h = await begin(plan, { repo });
     const [first] = await playSegment(h, 1);
-    expect(first).toMatchObject({ module: 'rdo', score: 1, lBefore: 13, lAfter: 14, flags: ['overload'] });
+    expect(first).toMatchObject({ row: { module: 'rdo' }, score: 1, lBefore: 13, lAfter: 14, flags: ['overload'] });
   });
 
   it('finisher blocks leave L_saved alone', async () => {
@@ -2539,7 +2604,7 @@ describe('SessionController — overload', () => {
     const h = await begin(training(overloadSegment('szmr', 'mix', 3 * MIN), segment('rdo', 1), segment('szmr', 1)), { repo });
     const views = await playSegment(h, 4);
     expect(views.map((v) => v.flags)).toEqual([[], ['overload'], [], ['overload']]);
-    const [b0, b1, b2, b3] = views as [BlockSummaryView, BlockSummaryView, BlockSummaryView, BlockSummaryView];
+    const [b0, b1, b2, b3] = views as [Part, Part, Part, Part];
     expect(b0.lBefore).toBe(9); // startLevel(10, 1 day)
     // A band module's overload block plays the segment level with the next band's load and keeps it (F3).
     expect([b1.lBefore, b1.lAfter]).toEqual([b0.lAfter, b0.lAfter]);
@@ -2608,7 +2673,9 @@ describe('SessionController — overload', () => {
       return r === null ? null : { ...r, rtMs: spec.cond === 'noisy' ? 170 : 135 };
     };
     const part = await playReaction(h, slowerOnNoisy);
-    expect(part.view.lines.slice(-3)).toEqual(['Без отвлекающих фигур: 135 мс', 'С отвлекающими фигурами: 170 мс', 'Разница: +35 мс']);
+    expect(part.summary['conditions']).toMatchObject({ quiet: { medianRt: 135 }, noisy: { medianRt: 170 } });
+    // The finisher's one part: its result is the boosted exercise (§7.2), which moves no difficulty (flag 4 §7.7).
+    expect(resultView(h)).toMatchObject({ title: 'Усиленное: реакция при помехах', difficulty: null, flag: 'Это усиленное упражнение — оно труднее обычных. На сложность оно не влияет.' });
   });
 
   it('overload blocks are left out of fatigue and the g = 2 rule', async () => {
@@ -2645,14 +2712,14 @@ describe('SessionController — overload', () => {
     const first = expectStep(h.c, 'table_block');
     expect(first.L).toBe(4);
     await h.c.submitTable(perfectTableRun(first));
-    const firstView = partView(h);
+    const firstView = await lastPart(h);
     await afterPart(h);
     await toPart(h);
     const over = expectStep(h.c, 'table_block');
     expect(over.L).toBe(firstView.lAfter + 3);
     expect(over).not.toHaveProperty('layers');
     await h.c.submitTable(perfectTableRun(over));
-    expect(partView(h).flags).toEqual(['overload']);
+    expect((await lastPart(h)).flags).toEqual(['overload']);
   });
 
   it('an overload part with the same rule brings the rest: a ПЗМР mix at level 20 (§8.4, U-R26)', async () => {
@@ -2668,7 +2735,7 @@ describe('SessionController — overload', () => {
     const flags: string[][] = [];
     for (let part = 1; part <= 4; part++) {
       if (part > 1) between.push(label(h.c.step));
-      flags.push((await playReaction(h, fast)).view.flags);
+      flags.push((await playReaction(h, fast)).flags);
     }
     expect(flags).toEqual([[], ['overload'], [], ['overload']]);
     expect(between).toEqual(['rest:2/9', 'rest:3/9', 'rest:4/9']);
@@ -2826,14 +2893,17 @@ describe('SessionController — save errors', () => {
 
     // The dropped block left no trace: block 4 is still calibration (lifetime 0 + blocks 1 and 3 < 3).
     await h.c.submitReaction(playTimeline(third.specs, perfectPlayer));
-    // Nor did it enter the history: block 3 compares with block 1 (with block 2 it would read «(ур. 2)»).
-    expect(partView(h).assessment?.history).toBe(
-      'Раньше в этом блоке: прошлый раз 300 мс (ур. 0) · лучший 300 мс · в среднем за 7 дней 300 мс',
-    );
     await afterPart(h);
     const fourth = await playReaction(h);
-    expect(fourth.view.flags).toEqual(['calibration']);
+    expect(fourth.flags).toEqual(['calibration']);
     expect((await repo.getModuleStates()).pzmr.lifetimeBlocks).toBe(3);
+    // Nor did it enter the result: 8 stored parts of 15 signals; and it was played, so all 9 parts were (U-R29).
+    while (h.c.step.kind !== 'result') {
+      await afterPart(h);
+      await playReaction(h);
+    }
+    expect(detailLines(h)).toContain('Сигналов: 120');
+    expect(detailLines(h).some((l) => l.startsWith('Сыграно частей'))).toBe(false);
   });
 
   it('abandonPending after the block was stored keeps it; the next state write catches the cache up', async () => {
@@ -2899,8 +2969,9 @@ describe('SessionController — save errors', () => {
     await h.c.abandonPending();
     expect(expectStep(h.c, 'instruction').view.exercise).toBe('szmr');
     await drive(h);
-    const done = expectStep(h.c, 'done');
-    expect(done.diagnostic).toMatchObject({ pzmrMedianRt: null, szmrMedianRt: 300 });
+    const { view } = expectStep(h.c, 'done');
+    if (view.kind !== 'check') throw new Error(`expected the results of the diagnostic, got ${view.kind}`);
+    expect(view.legacy.diagnostic).toMatchObject({ pzmrMedianRt: null, szmrMedianRt: 300 });
   });
 
   it('save error retries then shows save_error, retrySave succeeds', async () => {
@@ -2918,14 +2989,15 @@ describe('SessionController — save errors', () => {
     await h.c.retrySave();
     // Stored: the rest before the next part.
     expectStep(h.c, 'rest');
-    expect(partView(h).lAfter).toBe(2);
+    expect((await lastPart(h)).lAfter).toBe(2);
     expect(await repo.listBlocks()).toHaveLength(1);
     expect((await repo.getModuleStates()).pzmr.lifetimeBlocks).toBe(1);
   });
 
-  it('a block stored on retrySave enters the history once (A-R19)', async () => {
+  it('a block stored on retrySave enters the result once (A-R19)', async () => {
     const repo = new FlakyRepo();
-    const h = await begin(planFree('pzmr', 1), { repo });
+    // 2 minutes of «Простая реакция»: 3 parts.
+    const h = await begin({ kind: 'free', seed: 1, segments: [segment('pzmr', 2 * MIN)] }, { repo });
     // 3 misses of 15: s = 0.8 keeps the level, so the three blocks play one load band, one history variant (Р29).
     const rt = (ms: number): Respond => (spec, idx) => {
       const p = perfectPlayer(spec, idx);
@@ -2940,11 +3012,10 @@ describe('SessionController — save errors', () => {
     await afterPart(h);
     await playReaction(h, rt(360));
     await afterPart(h);
-    const third = await playReaction(h, rt(450));
-    // (300 + 360) / 2 = 330; block 1 counted twice would make it (300 + 300 + 360) / 3 = 320.
-    expect(third.view.assessment?.history).toMatch(
-      /^Раньше в этом блоке: прошлый раз 360 мс \(ур\. 0\) · лучший 300 мс · в среднем за 7 дней 330 мс$/,
-    );
+    await playReaction(h, rt(450));
+    // Three parts of 15 signals, 12 hits each, the speed their median: block 1 counted twice would add 15 signals and
+    // make it 300.
+    expect(detailLines(h)).toEqual(expect.arrayContaining(['Скорость: 360 мс', 'Сигналов: 45', 'Верных нажатий: 36 из 45']));
     expect(await repo.listBlocks()).toHaveLength(3);
   });
 
@@ -3051,7 +3122,7 @@ describe('SessionController — wellbeing', () => {
   it('skipped wellbeing writes nothing', async () => {
     const h = await begin({ kind: 'training', seed: 1, segments: [segment('pzmr', 1)] });
     const seen = await drive(h, { wellbeing: null });
-    expect(seen.slice(-2)).toEqual(['wellbeing', 'done']);
+    expect(seen.slice(-2)).toEqual(['wellbeing', 'done:card']);
     expect(await h.repo.listWellbeing()).toEqual([]);
   });
 });
@@ -3074,8 +3145,8 @@ describe('SessionController — tables', () => {
       'table_block:gorbov:black_up',
       'instruction:gorbov',
       'table_block:gorbov:red_down',
-      'summary',
-      'done',
+      'result:gorbov',
+      'done:none',
     ]);
     const blocks = await h.repo.listBlocks();
     expect(JSON.parse(blocks[2]?.paramsJson ?? '')).toMatchObject({ task: 'alternate', size: 7 });
@@ -3085,7 +3156,7 @@ describe('SessionController — tables', () => {
     expect(await h.repo.listAllTrials()).toEqual([]);
   });
 
-  it('table step: seed, cells and params; summary lines and changes', async () => {
+  it('table step: seed, cells and params; the stored run', async () => {
     const h = await begin(planFree('schulte', 8));
     h.c.ackInstruction();
     const step = expectStep(h.c, 'table_block');
@@ -3095,17 +3166,10 @@ describe('SessionController — tables', () => {
     const run = perfectTableRun(step, 1000);
     run.clicks.splice(3, 0, { cell: { value: 9, color: 'black' }, ts: 3500 });
     await h.c.submitTable(run);
-    const view = partView(h);
-    expect(view).toMatchObject({
-      module: 'schulte',
-      title: 'Таблицы Шульте',
-      lBefore: 0,
-      score: 24 / 25,
-      lines: ['Время: 25,0 с', 'Ошибки: 1'],
-      flags: ['calibration'],
-    });
+    const view = await lastPart(h);
+    expect(view).toMatchObject({ lBefore: 0, score: 24 / 25, flags: ['calibration'] });
+    expect(view.summary).toMatchObject({ timeMs: 25_000, errors: 1 });
     expect(view.lAfter).toBeCloseTo(2 * (24 / 25 - 0.8) / 0.2, 9);
-    expect(view.changes.map((ch) => ch.label)).toEqual(['Лимит времени']);
   });
 
   it('a restart of block 0 deals a new table, of blocks 1–2 keeps it; block 3 has its own (F10)', async () => {
@@ -3165,7 +3229,7 @@ describe('SessionController — tables', () => {
     expect(rows.map((b) => (JSON.parse(b.paramsJson) as { tableSeed: number }).tableSeed)).toEqual([tableSeed, tableSeed]);
   });
 
-  it('«what changed» after a normal series block names no reshuffle: the series never reshuffles (T-R62)', async () => {
+  it('a block of the series never reshuffles, though the level would (T-R62)', async () => {
     // L_saved 15: the segment starts at 14, below the reshuffle (from L 15), and a perfect run lifts it above.
     const repo = await calibratedRepo(stateWith('gorbov', { lSaved: 15, lastTrainedAt: T0, lifetimeBlocks: 10 }));
     const h = await begin(planFree('gorbov', 4), { repo });
@@ -3173,37 +3237,33 @@ describe('SessionController — tables', () => {
     const step = expectStep(h.c, 'table_block');
     expect(step.params.reshuffleEvery).toBeNull();
     await h.c.submitTable(perfectTableRun(step));
-    const view = partView(h);
+    const view = await lastPart(h);
     expect(view.lBefore).toBe(14);
     expect(view.lAfter).toBeGreaterThanOrEqual(15);
     expect(gorbovParams(view.lAfter, 'black_up').reshuffleEvery).not.toBeNull();
-    expect(view.changes.map((ch) => ch.label)).toEqual(['Лимит времени']);
-    // The next block of the series plays as the summary says: no reshuffle.
+    // The next block of the series: no reshuffle.
     await afterPart(h);
     if (h.c.step.kind === 'instruction') h.c.ackInstruction();
     expect(expectStep(h.c, 'table_block').params.reshuffleEvery).toBeNull();
   });
 
-  it('«what changed» after series block 2 describes the next block, an own table that may reshuffle (T-R65)', async () => {
+  it('after series block 2 the next block is an own table that may reshuffle (T-R65)', async () => {
     const repo = await calibratedRepo(stateWith('gorbov', { lSaved: 15, lastTrainedAt: T0, lifetimeBlocks: 10 }));
     const h = await begin(tableMinutes(4), { repo });
-    const views: BlockSummaryView[] = [];
+    const views: Part[] = [];
     for (let k = 0; k < 3; k++) {
       if (h.c.step.kind === 'instruction') h.c.ackInstruction();
       const step = expectStep(h.c, 'table_block');
       expect(step.params.reshuffleEvery).toBeNull();
       await h.c.submitTable(perfectTableRun(step));
-      views.push(partView(h));
+      views.push(await lastPart(h));
       await afterPart(h);
     }
-    const [, second, third] = views;
-    // Block 1 → block 2: both of the series, no reshuffle on either side.
-    expect(second?.changes.map((ch) => ch.label)).toEqual(['Лимит времени']);
+    const [, , third] = views;
     // Block 2 → block 3: block 3 deals its own table and reshuffles from L 15.
     expect(third?.lAfter).toBeGreaterThanOrEqual(15);
     const after = gorbovParams(third?.lAfter ?? 0, 'alternate');
     expect(after.reshuffleEvery).not.toBeNull();
-    expect(third?.changes.map((ch) => ch.label)).toEqual(['Лимит времени', 'Перемешивание']);
     if (h.c.step.kind === 'instruction') h.c.ackInstruction();
     expect(expectStep(h.c, 'table_block').params.reshuffleEvery).not.toBeNull();
   });
@@ -3249,20 +3309,9 @@ describe('SessionController — memory', () => {
     expect(block).toMatchObject({ kind: 'memory_block', L: 0, mode: 'digits', params: memoryParams(0, 'digits'), protocol: 'fixed', audio: null });
     expect(block.trials).toEqual(generateMemoryTrials(memoryParams(0, 'digits'), 'digits', 10, createRng(deriveSeed(3, '0:0:0'))));
     await h.c.submitMemory(perfectMemoryAnswers(block.trials));
-    const view = partView(h);
-    expect(view).toMatchObject({
-      module: 'memory',
-      title: 'Память',
-      lBefore: 0,
-      score: 1,
-      lines: ['Верных позиций: 100 % · точных рядов: 10 из 10 · длина 4 (цифры)'],
-      flags: ['calibration'],
-      showLevel: true,
-    });
+    const view = await lastPart(h);
+    expect(view).toMatchObject({ lBefore: 0, score: 1, flags: ['calibration'] });
     expect(view.lAfter).toBeGreaterThan(0);
-    // What changes for the next block, which plays positions (T-R78).
-    expect(view.changes).toEqual(describeMemoryChanges('digits', 0, 'positions', view.lAfter));
-    expect(view.changes[0]).toEqual({ label: 'Режим', from: 'цифры', to: 'позиции' });
     const [row] = await h.repo.listBlocks();
     expect(row).toMatchObject({ module: 'memory', lBefore: 0, lAfter: view.lAfter, score: 1 });
     expect(JSON.parse(row?.summaryJson ?? '')).toEqual({
@@ -3292,9 +3341,8 @@ describe('SessionController — memory', () => {
       timeMs: 3000,
     }));
     await h.c.submitMemory(answers);
-    const view = partView(h);
+    const view = await lastPart(h);
     expect(view.score).toBeCloseTo(0.8, 12);
-    expect(view.lines).toEqual(['Верных позиций: 80 % · точных рядов: 4 из 10 · длина 7 (цифры)']);
     const [row] = (await h.repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId);
     expect(row?.score).toBeCloseTo(0.8, 12);
     expect(JSON.parse(row?.summaryJson ?? '')).toMatchObject({ exact: 4, positionsCorrect: 56, partial: 56 / 70 });
@@ -3313,9 +3361,7 @@ describe('SessionController — memory', () => {
       expect(block.params).toEqual(memoryParams(block.L, block.mode));
       h.clock.advance(10_000);
       await h.c.submitMemory(perfectMemoryAnswers(block.trials));
-      const view = partView(h);
-      expect(view.lBefore).toBe(block.L);
-      expect(view.changes).toEqual(describeMemoryChanges(block.mode, block.L, nextMemoryMode(block.mode), view.lAfter));
+      expect((await lastPart(h)).lBefore).toBe(block.L);
       await afterPart(h);
     }
     expect(modes).toEqual(['digits', 'positions', 'card3x3', 'letters']);
@@ -3338,7 +3384,7 @@ describe('SessionController — memory', () => {
         await afterPart(h);
       }
       modes.push(played);
-      expect(await drive(h)).toEqual(['wellbeing', 'done']);
+      expect(await drive(h)).toEqual(['wellbeing', 'done:card']);
       clock.advance(DAY);
     }
     // The first session ends on positions, so the next starts at the card (with its lesson); after letters it wraps.
@@ -3436,7 +3482,7 @@ describe('SessionController — memory', () => {
     }
   });
 
-  it('a 3×3 card with sound carries CARD_AUDIO and says so (F13)', async () => {
+  it('a 3×3 card with sound carries CARD_AUDIO and stores it (F13)', async () => {
     // L_saved 22 today: the segment starts at 21, where the card plays 9 digits for 5 s with sound.
     const repo = await calibratedRepo(stateWith('memory', { lSaved: 22, lastTrainedAt: T0, lifetimeBlocks: 10 }));
     await cardNext(repo);
@@ -3449,8 +3495,6 @@ describe('SessionController — memory', () => {
         expect(b.trials.every((t) => t.sound && t.cardMs === 5000)).toBe(true);
         // 7 of the 9 positions of every row right (s ≈ 0.78): the level stays where the card has its sound.
         await h.c.submitMemory(b.trials.map((t) => ({ given: t.items.slice(0, 7), timeMs: 3000 })));
-        const view = partView(h);
-        expect(view.lines[0]).toMatch(/ · длина 9 \(карточка 3×3, 5 с, со звуком\)$/);
         const row = (await h.repo.listBlocks()).filter((r) => r.sessionId === h.c.sessionId).at(-1);
         expect(JSON.parse(row?.summaryJson ?? '')).toMatchObject({ mode: 'card3x3', length: 9, exposureMs: 5000, sound: true });
       } else {
@@ -3463,55 +3507,49 @@ describe('SessionController — memory', () => {
     expect(audios).toEqual([CARD_AUDIO, null, null]);
   });
 
-  it('a card whose sound never started stores sound: false and says the sound did not play (T-R67)', async () => {
+  it('a card whose sound never started stores sound: false, and its result says the sound did not play (T-R67)', async () => {
     const repo = await calibratedRepo(stateWith('memory', { lSaved: 22, lastTrainedAt: T0, lifetimeBlocks: 10 }));
     await cardNext(repo);
     const h = await begin(planFree('memory', 5), { repo });
-    const lines: string[][] = [];
     const rows: BlockRow[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const b = memoryBlock(h);
       const given = (t: (typeof b.trials)[number]) => t.items.map((x, k) => (k < Math.round(0.8 * t.items.length) ? x : ''));
       if (b.mode === 'card3x3') await h.c.submitMemory(b.trials.map((t) => ({ given: given(t), timeMs: 3000 })), false);
       else await h.c.submitMemory(b.trials.map((t) => ({ given: given(t), timeMs: 3000 })));
-      lines.push(partView(h).lines);
       rows.push(...(await h.repo.listBlocks()).filter((r) => r.sessionId === h.c.sessionId).slice(-1));
-      await afterPart(h);
+      if (i < 3) await afterPart(h);
     }
-    // The card is the first part (U-R27).
-    const card = lines[0] ?? [];
-    expect(card[0]).toMatch(/ · длина 9 \(карточка 3×3, 5 с\)$/);
-    expect(card.at(-1)).toBe(AUDIO_NOT_PLAYED);
-    // The blocks without sound have no such line.
-    expect(lines.slice(1).flat()).not.toContain(AUDIO_NOT_PLAYED);
+    // The card is the first part (U-R27); the result of the four says the sound did not play (flag 9 §7.7).
+    expect(resultView(h).flag).toBe('Звук не воспроизводился: проверь наушники и громкость помех в настройках.');
     const [row] = rows;
     expect(JSON.parse(row?.summaryJson ?? '')).toMatchObject({ mode: 'card3x3', exposureMs: 5000, sound: false });
     // The parameters keep what was planned: a card with sound.
     expect(JSON.parse(row?.paramsJson ?? '')).toMatchObject({ mode: 'card3x3', sound: true });
   });
 
-  it('a card whose sound played keeps sound: true and no note (T-R67)', async () => {
+  it('a card whose sound played keeps sound: true, and its result has no note (T-R67)', async () => {
     const repo = await calibratedRepo(stateWith('memory', { lSaved: 22, lastTrainedAt: T0, lifetimeBlocks: 10 }));
     await repo.addBlock(block('card', 'calibrated', T0, { module: 'memory', paramsJson: '{"mode":"card3x3"}' }), [], []);
     const h = await begin(planFree('memory', 5), { repo });
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const b = memoryBlock(h);
       const answers = b.trials.map((t) => ({ given: t.items.map((x, k) => (k < Math.round(0.8 * t.items.length) ? x : '')), timeMs: 3000 }));
       await h.c.submitMemory(answers, b.mode === 'card3x3' ? true : undefined);
       if (b.mode === 'card3x3') {
-        const view = partView(h);
-        expect(view.lines).toEqual([expect.stringMatching(/ · длина 9 \(карточка 3×3, 5 с, со звуком\)$/)]);
         const row = (await h.repo.listBlocks()).filter((r) => r.sessionId === h.c.sessionId).at(-1);
         expect(JSON.parse(row?.summaryJson ?? '')).toMatchObject({ sound: true });
       }
-      await afterPart(h);
+      if (i < 3) await afterPart(h);
     }
+    const view = resultView(h);
+    expect([view.flag, ...view.details.map((d) => d.value)].some((t) => t?.startsWith('Звук не воспроизводился') === true)).toBe(false);
   });
 
   it('discardBlock keeps the memory level', async () => {
     const h = await begin(planFree('memory', 5));
     await h.c.submitMemory(perfectMemoryAnswers(memoryBlock(h).trials));
-    const lAfter = partView(h).lAfter;
+    const lAfter = (await lastPart(h)).lAfter;
     await afterPart(h);
     const before = memoryBlock(h);
     expect(before.L).toBe(lAfter);
@@ -3540,9 +3578,9 @@ describe('SessionController — memory', () => {
     const block = memoryBlock(h);
     expect(block.trials).toHaveLength(3);
     await h.c.submitMemory(perfectMemoryAnswers(block.trials));
-    const view = partView(h);
+    const view = await lastPart(h);
     expect(view.score).toBe(1);
-    expect(view.lines[0]).toBe('Верных позиций: 100 % · точных рядов: 3 из 3 · длина 4 (цифры)');
+    expect(view.summary).toMatchObject({ exact: 3, positionsCorrect: 12, length: 4 });
   });
 });
 
@@ -3563,10 +3601,11 @@ describe('SessionController — number series', () => {
     answers[2] = { itemId: block.items[2]?.id ?? '', given: null, timeMs: 30_000 };
     await h.c.submitNumSeries(answers);
 
-    const view = partView(h);
-    expect(view).toMatchObject({ module: 'numseries', title: 'Числовые ряды', lBefore: 0, lAfter: 0, changes: [], score: 0.7, flags: [], showLevel: false });
-    // (31 + 9 + 30 + 7 · 5) / 10 = 10,5 s; every limit is 30 s, so no limit part.
-    expect(view.lines).toEqual(['Верно 7 из 10 · пропущено 0 · среднее время 10,5 с']);
+    const view = await lastPart(h);
+    expect(view).toMatchObject({ lBefore: 0, lAfter: 0, score: 0.7, flags: [] });
+    // The result of the set (§7.6): (31 + 9 + 30 + 7 · 5) / 10 = 10,5 s; the one item without an answer ran out of time.
+    expect(resultView(h).keyLine).toBe('Верно 7 из 10');
+    expect(detailLines(h)).toEqual(expect.arrayContaining(['Верно: 7 из 10', 'Не успел: 1', 'Пропустил: 0', 'Среднее время на задание: 10,5 с', 'Времени на задание: до 30 с']));
 
     const items = await h.repo.listLogicItems();
     expect(items).toHaveLength(10);
@@ -3592,7 +3631,7 @@ describe('SessionController — number series', () => {
     answers[3] = { itemId: skipped?.id ?? '', given: null, timeMs: 6500, skipped: true };
     await h.c.submitNumSeries(answers);
 
-    expect(partView(h).lines).toEqual([expect.stringMatching(/^Верно 9 из 10 · пропущено 1 · среднее время \d+,\d с$/)]);
+    expect(detailLines(h)).toEqual(expect.arrayContaining(['Верно: 9 из 10', 'Не успел: 0', 'Пропустил: 1']));
     const [row] = await h.repo.listBlocks();
     const summary = JSON.parse(row?.summaryJson ?? '{}') as { correct: number; items: { skipped?: boolean; given: unknown; timeMs: number }[] };
     expect(summary.correct).toBe(9);
@@ -3611,7 +3650,7 @@ describe('SessionController — number series', () => {
     expect(await other.repo.getRatings()).toEqual(ratings);
   });
 
-  it('numseries stores per-item limits and names the shortest', async () => {
+  it('numseries stores per-item limits; the result names the longest', async () => {
     const repo = new MemoryRepository();
     await repo.saveRatings(new Map(TRAINING_FAMILIES.map((f) => [f, { rating: 1900, n: 60 }])));
     const h = await begin(planFree('numseries', 21), { repo });
@@ -3624,10 +3663,8 @@ describe('SessionController — number series', () => {
     }
     await h.c.submitNumSeries(perfectSeriesAnswers(block.items));
 
-    const shortest = Math.min(...limits) / 1000;
-    const seconds = Number.isInteger(shortest) ? String(shortest) : shortest.toFixed(1).replace('.', ',');
-    const view = partView(h);
-    expect(view.lines).toEqual([`Верно 10 из 10 · пропущено 0 · среднее время 5,0 с · самый короткий лимит ${seconds} с`]);
+    const longest = String(Math.max(...limits) / 1000).replace('.', ',');
+    expect(detailLines(h)).toEqual(expect.arrayContaining(['Среднее время на задание: 5,0 с', `Времени на задание: до ${longest} с`]));
     expect((await h.repo.listLogicItems()).map((i) => i.timeLimitMs)).toEqual(limits);
     const [stored] = await h.repo.listBlocks();
     expect(JSON.parse(stored?.paramsJson ?? '')).toEqual({ items: 10, itemLimitsMs: limits, totalLimitMs: null });
@@ -3708,7 +3745,7 @@ describe('SessionController — diagnostics', () => {
         }
         h.clock.advance(MIN);
         await h.c.submitReaction(playTimeline(s.specs, skipsPractice));
-        expect(partView(h).score).toBe(1); // practice misses do not count
+        expect((await lastPart(h)).score).toBe(1); // practice misses do not count
       } else if (s.kind === 'table_block') {
         levels.push([`${s.module}:${s.task}`, s.L]);
         await h.c.submitTable(perfectTableRun(s));
@@ -3720,7 +3757,7 @@ describe('SessionController — diagnostics', () => {
         expect(s.totalLimitMs).toBe(600_000);
         expect(s.items.every((it) => it.timeLimitMs === null)).toBe(true);
         await h.c.submitNumSeries(perfectSeriesAnswers(s.items, 20_000));
-      } else if (s.kind === 'summary') await afterPart(h);
+      } else if (s.kind === 'rest') await afterPart(h);
       else throw new Error(`unexpected ${s.kind}`);
     }
     expect(levels).toEqual([
@@ -3733,20 +3770,18 @@ describe('SessionController — diagnostics', () => {
       ['gorbov:alternate', 0],
     ]);
     expect(seen).not.toContain('wellbeing');
-    // As in 0.3.0: the summary after every block and the next task's instruction (§11.4, task U4a2); no rest.
+    // Between blocks the rest or the rule (§11.4): each task of the table is its own rule; no result (§7.10).
     const gorbov = seen.indexOf('instruction:gorbov');
-    expect(seen.slice(gorbov, gorbov + 9)).toEqual([
+    expect(seen.slice(gorbov, gorbov + 7)).toEqual([
       'instruction:gorbov',
       'table_block:gorbov:black_up',
-      'summary',
       'instruction:gorbov',
       'table_block:gorbov:red_down',
-      'summary',
       'instruction:gorbov',
       'table_block:gorbov:alternate',
-      'summary',
+      'instruction:numseries',
     ]);
-    expect(seen.filter((x) => x.startsWith('rest'))).toEqual([]);
+    expect(seen.filter((x) => x.startsWith('rest') || x.startsWith('result'))).toEqual([]);
 
     const expected: DiagnosticResults = {
       ...EMPTY_RESULTS,
@@ -3766,7 +3801,7 @@ describe('SessionController — diagnostics', () => {
       seriesForm: 'v2',
       seriesFormIndex: 0,
     };
-    const done = expectStep(h.c, 'done');
+    const done = legacyOf(h);
     expect(done.diagnostic).toEqual(expected);
     expect(done.seriesTotal).toBe(20);
     const diags = await repo.listDiagnostics();
@@ -3786,12 +3821,12 @@ describe('SessionController — diagnostics', () => {
   });
 
   it('the done step says when new parts count in the index: first 0.2.0 diagnostic after a 0.1.0 one, not the first ever (W2-R31)', async () => {
-    const play = async (h: Harness): Promise<StepOf<'done'>> => {
+    const play = async (h: Harness): Promise<LegacyCheckDone> => {
       await drive(h);
-      return expectStep(h.c, 'done');
+      return legacyOf(h);
     };
     const first = await play(await begin(planDiagnostic(1), { scale: 0.02 }));
-    expect(first.diagnostic?.memorySpan).not.toBeNull();
+    expect(first.diagnostic.memorySpan).not.toBeNull();
     expect(first.indexDeferred).toBe(false);
 
     const repo = new MemoryRepository();
@@ -3800,7 +3835,7 @@ describe('SessionController — diagnostics', () => {
     await repo.addDiagnostic({ id: 'd1', sessionId: 'w1', number: 1, at: '2026-10-01T10:30:00.000Z', resultsJson: JSON.stringify(w1) });
     const clock = new Clock();
     const upgrade = await play(await begin(planDiagnostic(2), { repo, clock, scale: 0.02 }));
-    expect(upgrade.diagnostic?.memorySpan).not.toBeNull();
+    expect(upgrade.diagnostic.memorySpan).not.toBeNull();
     expect(upgrade.indexDeferred).toBe(true);
     clock.advance(DAY);
     const second = await play(await begin(planDiagnostic(3), { repo, clock, scale: 0.02 }));
@@ -3816,7 +3851,7 @@ describe('SessionController — diagnostics', () => {
     const log = await repo.listLog(5);
     expect(log.some((r) => r.level === 'error' && r.message.includes('earlier diagnostics') && r.detail.includes('disk I/O error'))).toBe(true);
     await drive(h);
-    const done = expectStep(h.c, 'done');
+    const done = legacyOf(h);
     expect(done.diagnostic).not.toBeNull();
     expect(done.indexDeferred).toBe(false);
     expect(done.comparison).toBeNull();
@@ -3843,8 +3878,8 @@ describe('SessionController — diagnostics', () => {
     await repo.addDiagnostic(row1);
     const h = await begin(planDiagnostic(3), { repo, scale: 0.02 });
     await drive(h);
-    const done = expectStep(h.c, 'done');
-    const diagnostic = done.diagnostic as DiagnosticResults;
+    const done = legacyOf(h);
+    const diagnostic = done.diagnostic;
     expect(done.comparison).toEqual({
       previous: { number: 1, at: '2026-10-05T10:30:00.000Z', metrics: parseResults(row1) },
       readiness: readinessOfLatest([m2, m1], diagnostic).overall,
@@ -3859,8 +3894,8 @@ describe('SessionController — diagnostics', () => {
   it('the very first diagnostic has nothing to compare with; its index is readinessOfLatest of it alone', async () => {
     const h = await begin(planDiagnostic(1), { scale: 0.02 });
     await drive(h);
-    const done = expectStep(h.c, 'done');
-    const d = done.diagnostic as DiagnosticResults;
+    const done = legacyOf(h);
+    const d = done.diagnostic;
     expect(done.comparison).toEqual({ previous: null, readiness: readinessOfLatest([], d).overall, readinessPrevious: null, earlierUnreadable: false });
     expect(done.comparison?.readiness).toEqual(expect.any(Number));
   });
@@ -3873,8 +3908,8 @@ describe('SessionController — diagnostics', () => {
     await repo.addDiagnostic({ id: 'd2', sessionId: 's2', number: 2, at: '2026-10-05T10:30:00.000Z', resultsJson: '42' });
     const h = await begin(planDiagnostic(3), { repo, scale: 0.02 });
     await drive(h);
-    const done = expectStep(h.c, 'done');
-    const d = done.diagnostic as DiagnosticResults;
+    const done = legacyOf(h);
+    const d = done.diagnostic;
     expect(done.comparison).toEqual({ previous: null, readiness: readinessOfLatest([], d).overall, readinessPrevious: null, earlierUnreadable: true });
   });
 
@@ -3894,12 +3929,12 @@ describe('SessionController — diagnostics', () => {
         expect(s.totalLimitMs).toBe(12_000);
         await h.c.submitNumSeries(perfectSeriesAnswers(s.items).map((a, idx) => ({ ...a, timeMs: idx === 2 ? 3001 : 4500 })));
       } else if (s.kind === 'memory_block') await h.c.submitMemory(perfectMemoryAnswers(s.trials));
-      else if (s.kind === 'summary') await afterPart(h);
+      else if (s.kind === 'rest') await afterPart(h);
       else throw new Error(`unexpected ${s.kind}`);
     }
-    const done = expectStep(h.c, 'done');
-    expect(done.diagnostic?.gorbov).toBeNull();
-    expect(done.diagnostic?.numseriesCorrect).toBe(2);
+    const done = legacyOf(h);
+    expect(done.diagnostic.gorbov).toBeNull();
+    expect(done.diagnostic.numseriesCorrect).toBe(2);
     expect(done.seriesTotal).toBe(3);
   });
 
@@ -3927,11 +3962,11 @@ describe('SessionController — diagnostics', () => {
     };
     await playReaction(h, uneven);
     await afterPart(h);
-    const done = expectStep(h.c, 'done');
+    const done = legacyOf(h);
     // 50 trials after 5 practice ones: 48 hits, 280 ms eight times (two of its trials were false starts), the rest ten.
     const hits = [...Array<number>(8).fill(280), ...[290, 300, 310, 320].flatMap((rt) => Array<number>(10).fill(rt))];
     expect(done.diagnostic).toMatchObject({ pzmrIqrRt: 20, pzmrFalseStarts: 2 });
-    expect(done.diagnostic?.pzmrSdRt).toBeCloseTo(sdTrimmed(hits), 10);
+    expect(done.diagnostic.pzmrSdRt).toBeCloseTo(sdTrimmed(hits), 10);
     const [row] = await h.repo.listDiagnostics();
     expect(JSON.parse(row?.resultsJson ?? '')).toEqual(done.diagnostic);
   });
@@ -3966,9 +4001,9 @@ describe('SessionController — diagnostics', () => {
         const answers = spanPlayer(s.trials, 7).slice(0, 12);
         expect(spanProtocolStops(s.trials, answers)).toBe(true);
         await h.c.submitMemory(answers);
-        const view = partView(h);
-        expect(view).toMatchObject({ module: 'memory', score: 10 / 12, lines: ['Верно воспроизведено: 10 из 12', 'Объём памяти: 7 цифр'], showLevel: false });
-      } else if (s.kind === 'summary') await afterPart(h);
+        const view = await lastPart(h);
+        expect(view).toMatchObject({ score: 10 / 12, summary: { protocol: 'span', exact: 10, span: 7 } });
+      } else if (s.kind === 'rest') await afterPart(h);
       else throw new Error(`unexpected ${s.kind}`);
     }
     expect(blocks).toEqual([
@@ -3986,7 +4021,7 @@ describe('SessionController — diagnostics', () => {
       'memory:span:20',
     ]);
     expect(memory?.trials).toEqual(spanProtocolTrials(createRng(diagnosticSegmentSeed(1, 'memory'))));
-    const done = expectStep(h.c, 'done');
+    const done = legacyOf(h);
     expect(done.diagnostic).toEqual({
       pzmrMedianRt: 300,
       pzmrMeanRt: 300,
@@ -4058,9 +4093,9 @@ describe('SessionController — diagnostics', () => {
     expect(expectStep(h.c, 'notice').module).toBe('stroop');
     h.c.ackNotice();
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer, { dropped: droppedFive }));
-    expect(partView(h).flags).toEqual(['timing_unreliable']);
+    expect((await lastPart(h)).flags).toEqual(['timing_unreliable']);
     await afterPart(h);
-    const done = expectStep(h.c, 'done');
+    const done = legacyOf(h);
     // The value is kept (from the trials whose onset frame was not dropped) and marked.
     expect(done.diagnostic).toMatchObject({ stroopCongruentRt: 300, stroopIncongruentRt: 300, stroopInterferenceMs: 0, unreliable: ['stroop'] });
   });
@@ -4081,9 +4116,9 @@ describe('SessionController — diagnostics', () => {
     expectStep(h.c, 'memory_block');
     expect(await h.repo.listBlocks()).toEqual([]);
     await h.c.submitMemory(answers.slice(0, 6));
-    expect(partView(h).lines).toEqual(['Верно воспроизведено: 4 из 6', 'Объём памяти: 4 цифры']);
+    expect((await lastPart(h)).summary).toMatchObject({ protocol: 'span', exact: 4, span: 4 });
     await afterPart(h);
-    expect(expectStep(h.c, 'done').diagnostic).toMatchObject({ memorySpan: 4, unreliable: [] });
+    expect(legacyOf(h).diagnostic).toMatchObject({ memorySpan: 4, unreliable: [] });
   });
 
   it('a span protocol that never stops takes one answer per trial', async () => {
@@ -4091,9 +4126,9 @@ describe('SessionController — diagnostics', () => {
     h.c.ackInstruction();
     const step = expectStep(h.c, 'memory_block');
     await h.c.submitMemory(perfectMemoryAnswers(step.trials));
-    expect(partView(h)).toMatchObject({ score: 1, lines: ['Верно воспроизведено: 20 из 20', 'Объём памяти: 12 цифр'] });
+    expect(await lastPart(h)).toMatchObject({ score: 1, summary: { exact: 20, span: 12 } });
     await afterPart(h);
-    expect(expectStep(h.c, 'done').diagnostic?.memorySpan).toBe(12);
+    expect(legacyOf(h).diagnostic.memorySpan).toBe(12);
   });
 
   it('the three diagnostic Горбов tasks keep their own seeds and share one table (F10)', async () => {
@@ -4114,7 +4149,7 @@ describe('SessionController — diagnostics', () => {
     // The task seeds drive nothing but reshuffles, which the diagnostic never has.
     expect(seeds).toEqual([seg, deriveSeed(seg, 'run:1'), deriveSeed(seg, 'run:2')]);
     expect([...tables]).toEqual([JSON.stringify(generateGorbovTable(createRng(seg)))]);
-    expect(expectStep(h.c, 'done').diagnostic?.gorbovOneTable).toBe(true);
+    expect(legacyOf(h).diagnostic.gorbovOneTable).toBe(true);
     const [row] = await h.repo.listDiagnostics();
     expect(parseResults(row ?? { resultsJson: '' })?.gorbovOneTable).toBe(true);
   });
@@ -4156,7 +4191,7 @@ describe('SessionController — diagnostics', () => {
       ['series', counted],
       ['series', counted],
     ]);
-    expect(expectStep(h.c, 'done').diagnostic?.gorbovOneTable).toBe(true);
+    expect(legacyOf(h).diagnostic.gorbovOneTable).toBe(true);
   });
 
   it('a discarded diagnostic block is replaced by one from a derived seed, same L', async () => {
@@ -4199,9 +4234,9 @@ describe('SessionController — diagnostics', () => {
     const seed = deriveSeed(diagnosticSegmentSeed(1, 'pzmr'), 'retry:1');
     expect(again.specs.slice(5)).toEqual(pzmr.generateBlock(pzmr.params(0), createRng(seed), 'keyboard', 50));
     await h.c.submitReaction(playTimeline(again.specs, perfectPlayer));
-    expect(partView(h).flags).toEqual([]);
+    expect((await lastPart(h)).flags).toEqual([]);
     await afterPart(h);
-    const done = expectStep(h.c, 'done');
+    const done = legacyOf(h);
     expect(done.diagnostic).toMatchObject({ pzmrMedianRt: 300, unreliable: [] });
     expect(await h.repo.listBlocks()).toHaveLength(1);
   });
@@ -4212,10 +4247,8 @@ describe('SessionController — diagnostics', () => {
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer, { dropped: droppedFive }));
     h.c.ackNotice();
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer, { dropped: droppedFive }));
-    const summary = expectStep(h.c, 'summary');
-    expect(summary.view.flags).toEqual(['timing_unreliable']);
-    await afterPart(h);
-    const done = expectStep(h.c, 'done');
+    expect((await lastPart(h)).flags).toEqual(['timing_unreliable']);
+    const done = legacyOf(h);
     expect(done.diagnostic).toMatchObject({ pzmrMedianRt: 300, unreliable: ['pzmr'] });
     const [row] = await h.repo.listDiagnostics();
     expect(JSON.parse(row?.resultsJson ?? '')).toMatchObject({ unreliable: ['pzmr'] });
@@ -4225,7 +4258,7 @@ describe('SessionController — diagnostics', () => {
   it('training never replays an unreliable block (the flag keeps the level instead)', async () => {
     const h = await begin(planFree('pzmr', 1));
     const s = await playReaction(h, perfectPlayer, (idx) => idx < 2);
-    expect(s.view.flags).toContain('timing_unreliable');
+    expect(s.flags).toContain('timing_unreliable');
     expect(() => {
       h.c.ackNotice();
     }).toThrow(/expected step notice/);
@@ -4252,7 +4285,7 @@ describe('SessionController — diagnostics', () => {
     // One press 300 ms into a no-go trial (inside its window): a no-go press.
     const respond: Respond = (spec, idx) => (idx === noGo ? { key: block.keys[0] as InputKey, rtMs: 300 } : perfectPlayer(spec, idx));
     await h.c.submitReaction(playTimeline(block.specs, respond));
-    const view = partView(h);
+    const view = await lastPart(h);
     const [row] = await h.repo.listBlocks();
     const summary = JSON.parse(row?.summaryJson ?? '{}') as { counts: unknown; score: number; penalizedScore: number };
     expect(summary.counts).toMatchObject({ commission: 1, false_start: 0, wrong: 0 });
@@ -4261,14 +4294,15 @@ describe('SessionController — diagnostics', () => {
     expect(row?.score).toBe(summary.penalizedScore);
     expect(view.score).toBe(summary.score);
     await afterPart(h);
-    expect(expectStep(h.c, 'done').diagnostic?.gonogoScore).toBe(summary.score * 100);
+    expect(legacyOf(h).diagnostic.gonogoScore).toBe(summary.score * 100);
   });
 
-  it('diagnostic summaries do not show a level (M5)', async () => {
+  it('a diagnostic block keeps its fixed level and shows no result (M5, §7.10)', async () => {
     const h = await begin(pzmrOnly());
     h.c.ackInstruction();
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    expect(partView(h).showLevel).toBe(false);
+    expect(await lastPart(h)).toMatchObject({ lBefore: 0, lAfter: 0, flags: [] });
+    expect(h.c.step.kind).toBe('done');
   });
 
   it('a diagnostic plan needs its number', async () => {
@@ -4314,7 +4348,7 @@ describe('SessionController — diagnostics', () => {
     expect(seeds(first)).toEqual(formSeeds(1));
     await first.c.submitNumSeries(perfectSeriesAnswers(expectStep(first.c, 'numseries_block').items));
     await drive(first);
-    expect(expectStep(first.c, 'done').diagnostic?.seriesFormIndex).toBe(1);
+    expect(legacyOf(first).diagnostic.seriesFormIndex).toBe(1);
     const [stored] = await repo.listDiagnostics();
     expect(parseResults(stored ?? { resultsJson: '' })?.seriesFormIndex).toBe(1);
     // Diagnostic 2 (seed index 2, whose own form is 1) plays form 2: form 1 does not come twice in a row.
@@ -4327,7 +4361,7 @@ describe('SessionController — diagnostics', () => {
     expect(seeds(second)).toEqual(formSeeds(3));
     await second.c.submitNumSeries(perfectSeriesAnswers(expectStep(second.c, 'numseries_block').items));
     await drive(second);
-    expect(expectStep(second.c, 'done').diagnostic?.seriesFormIndex).toBe(3);
+    expect(legacyOf(second).diagnostic.seriesFormIndex).toBe(3);
     // Diagnostic 3 then plays form 4.
     const third = await begin(seriesOnly(3), { repo });
     third.c.ackInstruction();
@@ -4446,9 +4480,9 @@ describe('SessionController — Esc policy (F11)', () => {
     const normal = await playReaction(mix);
     await afterPart(mix);
     if (mix.c.step.kind === 'instruction') mix.c.ackInstruction();
-    expect(expectStep(mix.c, 'reaction_block').L).toBe(normal.view.lAfter);
-    expect(await mix.c.discardBlock('user', 0.5)).toEqual(counted(normal.view.lAfter));
-    expect((await storedRows(mix))[1]).toMatchObject({ flags: ['overload', 'discarded'], lAfter: normal.view.lAfter, score: 0 });
+    expect(expectStep(mix.c, 'reaction_block').L).toBe(normal.lAfter);
+    expect(await mix.c.discardBlock('user', 0.5)).toEqual(counted(normal.lAfter));
+    expect((await storedRows(mix))[1]).toMatchObject({ flags: ['overload', 'discarded'], lAfter: normal.lAfter, score: 0 });
 
     // A finisher of РДО plays L_saved + 3: a counted Esc leaves its level there too.
     const finRepo = await calibratedRepo(stateWith('rdo', { lSaved: 10, lastTrainedAt: YESTERDAY, lifetimeBlocks: 10 }));
@@ -4470,7 +4504,10 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(runRow).toMatchObject({ module: 'pzmr', flags: ['test_format', 'discarded'], lBefore: 6, lAfter: 6, score: 0 });
     // No metrics: the run is never anyone's best.
     expect(summaryOf(runRow)).toEqual({ discarded: { reason: 'user', progress: 0.5 } });
-    // No summary for a part counted as 0: the next segment straight away.
+    // Its one part was counted as 0: the segment still ends with its result (U-R29), which says so (flag 3 §7.7).
+    expect(expectStep(run.c, 'result').exercise).toBe('pzmr');
+    expect(resultView(run)).toMatchObject({ title: 'Длинная серия: простая реакция', verdict: null, flag: 'Одна часть была прервана и считается неудачной.' });
+    await run.c.continueAfterResult();
     expect(expectStep(run.c, 'instruction').view.exercise).toBe('szmr');
   });
 
@@ -4498,7 +4535,9 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(summary).toMatchObject({ correct: 3, total: 10, discarded: { reason: 'user', progress: 0.4 } });
     expect(summary.items.map((it) => it.skipped)).toEqual([undefined, undefined, undefined, undefined, true, true, true, true, true, true]);
     expect(summary.items.map((it) => it.itemId)).toEqual(block.items.map((it) => it.id));
-    // Free number series play one block (§6.3); a block counted after Esc is that block, so the session ends (§6.4).
+    // Free number series play one block (§6.3); a block counted after Esc is that block: its result, then the end (§6.4).
+    expect(expectStep(h.c, 'result')).toMatchObject({ exercise: 'numseries', last: true });
+    await h.c.continueAfterResult();
     expectStep(h.c, 'done');
   });
 
@@ -4567,21 +4606,21 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(await h.c.discardBlock('user', 0.5)).toMatchObject({ kind: 'counted', lBefore: 5, lAfter: 3 });
     // s 14/15 ≥ 0.9 gets no first-block boost: g = 1.
     const next = await playReaction(h, missFirst);
-    expect(next.view.lBefore).toBe(3);
-    expect(next.view.lAfter - 3).toBeCloseTo((14 / 15 - 0.8) / 0.2, 9);
+    expect(next.lBefore).toBe(3);
+    expect(next.lAfter - 3).toBeCloseTo((14 / 15 - 0.8) / 0.2, 9);
   });
 
   it('a counted Esc block is not the previous block of g = 2 (T-R10)', async () => {
     const repo = await calibratedRepo(stateWith('pzmr', { lSaved: 6, lastTrainedAt: T0, lifetimeBlocks: 3 }));
     const h = await begin(planFree('pzmr', 1), { repo });
     const first = await playReaction(h);
-    expect(first.view.score).toBe(1);
+    expect(first.score).toBe(1);
     await afterPart(h);
     if (h.c.step.kind === 'instruction') h.c.ackInstruction();
-    expect(await h.c.discardBlock('user', 0.5)).toMatchObject({ kind: 'counted', lBefore: first.view.lAfter, lAfter: first.view.lAfter - 2 });
+    expect(await h.c.discardBlock('user', 0.5)).toMatchObject({ kind: 'counted', lBefore: first.lAfter, lAfter: first.lAfter - 2 });
     // The previous block of the module is the s = 1 one: s 14/15 gets g = 2.
     const third = await playReaction(h, missFirst);
-    expect(third.view.lAfter - third.view.lBefore).toBeCloseTo((2 * (14 / 15 - 0.8)) / 0.2, 9);
+    expect(third.lAfter - third.lBefore).toBeCloseTo((2 * (14 / 15 - 0.8)) / 0.2, 9);
   });
 
   it('a counted Esc block stays out of fatigue (T-R10)', async () => {
@@ -4668,8 +4707,8 @@ describe('SessionController — Esc in a diagnostic (F11)', () => {
     expectStep(h.c, 'instruction');
     expect(h.c.escAllowed).toBe(true);
     await drive(h);
-    const done = expectStep(h.c, 'done');
-    expect(done.diagnostic?.restarts).toEqual({ pzmr: { user: 1, focus: 1 } });
+    const done = legacyOf(h);
+    expect(done.diagnostic.restarts).toEqual({ pzmr: { user: 1, focus: 1 } });
     const [row] = await h.repo.listDiagnostics();
     expect(parseResults(row ?? { resultsJson: '' })?.restarts).toEqual({ pzmr: { user: 1, focus: 1 } });
   });
@@ -4690,6 +4729,6 @@ describe('SessionController — Esc in a diagnostic (F11)', () => {
     expect(await h.c.discardBlock('user', 0.5)).toEqual({ kind: 'restarted' });
     h.c.ackNotice();
     await drive(h);
-    expect(expectStep(h.c, 'done').diagnostic?.restarts).toEqual({ gorbov: { user: 2, focus: 0 } });
+    expect(legacyOf(h).diagnostic.restarts).toEqual({ gorbov: { user: 2, focus: 0 } });
   });
 });

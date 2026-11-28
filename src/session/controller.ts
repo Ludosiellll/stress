@@ -1,9 +1,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { Repository } from '../data/repository';
-import type { BlockRow, LogicItemRow, TrialRow, WellbeingRow } from '../data/rows';
+import type { BlockRow, LogicItemRow, SessionRow, TrialRow, WellbeingRow } from '../data/rows';
 import { detectFatigue, nextLevel, stabilityHold, startLevel, type DeltaInput } from '../engine/adaptive';
 import { daysBetween, localDayIso } from '../engine/dates';
-import { dayForm } from '../engine/dayForm';
 import type { PartId } from '../engine/dayPlan';
 import { deriveModuleStates, isCleanBlock, isCountedSession, movesLevel } from '../engine/derive';
 import { SERIES_FORMS, nextSeriesForm, parseResults, type DiagnosticResults, type ModuleRestarts } from '../engine/diagnostic';
@@ -17,18 +16,14 @@ import { BAND_MODULES, isBandModule, isModuleId, isReactionModule, type BlockFla
 import { CARD_LESSON, nextMemoryMode, type MemoryMode } from '../modules/memory/params';
 import { memorySpan, scoreMemoryBlock, type MemoryAnswer } from '../modules/memory/score';
 import { bandIndex } from '../modules/reaction/common';
-import type { RdoParams } from '../modules/reaction/rdo';
-import { moduleTitles, reactionModules } from '../modules/registry';
+import { reactionModules } from '../modules/registry';
 import { scoreTableRun, type TableRun } from '../modules/tables/score';
-import { assessBlock, meanFamilyRating, type BlockAssessment } from './assessment';
-import { appendBlock, type BlockHistory } from './blockHistory';
 import {
   buildBlock,
   checkMemoryAnswers,
   diagnosticBlockSeed,
   diagnosticResults,
   floorsFrom,
-  levelChanges,
   levelFloors,
   planBlock,
   partRule,
@@ -46,6 +41,8 @@ import {
   type SeriesOutcome,
   type WindowFloors,
 } from './blocks';
+import { cardDone, warmupToday, type CardWarmup } from './cardDone';
+import { instructionView } from './instructionView';
 import {
   appendPast,
   hasPlayedMode,
@@ -55,43 +52,30 @@ import {
   rdoCycleCount,
   sameSetup,
   setupOf,
-  testFormatRuns,
-  testFormatRunsAt,
   warmupDays,
-  withBlock,
   type PastBlocks,
   type SegmentSetup,
 } from './pastBlocks';
-import { instructionView } from './instructionView';
-import { restPart } from './resultModel';
+import { buildResultHistory, exerciseOutcome, restPart, type ExerciseOutcome, type ResultHistory, type WarmupToday } from './resultModel';
 import { blockRow, errorLogRow, logicItemRows, sessionRow, trialRows, wellbeingRow } from './rowsBuild';
 import { SaveQueue, type SaveOutcome, type Write } from './saveQueue';
-import { TEST_FORMAT_NAMES, testFormatBest, testFormatLines, testFormatMetrics, type TestFormatMetrics } from './testFormat';
+import { testFormatMetrics, type TestFormatMetrics } from './testFormat';
 import {
-  AUDIO_NOT_PLAYED,
-  conditionLines,
-  dayFormLine,
   DIAGNOSTIC_RESTART_NOTICE,
-  floorLine,
-  memoryLine,
-  reactionLines,
   saveErrorMessage,
-  seriesLine,
-  spanLines,
-  stabilityLine,
-  tableLines,
   UNRELIABLE_REPLAY_NOTICE,
-  WARMUP_LEVEL_NOTE,
-  type BlockSummaryView,
   type DiagnosticComparison,
   type DiscardOutcome,
+  type DoneView,
   type PastDiagnostic,
   type SaveErrorWhat,
   type SeriesAnswer,
   type Step,
   type StepOf,
 } from './steps';
+import { cardDoneView } from './wording/cardDone';
 import { restLine } from './wording/rest';
+import { resultCard } from './wording/result';
 
 export interface SessionStartOptions {
   repo: Repository;
@@ -192,8 +176,8 @@ interface SegmentRun {
   announced: Set<string>;
   /** The rest line (restLine) of the part just finished. */
   lastLine: string | null;
-  /** The summary of the part just stored; null for a part counted as 0 after Esc. */
-  lastView: BlockSummaryView | null;
+  /** The rows of the parts stored, in order: the segment's result is built from them (§11.4, U-R12). */
+  rows: BlockRow[];
   /** Restarts since the segment's last stored block: the next stored block keeps them (summaryJson.restarts, F11). */
   restarts: RestartEntry[];
   /** Diagnostics: the current task was restarted by Esc; another Esc is refused (F11). */
@@ -205,9 +189,12 @@ interface SegmentRun {
   tableSeed: number | null;
 }
 
-/** What the start pass read: the block history in its two forms and the level-moving blocks per module. */
+/** One past result of a ResultHistory. */
+type ResultEntry = ResultHistory extends ReadonlyMap<string, readonly (infer E)[]> ? E : never;
+
+/** What the start pass read: the block history as stored rows and as past results, and the level-moving blocks per module. */
 interface HistoryRead {
-  history: BlockHistory;
+  results: Map<string, ResultEntry[]>;
   past: PastBlocks;
   levelBlocks: ReadonlyMap<ModuleId, number>;
 }
@@ -233,8 +220,6 @@ interface FinishedBlock {
   L: number;
   /** s: the level step, fatigue, the g = 2 rule and `blocks.score` (reaction blocks: with the error penalty, F1). */
   score: number;
-  /** «Успешно» of the summary when it is not s: the share of successes of a reaction block (Р4). Default: score. */
-  viewScore?: number;
   /**
    * Staircase inputs; null for number series (no level). With a cvMax (the reaction modules except РДО), summaryJson gets
    * `stability` (Справочник F2) with what the rule did to the level step.
@@ -243,16 +228,8 @@ interface FinishedBlock {
   hitRts: number[];
   /** Stored as summaryJson. */
   summary: object;
-  lines: string[];
-  /** The summary's heading; default: the module's title. */
-  title?: string;
-  /** Number series in training and free sessions: meanFamilyRating after the block (the step by rating). */
-  meanRating?: number;
   rows: (blockId: string) => { trials: TrialRow[]; items: LogicItemRow[] };
-  /**
-   * Counted as s = 0 after Esc at this share done (F11): flag `discarded`, summaryJson.discarded, no summary step (the
-   * next block follows).
-   */
+  /** Counted as s = 0 after Esc at this share done (F11): flag `discarded`, summaryJson.discarded. */
   discardedAt?: number;
   /** In-memory effects beyond the level (diagnostic metrics, ratings), applied once the block is stored. */
   onCommit?: () => void;
@@ -272,23 +249,21 @@ interface SaveContext {
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** A test-format run's metrics, heading and summary lines (F4). */
-interface RunSummary {
-  metrics: TestFormatMetrics;
-  title: string;
-  lines: string[];
+/** A copy of a result history that the session can append its own results to. */
+const ownResults = (h: ResultHistory): Map<string, ResultEntry[]> => new Map([...h].map(([key, entries]) => [key, [...entries]]));
+
+/**
+ * «Сыграно частей: k из n» (§7.6) counts the parts played (U-R29): a part whose write was skipped keeps its number,
+ * though no stored row holds it, so the row the outcome derived from the stored rows gives way to this one.
+ */
+function withPartsPlayed(o: ExerciseOutcome, played: number, planned: number): ExerciseOutcome {
+  const details = o.details.filter((d) => d.id !== 'parts_played');
+  return { ...o, details: played < planned ? [...details, { id: 'parts_played', nums: [played, planned], text: null, at: null }] : details };
 }
 
-/** The floor line of a reaction block whose window rested on the personal floor (F3); none otherwise. */
-function floorLines(plan: BlockPlan): string[] {
-  if (plan.kind !== 'reaction' || plan.load === null) return [];
-  const { floorMs, nominalWindowMs, loadBand } = plan.load;
-  return floorMs !== null && floorMs > nominalWindowMs ? [floorLine(floorMs, nominalWindowMs, loadBand !== null)] : [];
-}
-
-/** The period an РДО block played (F14), for its speed line; null for the other blocks. */
-function rdoPeriodOf(plan: BlockPlan): number | null {
-  return plan.kind === 'reaction' && plan.module === 'rdo' ? (plan.params as RdoParams).periodMs : null;
+/** The card of the day a session plays (§6.1); none for a free session, a diagnostic or «Как на тесте». */
+function partOf(kind: SessionPlan['kind']): PartId | null {
+  return kind === 'training' ? 'reaction' : kind === 'logic' ? 'logic' : null;
 }
 
 /**
@@ -303,7 +278,7 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
 }
 
 /**
- * Runs one session plan step by step (instruction → part → rest or instruction → … → summary → … → wellbeing → done)
+ * Runs one session plan step by step (instruction → part → rest or instruction → … → result → … → wellbeing → done)
  * and stores every block as soon as it ends. The UI renders `step` and calls back; it never touches levels or the
  * repository.
  *
@@ -319,18 +294,21 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  *   the blocks of this session as they are stored; diagnostics have none. When the history cannot be read, the window
  *   the band played last stands in (levelFloors, T-R78), and without that the session does not start (`history_error`).
  * - The warm-up (F5) plays every block at warmupLevel(L_saved) and moves no level; its flag keeps it out of L_saved,
- *   lastTrainedAt, fatigue, calibration and g = 2. Its summary says so and shows «Форма дня» from the warm-ups of the
- *   history read at start, those of this session and the block itself.
+ *   lastTrainedAt, fatigue, calibration and g = 2. It has no result of its own (§7.2): once it is over, «Форма дня» of the
+ *   warm-ups of the history read at start and of this session (dayForm) goes to the result of the next exercise and to
+ *   the end of the card.
  * - A test-format run (F4) is one block of DIAGNOSTIC_PARAMS at L_saved, whatever its budget, without a window floor;
  *   lAfter = lBefore and its flag keeps it out of everything the warm-up stays out of, and out of the window floor.
- *   Its summary is the run's metrics against the best of the earlier runs of its format (none shown when the history
- *   could not be read, Р18), stored as summaryJson.testFormat.
+ *   Its metrics are stored as summaryJson.testFormat.
  * - After each block: addBlock (with its trials / logic items); then the block's in-memory effects; then for
  *   training and free sessions the module state derived from the module's history (listBlockLevels) and, for
  *   number series, the ratings. Writes are tried 3 times (pauses 100 and 500 ms), then `save_error` keeps
  *   everything in memory until `retrySave` succeeds or `abandonPending` gives up on it.
- * - Assessment (the «Оценка» of a block summary) and «Форма дня»: training and free sessions read the whole block
- *   history once at start (О11) and append each block once it is stored, so a dropped block never enters it.
+ * - Results (§7.1, §11.4): training and free sessions read the whole block history once at start (О11), as stored rows
+ *   and as past results (buildResultHistory); each block is appended to the rows once it is stored, each segment's
+ *   results once the segment is over, so a dropped block never enters them. After the last part of a segment its one
+ *   result (exerciseOutcome of the rows it stored, against those results) is the `result` step; the warm-up and a
+ *   diagnostic have none. The end of a card of the day (cardDone) takes the verdicts of those results as they are.
  * - A segment plays a number of parts fixed when it starts (plannedParts, §6.4), however long they take: from its
  *   budget, or its `runs` (default 1) without one (the table of the card, free number series, every diagnostic
  *   segment). A part restarted before it counts takes no number; one counted as 0 after Esc does. Only the fatigue
@@ -338,10 +316,9 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  * - An instruction (instructionView) comes before the first part of a segment, and before a later part when its core
  *   rule changes (partRule, U-R26, U-R33: the task, the keys and the colours, the table's task, the memory mode; not the
  *   pace of «Поймай момент» nor a distractor) or it brings a distractor (sound, noise, flicker) not announced in this
- *   run yet: each one is announced once per run. Between the parts of a training or free segment there is one screen:
- *   the fatigue question when it is due, else that instruction with «Часть k из n», else `rest`.
- *   The summary comes after the last part of a segment (until task U4b1); a diagnostic keeps it after every block and
- *   plays its next block straight on, or after its instruction.
+ *   run yet: each one is announced once per run. Between two parts there is one screen: the fatigue question when it is
+ *   due (training and free sessions), else that instruction with «Часть k из n», else `rest` — in a diagnostic too
+ *   (§11.4).
  * - The memory modes go on in their cycle across training and free sessions (memoryStart, U-R27).
  */
 export class SessionController {
@@ -362,6 +339,11 @@ export class SessionController {
 
   /** Replaced before start() resolves. */
   private current: Step = { kind: 'wellbeing' };
+  /** The session row as created (its start dates the end of the card); null until open() writes it. */
+  private session: SessionRow | null = null;
+  /** When the session end was written. */
+  private endedAt: string | null = null;
+  private readonly otherCard: PartId | null;
   private seg: SegmentRun | null = null;
   /** The part the instruction or the rest on screen comes before, and its rule (partRule). */
   private next: { plan: BlockPlan; rule: PartRule } | null = null;
@@ -370,8 +352,12 @@ export class SessionController {
    * when that is not the user's own (F9): the first one of the session.
    */
   private dayKeysDue: boolean;
-  /** The summaries of the parts stored in this session, in order (`summaries`). */
-  private readonly views: BlockSummaryView[] = [];
+  /** The results of this session's segments, in order (the end of the card). */
+  private readonly outcomes: ExerciseOutcome[] = [];
+  /** Today's warm-up once its segment is over (the end of the card); null: the session had none. */
+  private warmup: CardWarmup | null = null;
+  /** Today's warm-up still to go to the result of the next exercise (§7.6, flag 7 §7.7). */
+  private warmupFor: WarmupToday | null = null;
   /** The strategy lesson (F13) was shown in this session: never again, even if its card block was not stored. */
   private lessonShown = false;
   /** The instruction the lesson on screen comes before. */
@@ -399,15 +385,15 @@ export class SessionController {
    */
   private readonly earlierDiagnostics: PastDiagnostic[] | null;
   /**
-   * Training and free sessions: the block history read at start, with every block of this session appended once it
-   * is stored. null: a diagnostic, or the read failed (no history line then, О10).
+   * Training and free sessions: the past results read at start (buildResultHistory), with every segment of this session
+   * appended once it is over. null: a diagnostic, or the read failed (results without «обычно» and verdict then).
    */
-  private history: BlockHistory | null;
-  /** The same history as stored rows, for «Форма дня» (F5); null exactly when `history` is (Р18). */
+  private results: Map<string, ResultEntry[]> | null;
+  /** The same history as stored rows, with every block of this session appended once stored; null exactly when `results` is (Р18). */
   private past: PastBlocks | null;
   /**
    * Level-moving blocks (movesLevel) of each module in the training and free sessions read at start, for calibration
-   * (T-R38); null exactly when `history` is.
+   * (T-R38); null exactly when `results` is.
    */
   private levelBlocks: ReadonlyMap<ModuleId, number> | null;
   /**
@@ -436,9 +422,10 @@ export class SessionController {
     this.states = states;
     this.ratings = ratings;
     this.earlierDiagnostics = earlierDiagnostics;
-    this.history = read?.history ?? null;
+    this.results = read?.results ?? null;
     this.past = read?.past ?? null;
     this.levelBlocks = read?.levelBlocks ?? null;
+    this.otherCard = o.otherCard ?? null;
   }
 
   /**
@@ -474,7 +461,7 @@ export class SessionController {
     await this.exclusive(async () => {
       const read = await SessionController.readOrLog(this.repo, this.now, 'block history', () => SessionController.blockHistory(this.repo));
       if (read !== null) {
-        this.history = read.history;
+        this.results = read.results;
         this.past = read.past;
         this.levelBlocks = read.levelBlocks;
       } else if (!(await this.readLevelFloors())) {
@@ -487,6 +474,7 @@ export class SessionController {
   /** Writes the session row, then enters the first segment. */
   private async open(): Promise<void> {
     const row = sessionRow(this.sessionId, this.now().toISOString(), this.plan.kind, this.appVersion, this.plan.phase ?? 'none');
+    this.session = row;
     await this.save(
       { what: 'session start', stage: () => 'session_start', onSaved: () => this.enterSegment(0), onAbandon: null },
       [{ label: 'createSession', run: () => this.repo.createSession(row) }],
@@ -533,22 +521,20 @@ export class SessionController {
 
   /**
    * The whole block history, read once per training or free session (О11); state writes read only listBlockLevels.
-   * One pass fills the assessment history and the past blocks, as the commit of a block does (T-R19), and counts the
-   * level-moving blocks of each module (T-R38).
+   * It gives the past results (buildResultHistory) and the past blocks, as the commit of a block appends them (T-R19),
+   * and the level-moving blocks of each module (T-R38).
    */
   private static async blockHistory(repo: Repository): Promise<HistoryRead> {
     const [blocks, sessions] = await Promise.all([repo.listBlocks(), repo.listSessions()]);
     const past = pastBlocks([], sessions);
-    const history: BlockHistory = new Map();
     const levelBlocks = new Map<ModuleId, number>();
     for (const row of blocks) {
       const kind = past.kinds.get(row.sessionId);
       if (kind === undefined) continue;
-      appendBlock(history, row, kind);
       appendPast(past, row, kind);
       if (isCountedSession(kind) && movesLevel(row.flags) && isModuleId(row.module)) levelBlocks.set(row.module, (levelBlocks.get(row.module) ?? 0) + 1);
     }
-    return { history, past, levelBlocks };
+    return { results: ownResults(buildResultHistory(blocks, sessions)), past, levelBlocks };
   }
 
   get step(): Step {
@@ -558,14 +544,6 @@ export class SessionController {
   /** Blocks thrown away and played again in this session (Esc, focus loss, runner errors, I1 replays), oldest first. */
   get discards(): ReadonlyArray<{ module: ModuleId; reason: RestartReason }> {
     return [...this.discardLog];
-  }
-
-  /**
-   * The summary of every part stored in this session, in order, a part counted as 0 after Esc left out: «Сессия
-   * завершена» counts them by module (until task U4b1), though the summary step comes only after a segment's last part.
-   */
-  get summaries(): readonly BlockSummaryView[] {
-    return [...this.views];
   }
 
   /** Escape may stop the block on screen: always in training and free sessions; in a diagnostic until the task's restart is used (F11). */
@@ -580,6 +558,12 @@ export class SessionController {
     seg.lastCore = this.next.rule.core;
     for (const d of this.next.rule.distractors) seg.announced.add(d);
     this.startBlock(this.next.plan);
+  }
+
+  /** Leaves the result of an exercise (§7.1) for the next exercise, or the end of the session after the last one. */
+  async continueAfterResult(): Promise<void> {
+    this.take('result');
+    await this.exclusive(() => this.enterSegment(this.segment().index + 1));
   }
 
   /** Leaves the rest between two parts (§7.8) for the next part. */
@@ -603,7 +587,6 @@ export class SessionController {
         return;
       }
       const { results, summary, hitRts, conditions } = scored;
-      const { plan } = this.block();
       const seg = this.segment();
       if (!this.counted && summary.timingUnreliable && !seg.unreliableReplayed) {
         // A diagnostic value from a block with dropped frames is replayed once; a second one is kept and marked.
@@ -612,12 +595,11 @@ export class SessionController {
         return;
       }
       const stability = stabilityOf(step.specs, results);
-      const run = this.runSummary(module, results, summary.timingUnreliable);
+      const run = this.runMetrics(module, results);
       await this.completeBlock({
         module,
         L,
         score: summary.penalizedScore,
-        viewScore: summary.score,
         level: {
           cvAll: stability.cvAll,
           lapses: stability.lapses,
@@ -632,15 +614,8 @@ export class SessionController {
           frameMs: tl.frameMs ?? null,
           conditions,
           ...(tl.audioPlayed === undefined ? {} : { audioPlayed: tl.audioPlayed }),
-          ...(run === null ? {} : { testFormat: run.metrics }),
+          ...(run === null ? {} : { testFormat: run }),
         },
-        lines: run?.lines ?? [
-          ...reactionLines(module, summary, stability, rdoPeriodOf(plan)),
-          ...floorLines(plan),
-          ...conditionLines(module, conditions, plan.kind === 'reaction' && plan.overload),
-          ...(tl.audioPlayed === false ? [AUDIO_NOT_PLAYED] : []),
-        ],
-        ...(run === null ? {} : { title: run.title }),
         rows: (blockId) => ({ trials: trialRows(blockId, step.specs, tl, results), items: [] }),
         onCommit: () => {
           if (!this.counted) this.diagParts.push({ module, summary, conditions, hitRts });
@@ -668,7 +643,6 @@ export class SessionController {
         level: NO_STABILITY_RULE,
         hitRts: [],
         summary: { ...result, task: run.task, startTs: run.startTs, clicks: run.clicks },
-        lines: tableLines(result),
         rows: () => ({ trials: [], items: [] }),
         onCommit: () => {
           if (!this.counted && module === 'gorbov') {
@@ -694,10 +668,6 @@ export class SessionController {
     const total = outcomes.length;
     const ratings = this.counted ? updatedRatings(this.ratings, outcomes) : null;
     const at = this.now().toISOString();
-    const meanTimeMs = outcomes.reduce((sum, o) => sum + o.answer.timeMs, 0) / total;
-    const limits = outcomes.flatMap((o) => (o.item.timeLimitMs === null ? [] : [o.item.timeLimitMs]));
-    const shortestLimitMs = limits.length > 0 ? Math.min(...limits) : null;
-    const skipped = outcomes.filter((o) => o.answer.skipped === true).length;
     // The form a diagnostic played (T-R73), taken before the block is stored: storing it resets the attempt.
     const form = this.counted ? null : this.seriesFormAt(this.segment().attempt);
     const items = outcomes.map((o) => ({
@@ -714,8 +684,6 @@ export class SessionController {
       level: null,
       hitRts: [],
       summary: { correct: successes, total, items },
-      lines: [seriesLine({ correct: successes, total, skipped, meanTimeMs, shortestLimitMs })],
-      ...(ratings === null ? {} : { meanRating: meanFamilyRating(ratings) }),
       rows: (blockId) => ({ trials: [], items: logicItemRows(blockId, outcomes, at) }),
       ...(discardedAt === undefined ? {} : { discardedAt }),
       onCommit: () => {
@@ -730,8 +698,8 @@ export class SessionController {
    * One answer per trial, in order; the span protocol (diagnostics) ends early when it stops (checkMemoryAnswers).
    * A fixed block's s is its partial score, the positions right over the positions of all its rows (F13), and its summary
    * keeps the mode, the row length, the card's showing and sound, the exact rows, the positions right, s and every
-   * answer. A card with sound that never played (`audioPlayed` false: no unlock, a blocked device) is stored and shown
-   * as a card without sound, with the AUDIO_NOT_PLAYED line reaction blocks get (T-R67). The span protocol is that of
+   * answer. A card with sound that never played (`audioPlayed` false: no unlock, a blocked device) is stored as a card
+   * without sound (`sound` false), which the result names as reaction blocks without their sound (T-R67, flag 9 §7.7). The span protocol is that of
    * 0.2.0: s = exact rows / rows shown, and its span goes to the diagnostic results. The level moves by nextLevel with no
    * stability rule (no RTs).
    */
@@ -751,7 +719,6 @@ export class SessionController {
           level: NO_STABILITY_RULE,
           hitRts: [],
           summary: { protocol, mode, exact, span, answers },
-          lines: spanLines(exact, n, span),
           rows: () => ({ trials: [], items: [] }),
           onCommit: () => {
             if (!this.counted) this.diagParts.push({ module: 'memory', span });
@@ -769,7 +736,6 @@ export class SessionController {
         level: NO_STABILITY_RULE,
         hitRts: [],
         summary: { mode, length, exposureMs, sound, exact, positionsCorrect, partial, answers },
-        lines: [memoryLine({ partial, exact, trials: n, length, mode, exposureMs, sound }), ...(silent ? [AUDIO_NOT_PLAYED] : [])],
         rows: () => ({ trials: [], items: [] }),
       });
     });
@@ -813,15 +779,10 @@ export class SessionController {
     return this.countDiscard(step, progress, answered);
   }
 
-  async continueAfterSummary(): Promise<void> {
-    this.take('summary');
-    await this.exclusive(() => this.advance());
-  }
-
   /**
-   * stop: the segment ends here, before its planned parts (§6.4), with the summary of its last part; otherwise the next
-   * part follows (its instruction when the rule changed: the question replaces the rest, not the rule) and the later
-   * parts are `fatigued`.
+   * stop: the segment ends here, before its planned parts (§6.4), with its result of the parts played («Сыграно частей»);
+   * otherwise the next part follows (its instruction when the rule changed: the question replaces the rest, not the
+   * rule) and the later parts are `fatigued`.
    */
   async answerFatigue(stop: boolean): Promise<void> {
     const step = this.take('fatigue_prompt');
@@ -833,8 +794,7 @@ export class SessionController {
         return;
       }
       seg.stopped = true;
-      if (seg.lastView === null) await this.enterSegment(seg.index + 1);
-      else this.current = { kind: 'summary', view: seg.lastView };
+      await this.leaveSegment();
     });
   }
 
@@ -907,7 +867,6 @@ export class SessionController {
         level: NO_STABILITY_RULE,
         hitRts: [],
         summary: {},
-        lines: [],
         rows: () => ({ trials: [], items: [] }),
         discardedAt: progress,
       });
@@ -968,7 +927,7 @@ export class SessionController {
       lastCore: null,
       announced: new Set(),
       lastLine: null,
-      lastView: null,
+      rows: [],
       restarts: [],
       escUsed: false,
       tableSeed: null,
@@ -1000,13 +959,13 @@ export class SessionController {
   }
 
   /**
-   * After a part (or its summary): the next segment after the last part; else the screen between parts — the fatigue
-   * question when it is due, then presentNext (a diagnostic goes straight on: its summary was the screen between).
+   * After a part: the segment's end after its last part (leaveSegment); else the screen between parts — the fatigue
+   * question when it is due, then presentNext (the rest or the rule, a diagnostic's too, §11.4).
    */
   private async advance(): Promise<void> {
     const seg = this.segment();
     if (!this.anotherBlock(seg)) {
-      await this.enterSegment(seg.index + 1);
+      await this.leaveSegment();
       return;
     }
     const module = seg.segment.module;
@@ -1015,7 +974,59 @@ export class SessionController {
       this.current = { kind: 'fatigue_prompt', module };
       return;
     }
-    this.presentNext(this.counted ? 'rest' : 'start');
+    this.presentNext('rest');
+  }
+
+  /**
+   * The end of a segment: its result (§7.1), else straight to the next segment — after the warm-up, whose numbers wait
+   * for the next result and the end of the card (§7.2, §7.9), in a diagnostic (§7.10) and after a segment that stored
+   * nothing (every write skipped).
+   */
+  private async leaveSegment(): Promise<void> {
+    const seg = this.segment();
+    const result = this.resultOf(seg);
+    this.appendResults(seg.rows);
+    if (result === null) {
+      await this.enterSegment(seg.index + 1);
+      return;
+    }
+    const last = this.plan.kind === 'free' && seg.index === this.plan.segments.length - 1;
+    this.current = { kind: 'result', exercise: result.exercise, view: resultCard(result, this.now()), last };
+  }
+
+  /**
+   * The segment's result: exerciseOutcome of the rows it stored (U-R12) against the results before it (null: they could
+   * not be read — no «обычно», no verdict), with the parts planned and played and, for the first result after the
+   * warm-up, today's warm-up. null for the warm-up (its numbers are kept), a diagnostic and a segment without a row.
+   */
+  private resultOf(seg: SegmentRun): ExerciseOutcome | null {
+    if (!this.counted || seg.rows.length === 0) return null;
+    if (seg.segment.purpose === 'warmup') {
+      this.warmup = this.warmupOf(seg.rows);
+      this.warmupFor = this.warmup.today;
+      return null;
+    }
+    const outcome = exerciseOutcome({ blocks: seg.rows, items: [] /* a set comes with task I2a2 */, history: this.results, now: this.now(), planned: seg.parts, warmup: this.warmupFor });
+    const result = withPartsPlayed(outcome, seg.blocksDone, seg.parts);
+    this.warmupFor = null;
+    this.outcomes.push(result);
+    return result;
+  }
+
+  /**
+   * «Форма дня» of the warm-up just over (F5): dayForm of the warm-ups of the history and of this session on the local
+   * day and band of its first part; without the history (Р18), of this session's warm-ups alone, without a verdict.
+   */
+  private warmupOf(rows: readonly BlockRow[]): CardWarmup {
+    const first = rows[0] as BlockRow;
+    const past = this.past ?? pastBlocks(rows, [{ id: this.sessionId, kind: this.plan.kind }]);
+    return warmupToday(warmupDays(past), localDayIso(first.startedAt), bandIndex(reactionModules.pzmr, first.lBefore), this.past !== null);
+  }
+
+  /** A segment's results join the past results once it is over: the next result compares with them (§11.4). */
+  private appendResults(rows: readonly BlockRow[]): void {
+    if (this.results === null || this.session === null || rows.length === 0) return;
+    for (const [key, entries] of buildResultHistory(rows, [this.session])) this.results.set(key, [...(this.results.get(key) ?? []), ...entries]);
   }
 
   /**
@@ -1062,12 +1073,11 @@ export class SessionController {
 
   /**
    * The next part: its instruction when the segment starts, its core rule changed or it brings a distractor not announced
-   * in this run yet (ruleDue, §8.4, U-R26, U-R33), with «Часть k из n» between parts; otherwise, between two parts of a
-   * training or free segment (`rest`), the rest step, or the part itself (`start`: after the fatigue question, in a
-   * diagnostic). The first instruction of a reaction block on the
-   * layout of the day, when that is not the user's own, has the badge «Сегодня кнопки: …» (F9); tables, memory and
-   * number series do not use the layout (T-R65). The badge is no change of rules. Before the first 3×3 card ever the
-   * strategy lesson comes, then the card's instruction (F13).
+   * in this run yet (ruleDue, §8.4, U-R26, U-R33), with «Часть k из n» between parts; otherwise, between two parts
+   * (`rest`), the rest step, or the part itself (`start`: the first part, after the fatigue question). The first
+   * instruction of a reaction block on the layout of the day, when that is not the user's own, has the badge «Сегодня
+   * кнопки: …» (F9); tables, memory and number series do not use the layout (T-R65). The badge is no change of rules.
+   * Before the first 3×3 card ever the strategy lesson comes, then the card's instruction (F13).
    */
   private presentNext(between: 'rest' | 'start'): void {
     const seg = this.segment();
@@ -1145,21 +1155,38 @@ export class SessionController {
 
   private finishWrite(): Write {
     const endedAt = this.now().toISOString();
+    this.endedAt = endedAt;
     return { label: 'finishSession', run: () => this.repo.finishSession(this.sessionId, endedAt) };
   }
 
+  /**
+   * The end: a diagnostic's results as in 0.3.0 (until task U7); the end of a card of the day (§7.9) from the results of
+   * its segments and its warm-up; nothing for a free session, which left from its last result.
+   */
   private done(diagnostic: DiagnosticResults | null): void {
-    let seriesTotal: number | null = null;
-    for (const p of this.diagParts) if (p.module === 'numseries') seriesTotal = p.total;
-    const earlier = this.earlierDiagnostics;
-    let indexDeferred = false;
-    let comparison: DiagnosticComparison | null = null;
-    if (diagnostic !== null && earlier !== null) {
-      const latest = readinessOfLatest(earlier.map((e) => e.metrics), diagnostic);
-      indexDeferred = latest.deferred;
-      comparison = compareWithPrevious(earlier, latest.overall, this.diagnosticNumber());
+    this.current = { kind: 'done', sessionId: this.sessionId, view: this.doneView(diagnostic) };
+  }
+
+  private doneView(diagnostic: DiagnosticResults | null): DoneView {
+    if (diagnostic !== null) {
+      let seriesTotal: number | null = null;
+      for (const p of this.diagParts) if (p.module === 'numseries') seriesTotal = p.total;
+      const earlier = this.earlierDiagnostics;
+      let indexDeferred = false;
+      let comparison: DiagnosticComparison | null = null;
+      if (earlier !== null) {
+        const latest = readinessOfLatest(earlier.map((e) => e.metrics), diagnostic);
+        indexDeferred = latest.deferred;
+        comparison = compareWithPrevious(earlier, latest.overall, this.diagnosticNumber());
+      }
+      return { kind: 'check', legacy: { diagnostic, seriesTotal, indexDeferred, comparison, layout: this.layout } };
     }
-    this.current = { kind: 'done', sessionId: this.sessionId, diagnostic, seriesTotal, indexDeferred, comparison, layout: this.layout };
+    const part = partOf(this.plan.kind);
+    if (part === null) return { kind: 'none' };
+    const startedAt = this.session?.startedAt ?? this.now().toISOString();
+    const endedAt = this.endedAt ?? this.now().toISOString();
+    const model = cardDone({ part, outcomes: this.outcomes, warmup: this.warmup, startedAt, endedAt, otherCard: this.otherCard });
+    return { kind: 'card', view: cardDoneView(model) };
   }
 
   // ---------- blocks ----------
@@ -1199,9 +1226,9 @@ export class SessionController {
 
   /**
    * Level step, flags, rows and summary of a finished block, then its writes; returns lAfter. The block's in-memory
-   * effects (level, session history, fatigue, `onCommit`) apply right after addBlock succeeds. Then the summary step
-   * comes after the last part of a segment and after every diagnostic block; otherwise, and for a block counted as 0
-   * after Esc (`discardedAt`, F11), the screen between parts (advance).
+   * effects (level, the segment's rows, session history, fatigue, `onCommit`) apply right after addBlock succeeds. Then
+   * advance: the screen between parts, or the segment's end after its last part — a block counted as 0 after Esc
+   * (`discardedAt`, F11) too.
    */
   private async completeBlock(b: FinishedBlock): Promise<number> {
     const seg = this.segment();
@@ -1222,20 +1249,12 @@ export class SessionController {
         ? { score: b.score, calibration, prevScoreSameSession: this.prevScore(b.module), firstOfSegment, ...b.level }
         : null;
     const lAfter = input === null ? b.L : nextLevel(b.L, input);
-    const lines = [...b.lines];
-    if (warmup && !discarded) {
-      // «Форма дня» right after the error line; left out when the history could not be read (Р18) or without a hit.
-      const form = this.dayFormOf(active.startedAt, b.L, b.hitRts);
-      if (form !== null) lines.splice(1, 0, form);
-    }
     let summary = b.summary;
     if (b.level !== null && b.level.cvMax !== null) {
       // The stability rule (F2): what it saw and what it did to the step nextLevel took. A diagnostic moves no level.
       const { cvAll, lapses, lapseLimit, cvMax } = b.level;
       const hold = input === null ? null : stabilityHold(input);
       summary = { ...summary, stability: { cvAll, lapses, lapseLimit, cvMax, held: hold?.held ?? false, cap: hold?.cap ?? null } };
-      // When it lowered the step, the line says so right after the error line (Р8).
-      if (hold?.held === true) lines.splice(1, 0, stabilityLine({ cvAll, lapses, lapseLimit, cvMax, cap: hold.cap }));
     }
     if (b.discardedAt !== undefined) summary = { ...summary, discarded: { reason: 'user', progress: b.discardedAt } };
     // The free restarts since the segment's last stored block (F11).
@@ -1256,8 +1275,6 @@ export class SessionController {
     const id = uuidv4();
     const row = blockRow(id, this.sessionId, { module: b.module, lBefore: b.L, lAfter, score: b.score, flags }, active, JSON.stringify(summary));
     const { trials, items } = b.rows(id);
-    // A block counted as 0 after Esc has no summary step: the pause says what happened (F11).
-    const view = discarded ? null : this.summaryView(b, row, lAfter, lines, warmup || testFormat, warmup);
     // What the rest before the next part says about this one (§7.8).
     seg.lastLine = restLine(restPart(row));
 
@@ -1279,11 +1296,10 @@ export class SessionController {
           // Once only: a throw after record() must not count the block twice when the queue runs this write again.
           if (committed) return Promise.resolve();
           committed = true;
-          seg.lastView = view;
-          if (view !== null) this.views.push(view);
           try {
+            // The row as stored: the segment's result is built from it (U-R12).
+            seg.rows.push(row);
             this.record({ module: b.module, score: b.score, flags, hitRts: b.hitRts }, lAfter);
-            if (this.history !== null) appendBlock(this.history, row, this.plan.kind);
             if (this.past !== null) appendPast(this.past, row, this.plan.kind);
             b.onCommit?.();
           } catch (e) {
@@ -1309,10 +1325,7 @@ export class SessionController {
       {
         what: `${b.module} block`,
         stage: () => (committed ? 'block_cache' : 'block'),
-        onSaved: async () => {
-          if (view !== null && (!this.counted || !this.anotherBlock(seg))) this.current = { kind: 'summary', view };
-          else await this.advance();
-        },
+        onSaved: () => this.advance(),
         onAbandon: () => {
           if (!committed) {
             // The block never reached the database: the next one is a new task; the restarts wait for it.
@@ -1329,72 +1342,10 @@ export class SessionController {
     return lAfter;
   }
 
-  /**
-   * The summary of a stored block: its level and what changed (none for a warm-up or a test-format run, `noLevel`), the
-   * lines, the flags and the «Оценка». The window of the next block rests on the floors with this block's hits (T-R50):
-   * «what changed» and the goal name that window, not the one before the block.
-   */
-  private summaryView(b: FinishedBlock, row: BlockRow, lAfter: number, lines: string[], noLevel: boolean, warmup: boolean): BlockSummaryView {
-    const context = this.planContext(this.segment());
-    // The fallback floors (T-R78) do not move with the session's blocks.
-    const floorsAfter = context.floors === null || this.past === null ? context.floors : floorsFrom(withBlock(this.past, row, this.plan.kind));
-    const assessment = this.assessOrLog(row, b.meanRating ?? null, floorsAfter);
-    const view: BlockSummaryView = {
-      module: b.module,
-      title: b.title ?? moduleTitles[b.module],
-      lBefore: b.L,
-      lAfter,
-      changes: levelChanges(b.module, b.L, lAfter, this.block().plan, context, floorsAfter),
-      score: b.viewScore ?? b.score,
-      lines,
-      flags: row.flags,
-      showLevel: this.counted && b.level !== null && !noLevel,
-      levelNote: warmup ? WARMUP_LEVEL_NOTE : null,
-    };
-    if (assessment !== undefined) view.assessment = assessment;
-    return view;
-  }
-
-  /**
-   * The metrics and summary of a test-format run (F4); null for any other block. The best is that of the runs of the
-   * format in the history read at start and in this session, runs with dropped frames left out (T-R78). Only the
-   * metrics line when the run cannot say more: without that history (Р18) it has no best and does not call itself the
-   * first, after runs with dropped frames only it is not the first, and with dropped frames itself it is no new best.
-   */
-  private runSummary(module: ModuleId, results: readonly TrialResult[], unreliable: boolean): RunSummary | null {
+  /** The metrics of a test-format run (F4), stored as summaryJson.testFormat; null for any other block. */
+  private runMetrics(module: ModuleId, results: readonly TrialResult[]): TestFormatMetrics | null {
     if (!this.counted || this.segment().segment.purpose !== 'test_format' || !isTestFormat(module)) return null;
-    const metrics = testFormatMetrics(module, results);
-    const past = this.past;
-    const best = past === null ? null : testFormatBest(testFormatRuns(past, module));
-    const earlierRuns = past === null ? 0 : testFormatRunsAt(past, module).length;
-    const lines = testFormatLines(module, metrics, best);
-    const metricsOnly = past === null || unreliable || (best === null && earlierRuns > 0);
-    return { metrics, title: `Прогон в формате теста · ${TEST_FORMAT_NAMES[module]}`, lines: metricsOnly ? lines.slice(0, 1) : lines };
-  }
-
-  /**
-   * «Форма дня» of a warm-up block (F5): the warm-ups of the history and of this session stored so far, and this block
-   * (not stored yet, so it counts once, T-R12), on the block's local day and band. null: no history (Р18) or no RT today.
-   */
-  private dayFormOf(startedAt: string, L: number, hitRts: readonly number[]): string | null {
-    if (this.past === null) return null;
-    const day = localDayIso(startedAt);
-    const band = bandIndex(reactionModules.pzmr, L);
-    const form = dayForm([...warmupDays(this.past), { day, band, rts: hitRts.map(tenthMs) }], day, band);
-    return form === null ? null : dayFormLine(form);
-  }
-
-  /**
-   * The «Оценка» of a block; a failure leaves the summary without the section (the block is stored all the same) and
-   * goes to the log when the log can be written, without waiting for it.
-   */
-  private assessOrLog(row: BlockRow, meanRating: number | null, floors: WindowFloors | null): BlockAssessment | undefined {
-    try {
-      return assessBlock(row, { kind: this.plan.kind, history: this.history, now: this.now(), meanRating, floors });
-    } catch (e) {
-      this.logLater('session: block assessment failed', { sessionId: this.sessionId, module: row.module, error: errorText(e) });
-      return undefined;
-    }
+    return testFormatMetrics(module, results);
   }
 
   /** An error line for the log, best effort and without waiting for it. */

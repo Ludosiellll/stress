@@ -37,8 +37,11 @@ async function playToEnd(ctl: SessionController, advance: (ms: number) => void, 
         advance(BLOCK_MS);
         await ctl.submitMemory(perfectMemoryAnswers(step.trials));
         break;
-      case 'summary':
-        await ctl.continueAfterSummary();
+      case 'rest':
+        await ctl.continueAfterRest();
+        break;
+      case 'result':
+        await ctl.continueAfterResult();
         break;
       case 'fatigue_prompt':
         await ctl.answerFatigue(true);

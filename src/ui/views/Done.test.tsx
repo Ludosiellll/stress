@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { EMPTY_RESULTS, parseResults, type DiagnosticResults } from '../../engine/diagnostic';
-import { conditionLines, type BlockSummaryView, type DiagnosticComparison } from '../../session/steps';
+import type { DiagnosticComparison, LegacyCheckDone } from '../../session/steps';
 import Done from './Done';
 
 const RESULTS: DiagnosticResults = {
@@ -85,8 +85,9 @@ const WITH_PREVIOUS: DiagnosticComparison = {
   earlierUnreadable: false,
 };
 
-function view(over: Partial<BlockSummaryView>): BlockSummaryView {
-  return { module: 'pzmr', title: 'ПЗМР', lBefore: 0, lAfter: 0, changes: [], score: 1, lines: [], flags: [], showLevel: true, levelNote: null, ...over };
+/** The end of a diagnostic as in 0.3.0: 20 number-series items, no comparison, played on the keyboard unless said. */
+function legacy(over: Partial<LegacyCheckDone> = {}): LegacyCheckDone {
+  return { diagnostic: RESULTS, seriesTotal: 20, indexDeferred: false, comparison: null, layout: 'keyboard', ...over };
 }
 
 function headers(): string[] {
@@ -116,14 +117,15 @@ function restartCells(): string[] {
 }
 
 describe('Done', () => {
-  it('carries the e2e hooks: data-screen on the root, data-action on the button (spec §8.14)', () => {
-    const { container } = render(<Done diagnostic={null} seriesTotal={null} summaries={[]} onHome={vi.fn()} />);
+  it('carries the e2e hooks: data-screen on the root, data-action on the button (spec §8.14); no «Итог по модулям» any more', () => {
+    const { container } = render(<Done legacy={legacy()} onHome={vi.fn()} />);
     expect(container.firstElementChild?.getAttribute('data-screen')).toBe('done');
     expect(screen.getByRole('button', { name: 'На главную' }).getAttribute('data-action')).toBe('primary');
+    expect(screen.queryByRole('list', { name: 'Итог по модулям' })).toBeNull();
   });
 
   it('lists the twelve diagnostic results, the W2 ones after the number series', () => {
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} onHome={vi.fn()} />);
+    render(<Done legacy={legacy()} onHome={vi.fn()} />);
     expect(cells()).toEqual([
       ['ПЗМР — медиана времени реакции', '251 мс', 'по среднему 262 мс: средний'],
       ['Сложная реакция (СЗМР) — медиана времени реакции', '402 мс', 'по среднему 402 мс: ниже среднего'],
@@ -149,19 +151,19 @@ describe('Done', () => {
       memory: { user: 2, focus: 1 },
       rdo: { user: 0, focus: 0 },
     };
-    render(<Done diagnostic={{ ...RESULTS, restarts }} seriesTotal={20} summaries={[]} comparison={WITH_PREVIOUS} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ diagnostic: { ...RESULTS, restarts }, comparison: WITH_PREVIOUS })} onHome={vi.fn()} />);
     expect(headers().at(-1)).toBe('Перезапуск');
     // Горбов: its three rows.
     expect(restartCells()).toEqual(['да', 'фокус ×3', 'фокус', '—', 'да; фокус ×2', 'да; фокус ×2', 'да; фокус ×2', '—', '—', '—', '—', 'да; фокус']);
   });
 
   it('«Перезапуск» reads «—» everywhere without restarts (a diagnostic stored before F11)', () => {
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} onHome={vi.fn()} />);
+    render(<Done legacy={legacy()} onHome={vi.fn()} />);
     expect(restartCells()).toEqual(Array<string>(12).fill('—'));
   });
 
   it('«Подробности диагностики»: spread and errors as lines under the table, which keeps its twelve rows (F7, Р20)', () => {
-    render(<Done diagnostic={{ ...RESULTS, ...F7 }} seriesTotal={20} summaries={[]} comparison={WITH_PREVIOUS} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ diagnostic: { ...RESULTS, ...F7 }, comparison: WITH_PREVIOUS })} onHome={vi.fn()} />);
     expect(cells()).toHaveLength(12);
     const list = screen.getByRole('list', { name: 'Подробности диагностики' });
     const items = within(list).getAllByRole('listitem').map((li) => li.textContent);
@@ -178,12 +180,12 @@ describe('Done', () => {
   });
 
   it('no «Подробности диагностики» when every F7 value is missing (a row stored before F7)', () => {
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={WITH_PREVIOUS} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: WITH_PREVIOUS })} onHome={vi.fn()} />);
     expect(screen.queryByRole('list', { name: 'Подробности диагностики' })).toBeNull();
   });
 
   it('with a previous diagnostic: Прошлая, Изменение, Ориентир', () => {
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={WITH_PREVIOUS} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: WITH_PREVIOUS })} onHome={vi.fn()} />);
     expect(headers()).toEqual(['Показатель', 'Результат', 'Прошлая (№3, 12.10.2026)', 'Изменение', 'Ориентир', 'Перезапуск']);
     expect(cells()).toEqual([
       ['ПЗМР — медиана времени реакции', '251 мс', '264 мс', '−13 мс, лучше', 'по среднему 262 мс: средний'],
@@ -204,13 +206,13 @@ describe('Done', () => {
   });
 
   it('a diagnostic played on the mouse: no reference band for ПЗМР and СЗМР, their norms assume a keyboard (T-R23)', () => {
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} layout="mouse" onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ layout: 'mouse' })} onHome={vi.fn()} />);
     expect(cells().map((r) => r.at(-1))).toEqual(['—', '—', '—', '—', 'средний', 'высокий', '—', '—', '—', '—', '—', 'средний']);
   });
 
   it('a previous diagnostic on three tables: its Горбов values are marked and not compared (F10, Р25)', () => {
     const previous = { ...PAST, metrics: { ...PREVIOUS, gorbovOneTable: false } };
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={{ ...WITH_PREVIOUS, previous }} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: { ...WITH_PREVIOUS, previous } })} onHome={vi.fn()} />);
     const rows = cells();
     expect(rows.slice(4, 7)).toEqual([
       ['Горбов — V, среднее время заданий 1 и 2', '41,3 с', '45,0 с (3 разные таблицы, до 0.3.0)', 'несравнимо: формат изменён в 0.3.0', 'средний'],
@@ -224,7 +226,7 @@ describe('Done', () => {
 
   it('a previous diagnostic of the old number series: the change says the format changed (F12, Р25)', () => {
     const previous = { ...PAST, metrics: { ...PREVIOUS, seriesForm: null } };
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={{ ...WITH_PREVIOUS, previous }} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: { ...WITH_PREVIOUS, previous } })} onHome={vi.fn()} />);
     const rows = cells();
     expect(rows[7]).toEqual(['Числовые ряды — решено верно', '14 из 20', '12 из 20', 'несравнимо: формат изменён в 0.3.0', '—']);
     // The Горбов rows of the same format and the other rows compare as before.
@@ -234,29 +236,29 @@ describe('Done', () => {
     // A previous result without a series value has no change, whatever its format.
     cleanup();
     const missing = { ...PAST, metrics: { ...PREVIOUS, seriesForm: null, numseriesCorrect: null } };
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={{ ...WITH_PREVIOUS, previous: missing }} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: { ...WITH_PREVIOUS, previous: missing } })} onHome={vi.fn()} />);
     expect(cells()[7]?.slice(2, 4)).toEqual(['нет данных', '—']);
   });
 
   it('no Горбов note when the previous diagnostic had no Горбов result or played one table too (F10)', () => {
     const noGorbov = { ...PAST, metrics: { ...PREVIOUS, gorbovOneTable: false, gorbov: null } };
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={{ ...WITH_PREVIOUS, previous: noGorbov }} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: { ...WITH_PREVIOUS, previous: noGorbov } })} onHome={vi.fn()} />);
     expect(cells()[4]?.slice(2, 4)).toEqual(['нет данных', '—']);
     expect(screen.queryByText(/первая диагностика на одной таблице/)).toBeNull();
     cleanup();
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={WITH_PREVIOUS} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: WITH_PREVIOUS })} onHome={vi.fn()} />);
     expect(cells()[4]?.slice(2, 4)).toEqual(['45,0 с', '−3,7 с, лучше']);
     expect(screen.queryByText(/первая диагностика на одной таблице/)).toBeNull();
     // A diagnostic without a Горбов result of its own says nothing either.
     cleanup();
     const previous = { ...PAST, metrics: { ...PREVIOUS, gorbovOneTable: false } };
-    render(<Done diagnostic={{ ...RESULTS, gorbov: null }} seriesTotal={20} summaries={[]} comparison={{ ...WITH_PREVIOUS, previous }} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ diagnostic: { ...RESULTS, gorbov: null }, comparison: { ...WITH_PREVIOUS, previous } })} onHome={vi.fn()} />);
     expect(screen.queryByText(/первая диагностика на одной таблице/)).toBeNull();
     expect(cells()[4]?.slice(1, 4)).toEqual(['нет данных', '45,0 с (3 разные таблицы, до 0.3.0)', '—']);
   });
 
   it('the first diagnostic says there is nothing to compare with', () => {
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={{ previous: null, readiness: 60, readinessPrevious: null, earlierUnreadable: false }} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: { previous: null, readiness: 60, readinessPrevious: null, earlierUnreadable: false } })} onHome={vi.fn()} />);
     expect(screen.getByText('Первая диагностика — сравнивать пока не с чем')).toBeTruthy();
     expect(screen.getByText('Индекс: 60')).toBeTruthy();
     expect(headers()).toEqual(['Показатель', 'Результат', 'Ориентир', 'Перезапуск']);
@@ -265,7 +267,7 @@ describe('Done', () => {
 
   it('diagnostic №N > 1 whose earlier diagnostics cannot be read says so, not «Первая диагностика» (FW10)', () => {
     const comparison = { previous: null, readiness: 60, readinessPrevious: null, earlierUnreadable: true };
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={comparison} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison })} onHome={vi.fn()} />);
     expect(screen.getByText('Прошлые диагностики не прочитаны — сравнивать не с чем.')).toBeTruthy();
     expect(screen.queryByText(/Первая диагностика/)).toBeNull();
     expect(headers()).toEqual(['Показатель', 'Результат', 'Ориентир', 'Перезапуск']);
@@ -274,7 +276,7 @@ describe('Done', () => {
 
   it('a previous value that is missing reads «нет данных» and has no change', () => {
     render(
-      <Done diagnostic={{ ...RESULTS, pzmrMeanRt: null }} seriesTotal={20} summaries={[]} comparison={WITH_PREVIOUS} onHome={vi.fn()} />,
+      <Done legacy={legacy({ diagnostic: { ...RESULTS, pzmrMeanRt: null }, comparison: WITH_PREVIOUS })} onHome={vi.fn()} />,
     );
     const rows = cells();
     expect(rows.find(([name]) => name?.startsWith('Переключение правил') === true)).toEqual([
@@ -291,7 +293,7 @@ describe('Done', () => {
   it('a damaged previous diagnostic reads «нет данных» where it is damaged, never a broken screen (FW9)', () => {
     const metrics = parseResults({ resultsJson: '{"gorbov":{"V":40},"pzmrMedianRt":"281","szmrMedianRt":398}' });
     if (metrics === null) throw new Error('the damaged row is still an object');
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={{ ...WITH_PREVIOUS, previous: { ...PAST, metrics } }} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: { ...WITH_PREVIOUS, previous: { ...PAST, metrics } } })} onHome={vi.fn()} />);
     const rows = cells();
     expect(rows[0]).toEqual(['ПЗМР — медиана времени реакции', '251 мс', 'нет данных', '—', 'по среднему 262 мс: средний']);
     expect(rows[1]?.slice(1, 4)).toEqual(['402 мс', '398 мс', 'без изменений']);
@@ -303,34 +305,34 @@ describe('Done', () => {
   });
 
   it('a current value that is missing has no change either', () => {
-    render(<Done diagnostic={{ ...RESULTS, memorySpan: null }} seriesTotal={20} summaries={[]} comparison={WITH_PREVIOUS} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ diagnostic: { ...RESULTS, memorySpan: null }, comparison: WITH_PREVIOUS })} onHome={vi.fn()} />);
     expect(cells().at(-1)).toEqual(['Память — объём', 'нет данных', '7', '—', '—']);
   });
 
   it('the previous column marks the values of its own unreliable measurements (I1)', () => {
     const previous = { ...PAST, metrics: { ...PREVIOUS, unreliable: ['pzmr' as const] } };
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={{ ...WITH_PREVIOUS, previous }} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: { ...WITH_PREVIOUS, previous } })} onHome={vi.fn()} />);
     expect(cells()[0]?.slice(1, 3)).toEqual(['251 мс', '264 мс, замер ненадёжен']);
   });
 
   it('no index line without a readiness; the previous one is left out when missing', () => {
     const { rerender } = render(
-      <Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={{ ...WITH_PREVIOUS, readiness: null }} onHome={vi.fn()} />,
+      <Done legacy={legacy({ comparison: { ...WITH_PREVIOUS, readiness: null } })} onHome={vi.fn()} />,
     );
     expect(screen.queryByText(/Индекс:/)).toBeNull();
-    rerender(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={{ ...WITH_PREVIOUS, readinessPrevious: null }} onHome={vi.fn()} />);
+    rerender(<Done legacy={legacy({ comparison: { ...WITH_PREVIOUS, readinessPrevious: null } })} onHome={vi.fn()} />);
     expect(screen.getByText('Индекс: 72')).toBeTruthy();
   });
 
   it('without a comparison: result and reference only, no index line', () => {
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={null} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: null })} onHome={vi.fn()} />);
     expect(headers()).toEqual(['Показатель', 'Результат', 'Ориентир', 'Перезапуск']);
     expect(screen.queryByText(/Индекс:/)).toBeNull();
     expect(screen.queryByText(/Первая диагностика/)).toBeNull();
   });
 
   it('a number never breaks from its unit in a comparison cell (A-R22)', () => {
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={WITH_PREVIOUS} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: WITH_PREVIOUS })} onHome={vi.fn()} />);
     const rows = rawCells();
     expect(rows[0]).toEqual(['ПЗМР — медиана времени реакции', '251\u00a0мс', '264\u00a0мс', '−13\u00a0мс, лучше', 'по среднему 262\u00a0мс: средний', '—']);
     expect(rows[4]?.slice(1)).toEqual(['41,3\u00a0с', '45,0\u00a0с', '−3,7\u00a0с, лучше', 'средний', '—']);
@@ -338,28 +340,22 @@ describe('Done', () => {
   });
 
   it('only the number columns are right-aligned, not the text ones (A-R12)', () => {
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} comparison={WITH_PREVIOUS} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ comparison: WITH_PREVIOUS })} onHome={vi.fn()} />);
     const table = screen.getByRole('table', { name: 'Результаты диагностики' });
     const first = within(table).getAllByRole('row')[1] as HTMLElement;
     expect(within(first).getAllByRole('cell').map((td) => td.classList.contains('num'))).toEqual([false, true, true, false, false, false]);
     expect(within(table).getAllByRole('columnheader').map((th) => th.classList.contains('num'))).toEqual([false, true, true, false, false, false]);
   });
 
-  it('a difference reads as in the block summary: from the rounded medians (B9)', () => {
-    // 610 − 520,5 = 89,5: the stored cost rounds to 90, the summary read 521 and 610, so +89.
+  it('a difference reads from the rounded medians, as the result card and «Прогресс» show it (B9)', () => {
+    // 610 − 520,5 = 89,5: the stored cost rounds to 90, the medians shown are 521 and 610, so +89.
     const results = { ...RESULTS, stroopCongruentRt: 520.5, stroopIncongruentRt: 610, stroopInterferenceMs: 89.5 };
-    render(<Done diagnostic={results} seriesTotal={20} summaries={[]} onHome={vi.fn()} />);
-    const stroopRow = cells().find(([name]) => name === 'Струп — интерференция');
-    const summary = conditionLines('stroop', {
-      congruent: { n: 8, errors: 0, medianRt: 520.5 },
-      incongruent: { n: 12, errors: 0, medianRt: 610 },
-    });
-    expect(summary.at(-1)).toBe('Интерференция: +89 мс');
-    expect(stroopRow?.[1]).toBe('+89 мс');
+    render(<Done legacy={legacy({ diagnostic: results })} onHome={vi.fn()} />);
+    expect(cells().find(([name]) => name === 'Струп — интерференция')?.[1]).toBe('+89 мс');
   });
 
   it('a difference falls back to the stored cost when a median is missing (B9)', () => {
-    render(<Done diagnostic={{ ...RESULTS, pomehQuietRt: null, pomehDeltaMs: 35.6 }} seriesTotal={20} summaries={[]} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ diagnostic: { ...RESULTS, pomehQuietRt: null, pomehDeltaMs: 35.6 } })} onHome={vi.fn()} />);
     expect(cells().find(([name]) => name?.startsWith('Помехоустойчивость') === true)?.[1]).toBe('+36 мс');
   });
 
@@ -378,12 +374,12 @@ describe('Done', () => {
       memorySpan: null,
       unreliable: ['stroop' as const],
     };
-    render(<Done diagnostic={w1} seriesTotal={20} summaries={[]} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ diagnostic: w1 })} onHome={vi.fn()} />);
     expect(cells().slice(8).map((r) => r[1])).toEqual(['нет данных', 'нет данных', 'нет данных', 'нет данных']);
   });
 
   it('marks the W2 differences measured with dropped frames; a zero difference reads «0 мс»', () => {
-    render(<Done diagnostic={{ ...RESULTS, stroopCongruentRt: 600, stroopIncongruentRt: 600, stroopInterferenceMs: 0, unreliable: ['pomeh', 'stroop', 'taskswitch'] }} seriesTotal={20} summaries={[]} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ diagnostic: { ...RESULTS, stroopCongruentRt: 600, stroopIncongruentRt: 600, stroopInterferenceMs: 0, unreliable: ['pomeh', 'stroop', 'taskswitch'] } })} onHome={vi.fn()} />);
     expect(cells().slice(8)).toEqual([
       ['Помехоустойчивость — разница с помехами и без', '+35 мс, замер ненадёжен', '—'],
       ['Струп — интерференция', '0 мс, замер ненадёжен', '—'],
@@ -393,7 +389,7 @@ describe('Done', () => {
   });
 
   it('marks the metrics of modules measured with dropped frames and says the index uses them (I1)', () => {
-    render(<Done diagnostic={{ ...RESULTS, unreliable: ['pzmr', 'rdo'] }} seriesTotal={20} summaries={[]} onHome={vi.fn()} />);
+    render(<Done legacy={legacy({ diagnostic: { ...RESULTS, unreliable: ['pzmr', 'rdo'] } })} onHome={vi.fn()} />);
     const rows = cells();
     expect(rows[0]).toEqual(['ПЗМР — медиана времени реакции', '251 мс, замер ненадёжен', 'по среднему 262 мс: средний']);
     expect(rows[1]?.[1]).toBe('402 мс');
@@ -402,50 +398,14 @@ describe('Done', () => {
   });
 
   it('no mark and no note when every measurement was reliable', () => {
-    render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} onHome={vi.fn()} />);
+    render(<Done legacy={legacy()} onHome={vi.fn()} />);
     expect(screen.queryByText(/замер ненадёжен/i)).toBeNull();
   });
 
   it('says when the new parts of this diagnostic count in the readiness index (W2-R31)', () => {
-    const { rerender } = render(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} indexDeferred onHome={vi.fn()} />);
+    const { rerender } = render(<Done legacy={legacy({ indexDeferred: true })} onHome={vi.fn()} />);
     expect(screen.getByText('Новые показатели войдут в индекс со следующей диагностики.')).toBeTruthy();
-    rerender(<Done diagnostic={RESULTS} seriesTotal={20} summaries={[]} onHome={vi.fn()} />);
+    rerender(<Done legacy={legacy()} onHome={vi.fn()} />);
     expect(screen.queryByText(/войдут в индекс/)).toBeNull();
-  });
-
-  it('diagnostic blocks list no levels (M5); training blocks do', () => {
-    const { rerender } = render(
-      <Done
-        diagnostic={RESULTS}
-        seriesTotal={20}
-        summaries={[view({ showLevel: false }), view({ module: 'numseries', title: 'Числовые ряды', showLevel: false })]}
-        onHome={vi.fn()}
-      />,
-    );
-    expect(screen.getByText('ПЗМР: блоков 1')).toBeTruthy();
-    expect(screen.getByText('Числовые ряды: блоков 1')).toBeTruthy();
-    expect(screen.queryByText(/уровень/)).toBeNull();
-    rerender(<Done diagnostic={null} seriesTotal={null} summaries={[view({ lBefore: 2, lAfter: 3.5 })]} onHome={vi.fn()} />);
-    expect(screen.getByText('ПЗМР: блоков 1, уровень 2,0 → 3,5')).toBeTruthy();
-  });
-
-  it('overload blocks count as blocks but not in the level change', () => {
-    render(
-      <Done
-        diagnostic={null}
-        seriesTotal={null}
-        summaries={[
-          view({ lBefore: 8, lAfter: 9 }),
-          view({ lBefore: 12, lAfter: 14, flags: ['overload'] }),
-          view({ lBefore: 9, lAfter: 10 }),
-          view({ lBefore: 13, lAfter: 15, flags: ['overload'] }),
-          view({ module: 'szmr', title: 'СЗМР', lBefore: 13, lAfter: 14, flags: ['overload'] }),
-        ]}
-        onHome={vi.fn()}
-      />,
-    );
-    expect(screen.getByText('ПЗМР: блоков 4, уровень 8,0 → 10,0')).toBeTruthy();
-    // A finisher module has only overload blocks: no level change to report.
-    expect(screen.getByText('СЗМР: блоков 1')).toBeTruthy();
   });
 });

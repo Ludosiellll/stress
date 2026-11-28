@@ -77,6 +77,11 @@ const MONTHS = ['января', 'февраля', 'марта', 'апреля', 
 
 const sameDay = (a: Date, b: Date): boolean => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
+/** «27 ноября»: the local day and month of `d`. */
+export function dayMonth(d: Date): string {
+  return `${String(d.getDate())} ${MONTHS[d.getMonth()] ?? ''}`;
+}
+
 /**
  * « (12 ноября)» — the local day of `iso`; « (сегодня)» on the day of `today`; another year than `today`'s carries the
  * year, « (4 ноября 2025)» (ruling U-R23). Nothing for an unreadable date.
@@ -87,7 +92,7 @@ function dated(iso: string | null, today: Date): string {
   const d = new Date(t);
   if (sameDay(d, today)) return ' (сегодня)';
   const year = d.getFullYear() === today.getFullYear() ? '' : ` ${String(d.getFullYear())}`;
-  return ` (${String(d.getDate())} ${MONTHS[d.getMonth()] ?? ''}${year})`;
+  return ` (${dayMonth(d)}${year})`;
 }
 
 // ---------- the verdict and the title ----------
@@ -262,6 +267,11 @@ function difficultyText(d: Difficulty, identity: ResultIdentity): string {
   if (d.reason === null) return `${CHANGES[d.change]}.`;
   const reason = (identity === 'set' ? SET_REASONS[d.reason] : undefined) ?? REASONS[d.reason];
   return `${CHANGES[d.change]}: ${reason}.`;
+}
+
+/** The text of a tip (§7.4), its numbers kept on their line. */
+export function tipText(t: TipRef): string {
+  return noBreakUnits(TIPS[t.id](t));
 }
 
 // ---------- the flags ----------
@@ -476,7 +486,7 @@ export function resultCard(o: ExerciseOutcome, today: Date): ResultCardView {
     verdict: o.verdict,
     verdictText: verdictWord(o.verdict),
     keyLine: text(keyLine(o)),
-    tip: o.tip === null ? null : text(TIPS[o.tip.id](o.tip)),
+    tip: o.tip === null ? null : tipText(o.tip),
     difficulty: o.difficulty === null ? null : difficultyText(o.difficulty, o.identity),
     flag: flag === undefined ? null : FLAGS[flag.id](flag),
     details: detailRows(o, today),

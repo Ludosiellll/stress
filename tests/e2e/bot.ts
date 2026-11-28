@@ -115,9 +115,11 @@ export type Screen = ScreenId | 'none' | 'unknown';
  * Screens the driver acts on; it waits through the others (`checking`, `loading`, `reaction`). A `notice` is acted on
  * only for a diagnostic replay (`data-reason` `timing` or `restart`).
  */
-const ACTIONABLE: readonly Screen[] = ['warn', 'instruction', 'rest', 'table', 'series', 'memory', 'lesson', 'summary', 'fatigue', 'notice', 'wellbeing', 'done'];
+const ACTIONABLE: readonly Screen[] = ['warn', 'instruction', 'rest', 'table', 'series', 'memory', 'lesson', 'result', 'fatigue', 'notice', 'wellbeing', 'done'];
 /** Notices a perfect player still meets: a diagnostic block replayed after dropped frames or restarted by the first Esc. */
 const PASSED_NOTICES: readonly string[] = ['timing', 'restart'];
+/** The sections a session returns to: a free session ends on one of them, without an end screen (§7.9). */
+const SECTIONS: readonly Screen[] = ['home', 'exercises'];
 /** Screens a perfect player never sees: the bot fails on them. */
 const STOPPERS: readonly Screen[] = ['notice', 'pause', 'save-error', 'history-error', 'crash', 'start-failed', 'boot-error', 'load-error', 'unknown'];
 
@@ -297,7 +299,7 @@ export async function playMemory(page: Page): Promise<void> {
       await page.keyboard.type(items.join(''));
     }
     await page.keyboard.press('Enter');
-    // This response leaves the screen: the next trial is shown, or (after the last one, once it is saved) the summary.
+    // This response leaves the screen: the next trial is shown, or (after the last one, once it is saved) the next screen.
     await page.waitForFunction(
       (counter) => document.querySelector('.memory-response .muted')?.textContent !== counter,
       trial.counter,
@@ -406,7 +408,10 @@ export async function fillWellbeing(page: Page): Promise<void> {
 export interface PlayOptions {
   /** Called once per screen before the bot acts on it (screenshots, checks). */
   onScreen?: (kind: Screen) => Promise<void>;
-  /** Stop (without acting) when this screen comes up; default 'done'. */
+  /**
+   * Stop (without acting) when this screen comes up; default 'done' — or the section a free session returns to after
+   * the «Готово» of its last result, once a session screen was seen.
+   */
   stopAt?: Screen;
   /** Wellbeing answers (default) or «Пропустить». */
   wellbeing?: 'fill' | 'skip';
@@ -414,9 +419,9 @@ export interface PlayOptions {
 }
 
 /**
- * Plays the session on screen to the end (`done`, left on screen) or until `stopAt`. Fails on an interruption notice
- * (other than a diagnostic replay), a save or read error, a pause, a crash or a screen without a known `data-screen`:
- * a perfect player never sees them.
+ * Plays the session on screen to the end (`done`, left on screen; a free session: back on the section it was started
+ * from) or until `stopAt`. Fails on an interruption notice (other than a diagnostic replay), a save or read error, a
+ * pause, a crash or a screen without a known `data-screen`: a perfect player never sees them.
  */
 export async function playSession(page: Page, o: PlayOptions = {}): Promise<Screen[]> {
   const stopAt = o.stopAt ?? 'done';
@@ -434,6 +439,8 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
       if (fresh && o.onScreen !== undefined) await o.onScreen(kind);
       return seen;
     }
+    // A free session is over once its section is back (the screens before the session do not count).
+    if (stopAt === 'done' && SECTIONS.includes(kind) && seen.some((k) => k !== 'none' && !SECTIONS.includes(k))) return seen;
     if (STOPPERS.includes(kind) && !(kind === 'notice' && PASSED_NOTICES.includes(reason ?? ''))) {
       const text = await page.locator('main').innerText();
       throw new Error(`playSession: unexpected ${kind} screen${reason === null ? '' : ` (${reason})`}: ${text}`);
@@ -448,7 +455,7 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
       case 'instruction':
       case 'rest':
       case 'lesson':
-      case 'summary':
+      case 'result':
       case 'notice':
         await act(page, 'primary');
         break;

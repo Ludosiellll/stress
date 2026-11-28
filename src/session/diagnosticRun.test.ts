@@ -62,8 +62,8 @@ describe('the control diagnostic', () => {
         case 'memory_block':
           await c.submitMemory(perfectMemoryAnswers(s.trials));
           break;
-        case 'summary':
-          await c.continueAfterSummary();
+        case 'rest':
+          await c.continueAfterRest();
           break;
         default:
           throw new Error(`unexpected step ${s.kind}`);

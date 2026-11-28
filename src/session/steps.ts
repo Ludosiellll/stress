@@ -1,24 +1,17 @@
-import { LAPSE_HOLD_CAP } from '../engine/adaptive';
 import type { AudioStressorParams } from '../engine/audio/stressors';
-import { DAY_FORM_DAYS, DAY_FORM_MIN_DAYS, type DayForm } from '../engine/dayForm';
 import type { DiagnosticResults } from '../engine/diagnostic';
-import { ITEM_LIMIT_START_MS } from '../engine/itemLimit';
-import { condPairOf, type ConditionStats } from '../engine/reaction/conditions';
-import { LAPSE_MEDIAN_FACTOR, type Stability } from '../engine/reaction/stability';
-import { penaltyPoints } from '../engine/reaction/summary';
-import type { ReactionSummary, TrialSpec } from '../engine/reaction/types';
+import type { TrialSpec } from '../engine/reaction/types';
 import { plural } from '../engine/text';
-import type { BlockFlag, InputKey, LayoutId, ModuleId, ReactionModuleId, TableModuleId } from '../engine/types';
-import type { ParamChange } from '../modules/describe';
+import type { ExerciseId, InputKey, LayoutId, ModuleId, ReactionModuleId, TableModuleId } from '../engine/types';
 import type { MemoryTrial } from '../modules/memory/generate';
-import { cardExposureText, MEMORY_MODE_NAMES, type MemoryMode, type MemoryParams } from '../modules/memory/params';
+import type { MemoryMode, MemoryParams } from '../modules/memory/params';
 import type { BlockStressors } from '../modules/reaction/common';
 import type { TimedSeriesItem } from '../modules/numseries/generate';
 import type { TableCell, TableParams, TableTaskId } from '../modules/tables/gorbov';
-import type { TableRunResult } from '../modules/tables/score';
 import type { TaskItem } from '../modules/tasks/types';
-import type { BlockAssessment } from './assessment';
 import type { InstructionView } from './instructionView';
+import type { CardDoneView } from './wording/cardDone';
+import type { ResultCardView } from './wording/result';
 
 export { plural };
 
@@ -76,8 +69,12 @@ export type Step =
    * (plannedParts); `line` is about the part just finished (restLine), null: none. continueAfterRest() starts the part.
    */
   | { kind: 'rest'; module: ModuleId; part: number; of: number; line: string | null }
-  /** Until task U4b1: after the last part of a segment, and after every block of a diagnostic. */
-  | { kind: 'summary'; view: BlockSummaryView }
+  /**
+   * The result of an exercise (spec §7.1), after the last part of its segment: training and free sessions, not the
+   * warm-up and not a diagnostic. `last`: the last result of a free session — its button is «Готово» and leaves the
+   * session (§7.9). continueAfterResult() goes on.
+   */
+  | { kind: 'result'; exercise: ExerciseId; view: ResultCardView; last: boolean }
   /**
    * Diagnostics: the block is played again, and this says why; ackNotice() starts it. A reaction block that was
    * timingUnreliable is replayed once (I1); the first Esc of a task restarts it (F11, Р32).
@@ -92,22 +89,29 @@ export type Step =
    */
   | { kind: 'history_error' }
   | { kind: 'wellbeing' }
-  /**
-   * seriesTotal: number-series items of a diagnostic (for «14 из 20»); null otherwise or if that block was not stored.
-   * indexDeferred: parts of this diagnostic are their own baseline and count in the readiness index from the next one
-   * (W2-R31); false for training and free sessions.
-   * comparison: null for training and free sessions, and when the earlier diagnostics could not be read (О9).
-   */
-  | {
-      kind: 'done';
-      sessionId: string;
-      diagnostic: DiagnosticResults | null;
-      seriesTotal: number | null;
-      indexDeferred: boolean;
-      comparison: DiagnosticComparison | null;
-      /** The user's own layout, the one a diagnostic plays: on the mouse ПЗМР and СЗМР get no norm (T-R23). */
-      layout: LayoutId;
-    };
+  | { kind: 'done'; sessionId: string; view: DoneView };
+
+/**
+ * What the end of a session shows (until task U7): the end of a card of the day (§7.9), the results of a diagnostic as
+ * 0.3.0 showed them, or nothing — a free session leaves from its last result.
+ */
+export type DoneView = { kind: 'card'; view: CardDoneView } | { kind: 'check'; legacy: LegacyCheckDone } | { kind: 'none' };
+
+/**
+ * The end of a diagnostic as in 0.3.0 (until task U7).
+ * seriesTotal: number-series items of the diagnostic (for «14 из 20»); null if that block was not stored.
+ * indexDeferred: parts of this diagnostic are their own baseline and count in the readiness index from the next one
+ * (W2-R31).
+ * comparison: null when the earlier diagnostics could not be read (О9).
+ */
+export interface LegacyCheckDone {
+  diagnostic: DiagnosticResults;
+  seriesTotal: number | null;
+  indexDeferred: boolean;
+  comparison: DiagnosticComparison | null;
+  /** The user's own layout, the one a diagnostic plays: on the mouse ПЗМР and СЗМР get no norm (T-R23). */
+  layout: LayoutId;
+}
 
 /** A stored diagnostic as parseResults read it. */
 export interface PastDiagnostic {
@@ -136,32 +140,6 @@ export interface DiagnosticComparison {
 export type SaveErrorWhat = 'block' | 'block_cache' | 'session_start' | 'session_end';
 
 export type StepOf<K extends Step['kind']> = Extract<Step, { kind: K }>;
-
-export interface BlockSummaryView {
-  module: ModuleId;
-  /** The module's title; a test-format run's says so: «Прогон в формате теста · СЗМР» (F4). */
-  title: string;
-  lBefore: number;
-  lAfter: number;
-  /** Only the parameters whose value changed between lBefore and lAfter. */
-  changes: ParamChange[];
-  /**
-   * «Успешно»: the share of successes ∈ [0, 1]. For reaction blocks it is summary.score without the error penalty
-   * (the penalised s is in the error line, Р4); for the other modules it is their block score.
-   */
-  score: number;
-  lines: string[];
-  flags: BlockFlag[];
-  /**
-   * Training and free blocks of modules with a level; diagnostics play at a fixed level and hide it (M5), and so do a
-   * warm-up (its levelNote instead) and a test-format run (its flag's note, F4).
-   */
-  showLevel: boolean;
-  /** Said instead of the level line (a warm-up: WARMUP_LEVEL_NOTE); null: none. */
-  levelNote: string | null;
-  /** The «Оценка» lines (assessBlock); absent: no section. */
-  assessment?: BlockAssessment;
-}
 
 /**
  * One number-series answer; `given` null = no valid answer (time ran out, or skipped). A letter item's `given` is the
@@ -223,25 +201,11 @@ export function overloadBandPrefix(bandLabel: string): string {
   return `Блок с перегрузкой, со звуковыми помехами. Надень наушники. Перегрузка: нагрузка следующей полосы — ${bandLabel}. Уровень не меняется. `;
 }
 
-/**
- * The summary line of a block whose window rested on the personal floor (F3): windowMs > nominalWindowMs. An overload
- * block plays the next band's load with its own band's window, so its floor is that of a normal block at its level.
- */
-export function floorLine(windowMs: number, nominalWindowMs: number, overload = false): string {
-  const whose = overload ? 'в обычном блоке этого уровня' : 'для этой нагрузки';
-  return `Окно ответа: ${String(windowMs)} мс — твой минимум ${whose} (по уровню — ${String(nominalWindowMs)} мс).`;
-}
-
-/** The level line of a warm-up block (F5): it plays at L_saved − 1 and moves nothing. */
-export const WARMUP_LEVEL_NOTE = 'Разминка: уровень не меняется';
-
 export const UNRELIABLE_REPLAY_NOTICE = 'Замер ненадёжен (пропуски кадров). Блок будет повторён.';
 /** The notice after the first Esc of a diagnostic task (F11). */
 export const DIAGNOSTIC_RESTART_NOTICE = 'Блок перезапущен. В диагностике это можно сделать один раз за задание.';
 /** Shown on an Esc in a diagnostic task whose restart is used up (F11). */
 export const RESTART_USED_HINT = 'Перезапуск уже использован — доведи задание до конца.';
-/** Summary line of a block that had sound which did not play (no device, a blocked context, volume 0). */
-export const AUDIO_NOT_PLAYED = 'Звук не воспроизводился: проверь устройство вывода и громкость помех в настройках.';
 /** The end of both number-series instructions (Справочник F12). */
 const SERIES_SKIP_NOTE = ' Пробел — пропустить задачу (засчитается как неверная).';
 export const SERIES_INSTRUCTION_TRAINING =
@@ -316,24 +280,6 @@ export const ERROR_KINDS: Readonly<Record<ReactionModuleId, readonly ErrorKind[]
   pomeh: ['wrong', 'false_start'],
 };
 
-const ERROR_NAMES: Readonly<Record<ErrorKind, string>> = {
-  wrong: 'неверная клавиша',
-  false_start: 'фальстарты',
-  commission: 'нажатия на no-go',
-};
-
-/**
- * The first line of a reaction block summary (F1): «Ошибки: неверная клавиша — 2, фальстарты — 1. Штраф −4 из 20,
- * балл 0,65.» — every error kind of the module, the penalty and the penalised score the level moved by; «Ошибок нет.»
- * when they are all 0.
- */
-export function errorLine(module: ReactionModuleId, s: ReactionSummary): string {
-  const kinds = ERROR_KINDS[module];
-  if (kinds.every((k) => s.counts[k] === 0)) return 'Ошибок нет.';
-  const list = kinds.map((k) => `${ERROR_NAMES[k]} — ${String(s.counts[k])}`).join(', ');
-  return `Ошибки: ${list}. Штраф −${String(penaltyPoints(s.counts))} из ${String(s.n)}, балл ${decimal(s.penalizedScore, 2)}.`;
-}
-
 /** A period in seconds as the texts write it: 1500 → «1,5», 2000 → «2» (F14). */
 export function periodSeconds(periodMs: number): string {
   return String(periodMs / 1000).replace('.', ',');
@@ -342,48 +288,6 @@ export function periodSeconds(periodMs: number): string {
 /** The speed a training or free РДО block plays, at the end of its instruction (T-R61): «Скорость: оборот за 2 с.» */
 export function rdoSpeedNote(periodMs: number): string {
   return `Скорость: оборот за ${periodSeconds(periodMs)} с.`;
-}
-
-/**
- * РДО (F14, Р24): «Скорость: оборот за 1,5 с · смещение −18 мс (раньше отметки) · точно 12 из 20 · рано 5, поздно 3.»
- * The bias is the signed mean error in whole ms, «0 мс» without a side; a block without any timed answer has none.
- */
-export function speedLine(s: ReactionSummary, periodMs: number): string {
-  const parts = [`Скорость: оборот за ${periodSeconds(periodMs)} с`];
-  if (s.meanSignedErrorMs !== null) {
-    const e = whole(s.meanSignedErrorMs);
-    parts.push(e === 0 ? 'смещение 0 мс' : `смещение ${signedMs(e)} мс (${e < 0 ? 'раньше' : 'позже'} отметки)`);
-  }
-  parts.push(`точно ${String(s.counts.hit)} из ${String(s.n)}`, `рано ${String(s.counts.early)}, поздно ${String(s.counts.timing_late)}`);
-  return `${parts.join(' · ')}.`;
-}
-
-/**
- * Errors first; then the times, the РДО lines, and the misses last (Р5, T-R6). «Стабильность (CV)» is CV_all, what the
- * stability rule sees, when the block's `stability` is given; otherwise the CV of the hits (Р6). РДО keeps «Средняя
- * ошибка по модулю», the number its history and the diagnostic compare (FW1, T-R2), and its speed line takes the place
- * of the bias and count lines (Р24): it needs the period the block played. RangeError for РДО without one.
- */
-export function reactionLines(
-  module: ReactionModuleId,
-  s: ReactionSummary,
-  stability: Pick<Stability, 'cvAll'> | null = null,
-  periodMs: number | null = null,
-): string[] {
-  const lines = [errorLine(module, s)];
-  if (s.medianRt !== null) lines.push(`Медиана: ${String(whole(s.medianRt))} мс`);
-  if (s.meanRt !== null) lines.push(`Среднее: ${String(whole(s.meanRt))} мс`);
-  if (s.sdRt !== null) lines.push(`Разброс (SD): ${String(whole(s.sdRt))} мс`);
-  const cv = stability === null ? s.cvRt : stability.cvAll;
-  if (cv !== null) lines.push(`Стабильность (CV): ${decimal(cv, 2)}`);
-  if (s.meanAbsErrorMs !== null) lines.push(`Средняя ошибка по модулю: ${String(whole(s.meanAbsErrorMs))} мс`);
-  if (module === 'rdo') {
-    if (periodMs === null) throw new RangeError('reactionLines: an РДО block needs the period it played');
-    lines.push(speedLine(s, periodMs));
-  }
-  // A miss is no answer inside the window (spec §5), so late answers count too.
-  lines.push(`Пропуски: ${String(s.counts.miss + s.counts.late)}`);
-  return lines;
 }
 
 /** Signed whole milliseconds: «+90», «−30», «0». */
@@ -405,128 +309,4 @@ export function displayedCost(fastMs: number, slowMs: number): number {
  */
 export function shownCost(fastMs: number | null, slowMs: number | null, storedCost: number | null): number | null {
   return fastMs !== null && slowMs !== null ? displayedCost(fastMs, slowMs) : storedCost;
-}
-
-/** Labels of the fast and slow conditions of a module (COND_PAIRS) and of their difference. */
-const COND_LABELS: Partial<Record<ReactionModuleId, { fast: string; slow: string; cost: string }>> = {
-  stroop: { fast: 'Цвет совпадает со словом', slow: 'Не совпадает', cost: 'Интерференция' },
-  taskswitch: { fast: 'Правило повторяется', slow: 'Правило сменилось', cost: 'Цена переключения' },
-  pomeh: { fast: 'Без помех', slow: 'С помехами', cost: 'Разница' },
-};
-/** An overload block plays the sound on every trial: pomeh's conditions then differ only by the figures (W2-R10, M2). */
-const OVERLOAD_COND_LABELS: Partial<Record<ReactionModuleId, { fast: string; slow: string; cost: string }>> = {
-  pomeh: { fast: 'Без отвлекающих фигур', slow: 'С отвлекающими фигурами', cost: 'Разница' },
-};
-
-/**
- * «Цвет совпадает со словом: 520 мс», «Не совпадает: 610 мс», «Интерференция: +90 мс»; a line only for a known value.
- * The difference is taken between the medians as shown (whole ms), so the three lines always agree.
- */
-export function conditionLines(module: ReactionModuleId, stats: ConditionStats, overload = false): string[] {
-  const pair = condPairOf(module);
-  const labels = (overload ? OVERLOAD_COND_LABELS[module] : undefined) ?? COND_LABELS[module];
-  if (pair === null || labels === undefined) return [];
-  const fast = stats[pair.fast]?.medianRt ?? null;
-  const slow = stats[pair.slow]?.medianRt ?? null;
-  const lines: string[] = [];
-  if (fast !== null) lines.push(`${labels.fast}: ${String(whole(fast))} мс`);
-  if (slow !== null) lines.push(`${labels.slow}: ${String(whole(slow))} мс`);
-  if (fast !== null && slow !== null) lines.push(`${labels.cost}: ${signedMs(displayedCost(fast, slow))} мс`);
-  return lines;
-}
-
-const VERDICT_TEXT: Readonly<Record<NonNullable<DayForm['verdict']>, string>> = {
-  same: 'как обычно',
-  better: 'лучше обычного',
-  worse: 'хуже обычного',
-};
-
-/**
- * «Форма дня» of a warm-up block (F5): «Форма дня: медиана 236 мс (обычно 241) · разброс 31 мс (обычно 35) — как
- * обычно.», or that there are not enough earlier warm-ups on this band yet. Whole ms.
- */
-export function dayFormLine(f: DayForm): string {
-  if (f.usual === null || f.verdict === null) {
-    return `Форма дня: мало данных — нужно ${String(DAY_FORM_MIN_DAYS)} разминки за ${String(DAY_FORM_DAYS)} дней на этой нагрузке.`;
-  }
-  const ms = (x: number): string => String(whole(x));
-  return (
-    `Форма дня: медиана ${ms(f.today.median)} мс (обычно ${ms(f.usual.median)}) · ` +
-    `разброс ${ms(f.today.sd)} мс (обычно ${ms(f.usual.sd)}) — ${VERDICT_TEXT[f.verdict]}.`
-  );
-}
-
-/** What the stability rule saw and the cap it put on the level step (stabilityHold). */
-export interface StabilityView {
-  cvAll: number | null;
-  lapses: number;
-  lapseLimit: number;
-  cvMax: number;
-  cap: number;
-}
-
-/** A number with a decimal comma and no trailing zeros: 0,5; 1,5; 22. */
-const shortDecimal = (x: number): string => String(x).replace('.', ',');
-/** A share in percent with one decimal at most: 0.205 → «20,5», 0.24 → «24». */
-const percentText = (x: number): string => shortDecimal(Math.round(1000 * x) / 10);
-
-/**
- * Why the level rose less than the score says (F2, F-R1; shown only when the rule lowered the step, Р8):
- * «Уровень повышен только на 0,5: разброс 24 % при пороге 22 %.», or for lapses, which win,
- * «Уровень не повышен: провалов 3 (пропуск или ответ дольше 1,5 медианы), допускается 1.».
- */
-export function stabilityLine(s: StabilityView): string {
-  if (s.cap === LAPSE_HOLD_CAP) {
-    const factor = shortDecimal(LAPSE_MEDIAN_FACTOR);
-    return `Уровень не повышен: провалов ${String(s.lapses)} (пропуск или ответ дольше ${factor} медианы), допускается ${String(s.lapseLimit - 1)}.`;
-  }
-  if (s.cvAll === null) throw new RangeError('stabilityLine: a CV cap without CV_all');
-  return `Уровень повышен только на ${shortDecimal(s.cap)}: разброс ${percentText(s.cvAll)} % при пороге ${percentText(s.cvMax)} %.`;
-}
-
-export function tableLines(r: TableRunResult): string[] {
-  const time = r.timeMs === null ? 'Не закончено за лимит' : `Время: ${decimal(r.timeMs / 1000, 1)} с`;
-  return [time, `Ошибки: ${String(r.errors)}`];
-}
-
-/**
- * The line of a fixed memory block (F13): «Верных позиций: 78 % · точных рядов: 3 из 10 · длина 9 (карточка 3×3, 7 с)»;
- * the partial score s first, in whole percent, the exact rows second; the card names its showing, «, со звуком» too.
- */
-export function memoryLine(o: {
-  partial: number;
-  exact: number;
-  trials: number;
-  length: number;
-  mode: MemoryMode;
-  exposureMs: number | null;
-  sound: boolean;
-}): string {
-  const name = MEMORY_MODE_NAMES[o.mode];
-  const how = o.exposureMs === null ? name : `${name}, ${cardExposureText(o.exposureMs, o.sound)}`;
-  return (
-    `Верных позиций: ${String(whole(100 * o.partial))} % · точных рядов: ${String(o.exact)} из ${String(o.trials)}` +
-    ` · длина ${String(o.length)} (${how})`
-  );
-}
-
-/** The span protocol: «Верно воспроизведено: 9 из 14» (of the rows shown), «Объём памяти: 7 цифр». */
-export function spanLines(exact: number, shown: number, span: number): string[] {
-  return [`Верно воспроизведено: ${String(exact)} из ${String(shown)}`, `Объём памяти: ${String(span)} ${plural(span, 'цифра', 'цифры', 'цифр')}`];
-}
-
-/** «12 с», or «11,9 с» for a limit that is not whole seconds (limits are multiples of 100 ms). */
-function limitSeconds(ms: number): string {
-  const s = ms / 1000;
-  return Number.isInteger(s) ? String(s) : decimal(s, 1);
-}
-
-/**
- * «Верно 7 из 10 · пропущено 1 · среднее время 16,2 с · самый короткий лимит 21 с» (Справочник F12): the mean time to a
- * tenth of a second; the limit part only when an item of the block had less than 30 s.
- */
-export function seriesLine(o: { correct: number; total: number; skipped: number; meanTimeMs: number; shortestLimitMs: number | null }): string {
-  const head = `Верно ${String(o.correct)} из ${String(o.total)} · пропущено ${String(o.skipped)} · среднее время ${decimal(o.meanTimeMs / 1000, 1)} с`;
-  const shortest = o.shortestLimitMs;
-  return shortest !== null && shortest < ITEM_LIMIT_START_MS ? `${head} · самый короткий лимит ${limitSeconds(shortest)} с` : head;
 }

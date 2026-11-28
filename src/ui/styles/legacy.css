@@ -183,11 +183,6 @@
     margin-top: 0.6em;
   }
 
-  :where(.app-chrome) .summary-level {
-    font-size: 1.35rem;
-    font-weight: 600;
-  }
-
   :where(.app-chrome) .wellbeing input[type='number'] {
     width: 6em;
     padding: 6px 8px;
