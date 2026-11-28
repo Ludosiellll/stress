@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import { test as base, expect, type Browser, type Locator, type Page } from '@playwright/test';
-import type { ModuleId } from '../../src/engine/types';
+import type { ExerciseId } from '../../src/engine/types';
 import type { ActionId, NavId, ScreenId } from '../../src/ui/screenIds';
 import { openApp } from './bot';
 
@@ -116,12 +116,12 @@ export async function goTo(page: Page, where: NavId): Promise<void> {
 }
 
 /**
- * «Упражнения» in the top bar, then the exercise by its `data-exercise`; the session screen comes up. Leaving that
- * session returns to «Упражнения».
+ * «Упражнения» in the top bar, then the exercise by its `data-exercise` (a set of «Счёт и логика», or 5 minutes of the
+ * others); the session screen comes up. Leaving that session returns to «Упражнения».
  */
-export async function startExercise(page: Page, module: ModuleId): Promise<void> {
+export async function startExercise(page: Page, exercise: ExerciseId): Promise<void> {
   await goTo(page, 'exercises');
-  await page.locator(`[data-exercise="${module}"]`).click();
+  await page.locator(`[data-exercise="${exercise}"]`).click();
 }
 
 /** A card of «Сегодня» by its `data-part` (spec §8.14). */

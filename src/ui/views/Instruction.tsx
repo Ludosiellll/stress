@@ -19,8 +19,9 @@ const MAX_BADGES = 2;
 /**
  * The rule of the next part (spec §8.4; mockup frame 11, `.dev`, `.dev-rule`, `.keycaps`): «Часть k из n» above when it
  * comes between parts, the exercise and its parts, the rule large (its line breaks kept, a number with its unit), the
- * keys, at most two badges, «На отборе это называют: …», «Начать» with Enter and «Esc — пауза». Enter or the focused
- * «Начать» starts the part; Enter on another control does not; Esc pauses (the session screen).
+ * keys, at most two badges, «На отборе это называют: …», «Начать» with Enter and «Esc — пауза». The rule of a set stands
+ * in the notebook's session column (`is-paper`): one line per sentence, the keys a list one per line with their meanings.
+ * Enter or the focused «Начать» starts the part; Enter on another control does not; Esc pauses (the session screen).
  */
 export default function Instruction({ view, onStart }: InstructionProps) {
   useKeyDown((e) => {
@@ -31,7 +32,7 @@ export default function Instruction({ view, onStart }: InstructionProps) {
 
   const badges = view.badges.slice(0, MAX_BADGES);
   return (
-    <div className="dev instruction" {...dataScreen('instruction')} data-exercise={view.exercise}>
+    <div className={view.world === 'paper' ? 'dev instruction is-paper' : 'dev instruction'} {...dataScreen('instruction')} data-exercise={view.exercise}>
       {view.partLabel !== null && <p className="instruction-part">{view.partLabel}</p>}
       <h2 className="dev-title" tabIndex={-1}>
         {view.partsLine === null ? view.title : `${view.title} · ${view.partsLine}`}

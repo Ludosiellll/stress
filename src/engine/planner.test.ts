@@ -21,6 +21,7 @@ import {
   planFree,
   planFreeSet,
   planTraining,
+  playsOnPaper,
   testFormatDue,
   warmupLevel,
   type ModuleState,
@@ -721,7 +722,8 @@ describe('planFree', () => {
 
   it('the table plays its three parts and number series one block: a fixed volume, no budget (§6.3)', () => {
     expect(planFree('gorbov', 7).segments).toEqual([{ module: 'gorbov', budgetMs: 0, purpose: 'free', runs: GORBOV_SHORT_RUNS }]);
-    expect(planFree('numseries', 7).segments).toEqual([{ module: 'numseries', budgetMs: 0, purpose: 'free', runs: 1 }]);
+    // Number series play as a set (planFreeSet): a free 5-minute plan of them is refused.
+    expect(() => planFree('numseries', 7)).toThrow(RangeError);
     expect(planFree('gorbov', 7, DEV, { primary: 'keyboard', rotation: true, trainingDay: 2 })).toMatchObject({ feedback: 'half', layout: 'pult' });
   });
 
@@ -730,6 +732,22 @@ describe('planFree', () => {
     expect(planFree('szmr', 7, DEV).feedback).toBe('half');
     expect(planFree('szmr', 7, phaseInfo('taper'))).toEqual({ ...planFree('szmr', 7), feedback: 'none' });
     expect(planFree('szmr', 7)).not.toHaveProperty('feedback');
+  });
+});
+
+describe('playsOnPaper (§9.1, §9.2)', () => {
+  it('the card «Счёт и логика» and «Как на тесте» play in the notebook, a training and a check on the device', () => {
+    const set = planFreeSet('mental', 1).segments;
+    expect(playsOnPaper({ kind: 'logic', segments: set })).toBe(true);
+    expect(playsOnPaper({ kind: 'mock', segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0 }] })).toBe(true);
+    expect(playsOnPaper({ kind: 'training', segments: planFree('pzmr', 1).segments })).toBe(false);
+    expect(playsOnPaper({ kind: 'diagnostic', segments: [{ module: 'numseries', budgetMs: 0, purpose: 'diagnostic', items: 20 }] })).toBe(false);
+  });
+
+  it('a free plan by what it plays: a set in the notebook (number series too), a reaction or memory exercise on the device', () => {
+    for (const e of LOGIC_EXERCISE_IDS) expect(playsOnPaper(planFreeSet(e, 1)), e).toBe(true);
+    for (const m of REACTION_CARD_MODULES) expect(playsOnPaper(planFree(m, 1)), m).toBe(false);
+    expect(playsOnPaper({ kind: 'free', segments: [] })).toBe(false);
   });
 });
 

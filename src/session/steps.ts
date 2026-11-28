@@ -45,8 +45,9 @@ export type Step =
       seed: number;
     }
   /**
-   * Training: every item carries its own limit (R36) and `totalLimitMs` is null. Diagnostic: items have none and
-   * `totalLimitMs` applies. Never both: scoreSeries rejects a step with item limits and a total limit.
+   * The number series of a check (the only number-series block; elsewhere they play as a set): its items have no limit
+   * of their own and `totalLimitMs` applies. scoreSeries also scores items with their own limits (as stored by 0.3.0),
+   * never both kinds at once.
    */
   | { kind: 'numseries_block'; items: TimedSeriesItem[]; totalLimitMs: number | null }
   /**
@@ -203,14 +204,14 @@ export interface SetItemResult {
 
 /**
  * What Esc (or a focus loss, a drawing error) did to the block on screen (F11): `restarted` — played again for free;
- * `counted` — stored as s = 0 (`progress` the share done, `levelMoves` whether the level changed, `series` number series,
- * whose answered items count); `refused` — a diagnostic task whose restart is used up: nothing changed. A set (§8.7):
+ * `counted` — stored as s = 0 (`progress` the share done, `levelMoves` whether the level changed); `refused` — a
+ * diagnostic task whose restart is used up: nothing changed. A set (§8.7):
  * `set_saved` — the `solved` tasks are stored, `left` tasks of the segment come in a new block; `set_restarted` — none was
  * solved, the set starts again with new tasks.
  */
 export type DiscardOutcome =
   | { kind: 'restarted' }
-  | { kind: 'counted'; progress: number; lBefore: number; lAfter: number; levelMoves: boolean; series: boolean }
+  | { kind: 'counted'; progress: number; lBefore: number; lAfter: number; levelMoves: boolean }
   | { kind: 'refused' }
   | { kind: 'set_saved'; solved: number; left: number }
   | { kind: 'set_restarted' };
@@ -232,11 +233,8 @@ export const UNRELIABLE_REPLAY_NOTICE = 'Замер ненадёжен (проп
 export const DIAGNOSTIC_RESTART_NOTICE = 'Блок перезапущен. В диагностике это можно сделать один раз за задание.';
 /** Shown on an Esc in a diagnostic task whose restart is used up (F11). */
 export const RESTART_USED_HINT = 'Перезапуск уже использован — доведи задание до конца.';
-/** The end of both number-series instructions (Справочник F12). */
+/** The end of the number-series instruction of a check (Справочник F12). */
 const SERIES_SKIP_NOTE = ' Пробел — пропустить задачу (засчитается как неверная).';
-export const SERIES_INSTRUCTION_TRAINING =
-  'Найди закономерность и введи следующее число. На задачу до 30 секунд, на трудных уровнях меньше: остаток времени показывает полоса.' +
-  SERIES_SKIP_NOTE;
 /** Under a letter item (Справочник F12). */
 export const SERIES_LETTER_HINT = 'Ответ — буква. Алфавит без Ё. Раскладку переключать не нужно.';
 /** The span protocol of the diagnostic (digits only; its rows grow every two trials). */
@@ -281,13 +279,11 @@ const percentDone = (p: number): number => Math.ceil(100 * p - 1e-9);
 
 /**
  * The first line of the pause after Esc in training (F11): «Блок прерван на 45 % — засчитан как 0, уровень 12,5 → 10,5.»;
- * «…уровень не меняется.» when it did not move; for number series that their answered items count; «Блок прерван в
- * начале — не засчитан.» after a free restart.
+ * «…уровень не меняется.» when it did not move; «Блок прерван в начале — не засчитан.» after a free restart.
  */
 export function discardText(o: Extract<DiscardOutcome, { kind: 'counted' }> | { kind: 'restarted' }): string {
   if (o.kind === 'restarted') return 'Блок прерван в начале — не засчитан.';
   const head = `Блок прерван на ${String(percentDone(o.progress))} %`;
-  if (o.series) return `${head} — отвеченные задачи засчитаны, остальные — как пропущенные.`;
   if (!o.levelMoves) return `${head} — засчитан как 0, уровень не меняется.`;
   return `${head} — засчитан как 0, уровень ${decimal(o.lBefore, 1)} → ${decimal(o.lAfter, 1)}.`;
 }

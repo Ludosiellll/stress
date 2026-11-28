@@ -35,7 +35,6 @@ import { generateMemoryTrials, spanProtocolTrials, type MemoryTrial } from '../m
 import { CARD_AUDIO, CARD_LESSON, memoryInstruction, memoryParams } from '../modules/memory/params';
 import { spanProtocolStops, type MemoryAnswer } from '../modules/memory/score';
 import { buildMock } from '../modules/mock/compose';
-import { TRAINING_FAMILIES } from '../modules/numseries/families';
 import { diagnosticSeriesItems } from '../modules/numseries/generate';
 import { DIAGNOSTIC_PARAMS } from '../modules/reaction/diagnosticParams';
 import { pomeh } from '../modules/reaction/pomeh';
@@ -601,9 +600,6 @@ describe('SessionController — flow', () => {
     expect(trained.filter((s) => s.startsWith('rest'))).toEqual([]);
     expect(trained.filter((s) => s.startsWith('result'))).toEqual(['result:gorbov', 'result:schulte']);
     expect(trained.slice(-2)).toEqual(['result:schulte', 'done:card']);
-    // Free number series: one block.
-    const series = await drive(await begin(planFree('numseries', 1)), { blockMs: 1 });
-    expect(series.filter((s) => s === 'numseries_block')).toHaveLength(1);
   });
 
   it('the instruction step carries its view: rule, keys, parts, badges (§8.4)', async () => {
@@ -641,16 +637,6 @@ describe('SessionController — flow', () => {
 
     const sc = await begin(planFree('schulte', 1));
     expect(expectStep(sc.c, 'instruction').view).toMatchObject({ rule: 'Нажимай числа по порядку от 1 до 25.', keysNote: 'Мышь', partsLine: '8 частей, около 5 минут' });
-
-    const ns = await begin(planFree('numseries', 1));
-    expect(expectStep(ns.c, 'instruction').view).toMatchObject({
-      exercise: 'numseries',
-      rule:
-        'Найди закономерность и введи следующее число. На задачу до 30 секунд, на трудных уровнях меньше: остаток времени показывает полоса. ' +
-        'Пробел — пропустить задачу (засчитается как неверная).',
-      keysNote: 'Цифры и Enter',
-      partsLine: null,
-    });
 
     const dg = await begin({ ...planDiagnostic(1), segments: [planDiagnostic(1).segments[5] as SessionPlan['segments'][number]] });
     expect(expectStep(dg.c, 'instruction').view).toMatchObject({
@@ -1139,7 +1125,7 @@ describe('SessionController — levels and persistence', () => {
     expect(await h.repo.listBlocks()).toHaveLength(2);
   });
 
-  it('discardBlock works for tables and number series too', async () => {
+  it('discardBlock works for tables and the number series of a check too', async () => {
     const t = await begin(planFree('schulte', 5));
     t.c.ackInstruction();
     const table = expectStep(t.c, 'table_block');
@@ -1149,7 +1135,7 @@ describe('SessionController — levels and persistence', () => {
     expect(again.seed).not.toBe(table.seed);
     expect(again.L).toBe(table.L);
 
-    const n = await begin(planFree('numseries', 5));
+    const n = await begin({ ...planDiagnostic(1), segments: [planDiagnostic(1).segments[5] as Segment] });
     n.c.ackInstruction();
     const items = expectStep(n.c, 'numseries_block').items;
     expect(await n.c.discardBlock('error', 0.9, [])).toEqual({ kind: 'restarted' });
@@ -2041,9 +2027,9 @@ describe('SessionController — results (§7.1, §7.9, §11.4)', () => {
   });
 
   it('a free set of number series: its result in the words of the sets', async () => {
-    const h = await begin(planFree('numseries', 1));
+    const h = await begin(planFreeSet('numseries', 1));
     h.c.ackInstruction();
-    await h.c.submitNumSeries(perfectSeriesAnswers(expectStep(h.c, 'numseries_block').items));
+    await h.c.submitTaskSet(rightAnswers(expectStep(h.c, 'task_set').items));
     expect(expectStep(h.c, 'result')).toMatchObject({ exercise: 'numseries', last: true });
     expect(resultView(h)).toMatchObject({ title: 'Числовые ряды', world: 'paper', verdict: 'first', tip: 'Все ответы верные.' });
     expect(resultView(h).keyLine).toMatch(/^Верно (\d+) из \1$/);
@@ -3171,13 +3157,16 @@ describe('SessionController — the kind of a session (§11.4, decisions 18 and 
     }
   }
 
-  /** «Простая реакция» and number series, in a plan of `kind`; a diagnostic plays its own two segments of them. */
+  /**
+   * «Простая реакция» and number series, in a plan of `kind`: a diagnostic plays its own two segments of them; a training
+   * and a free session play the series as a set (§11.4), which writes the series ratings (and the exercise cache).
+   */
   function planOf(kind: 'diagnostic' | 'training' | 'free'): SessionPlan {
     if (kind === 'diagnostic') {
       const plan = planDiagnostic(1);
       return { ...plan, segments: plan.segments.filter((s) => s.module === 'pzmr' || s.module === 'numseries') };
     }
-    return { kind, seed: 1, segments: [segment('pzmr', 1), ...planFree('numseries', 1).segments] };
+    return { kind, seed: 1, segments: [segment('pzmr', 1), ...planFreeSet('numseries', 1).segments] };
   }
 
   it.each([
@@ -3683,106 +3672,15 @@ describe('SessionController — memory', () => {
 });
 
 describe('SessionController — number series', () => {
-  it('numseries updates ratings', async () => {
-    const h = await begin(planFree('numseries', 21));
-    h.c.ackInstruction();
-    const block = expectStep(h.c, 'numseries_block');
-    expect(block.items).toHaveLength(10);
-    // Starting ratings (R0): targetD below 1000, 30 s per item (F12).
-    expect(block.items.map((it) => it.timeLimitMs)).toEqual(Array<number>(10).fill(30_000));
-    expect(block.totalLimitMs).toBeNull();
-    const answers = perfectSeriesAnswers(block.items);
-    // Right but too slow: not a success for Elo.
-    answers[0] = { itemId: block.items[0]?.id ?? '', given: block.items[0]?.answer ?? 0, timeMs: 31_000 };
-    // Wrong answer and no answer.
-    answers[1] = { itemId: block.items[1]?.id ?? '', given: (block.items[1]?.answer ?? 0) + 1, timeMs: 9000 };
-    answers[2] = { itemId: block.items[2]?.id ?? '', given: null, timeMs: 30_000 };
-    await h.c.submitNumSeries(answers);
-
-    const view = await lastPart(h);
-    expect(view).toMatchObject({ lBefore: 0, lAfter: 0, score: 0.7, flags: [] });
-    // The result of the set (§7.6): (31 + 9 + 30 + 7 · 5) / 10 = 10,5 s; the one item without an answer ran out of time.
-    expect(resultView(h).keyLine).toBe('Верно 7 из 10');
-    expect(detailLines(h)).toEqual(expect.arrayContaining(['Верно: 7 из 10', 'Не успел: 1', 'Пропустил: 0', 'Среднее время на задание: 10,5 с', 'Времени на задание: до 30 с']));
-
-    const items = await h.repo.listLogicItems();
-    expect(items).toHaveLength(10);
-    expect(items.map((i) => i.correct)).toEqual([true, false, false, true, true, true, true, true, true, true]);
-    expect(items[2]).toMatchObject({ given: null, timeMs: 30_000, family: block.items[2]?.family, seed: block.items[2]?.seed });
-    expect(items.map((i) => i.timeLimitMs)).toEqual(Array<number>(10).fill(30_000));
-
-    const ratings = await h.repo.getRatings();
-    expect(ratings).toEqual(deriveRatings(items)); // incremental == rebuilt from history
-    const total = [...ratings.values()].reduce((n, r) => n + r.n, 0);
-    expect(total).toBe(10);
-    const [blockRow] = await h.repo.listBlocks();
-    expect(JSON.parse(blockRow?.summaryJson ?? '')).toMatchObject({ correct: 7, total: 10 });
-    expect((await h.repo.getModuleStates()).numseries.lifetimeBlocks).toBe(1);
-  });
-
-  it('a skipped item (Space, F12) is stored as skipped and moves its family rating as a failure', async () => {
-    const h = await begin(planFree('numseries', 21));
-    h.c.ackInstruction();
-    const block = expectStep(h.c, 'numseries_block');
-    const answers = perfectSeriesAnswers(block.items);
-    const skipped = block.items[3];
-    answers[3] = { itemId: skipped?.id ?? '', given: null, timeMs: 6500, skipped: true };
-    await h.c.submitNumSeries(answers);
-
-    expect(detailLines(h)).toEqual(expect.arrayContaining(['Верно: 9 из 10', 'Не успел: 0', 'Пропустил: 1']));
-    const [row] = await h.repo.listBlocks();
-    const summary = JSON.parse(row?.summaryJson ?? '{}') as { correct: number; items: { skipped?: boolean; given: unknown; timeMs: number }[] };
-    expect(summary.correct).toBe(9);
-    expect(summary.items.map((it) => it.skipped)).toEqual([undefined, undefined, undefined, true, undefined, undefined, undefined, undefined, undefined, undefined]);
-    expect(summary.items[3]).toMatchObject({ given: null, timeMs: 6500 });
-    const items = await h.repo.listLogicItems();
-    expect(items[3]).toMatchObject({ given: null, correct: false, timeMs: 6500 });
-    // The family of the skipped item moved as on a failure: the same as a wrong answer at the same time.
-    const ratings = await h.repo.getRatings();
-    expect(ratings).toEqual(deriveRatings(items));
-    const wrong = perfectSeriesAnswers(block.items);
-    wrong[3] = { itemId: skipped?.id ?? '', given: (skipped?.answer ?? 0) + 1, timeMs: 6500 };
-    const other = await begin(planFree('numseries', 21));
-    other.c.ackInstruction();
-    await other.c.submitNumSeries(wrong);
-    expect(await other.repo.getRatings()).toEqual(ratings);
-  });
-
-  it('numseries stores per-item limits; the result names the longest', async () => {
-    const repo = new MemoryRepository();
-    await repo.saveRatings(new Map(TRAINING_FAMILIES.map((f) => [f, { rating: 1900, n: 60 }])));
-    const h = await begin(planFree('numseries', 21), { repo });
-    h.c.ackInstruction();
-    const block = expectStep(h.c, 'numseries_block');
-    const limits = block.items.map((it) => it.timeLimitMs ?? Number.NaN);
-    for (const limit of limits) {
-      expect(limit).toBeLessThan(30_000);
-      expect(limit).toBeGreaterThanOrEqual(8000);
+  it('play as a set outside a check: a training or free plan with a series block is refused (RangeError)', async () => {
+    for (const kind of ['training', 'free'] as const) {
+      const plan: SessionPlan = { kind, seed: 1, segments: [{ module: 'numseries', budgetMs: 0, purpose: 'free', runs: 1 }] };
+      await expect(begin(plan)).rejects.toThrow(RangeError);
     }
-    await h.c.submitNumSeries(perfectSeriesAnswers(block.items));
-
-    const longest = String(Math.max(...limits) / 1000).replace('.', ',');
-    expect(detailLines(h)).toEqual(expect.arrayContaining(['Среднее время на задание: 5,0 с', `Времени на задание: до ${longest} с`]));
-    expect((await h.repo.listLogicItems()).map((i) => i.timeLimitMs)).toEqual(limits);
-    const [stored] = await h.repo.listBlocks();
-    expect(JSON.parse(stored?.paramsJson ?? '')).toEqual({ items: 10, itemLimitsMs: limits, totalLimitMs: null });
-  });
-
-  it('later blocks are generated from the updated ratings', async () => {
-    // A number-series segment of two parts (free number series play one, §6.3; with a budget it has no nominal part).
-    const h = await begin({ kind: 'free', seed: 21, segments: [{ module: 'numseries', budgetMs: 0, purpose: 'free', runs: 2 }] });
-    h.c.ackInstruction();
-    await h.c.submitNumSeries(perfectSeriesAnswers(expectStep(h.c, 'numseries_block').items));
-    await afterPart(h);
-    const second = expectStep(h.c, 'numseries_block');
-    const ratings = await h.repo.getRatings();
-    const { generateBlockItems } = await import('../modules/numseries/generate');
-    const numbers = new Map([...ratings].flatMap(([f, r]) => (f === 's_replace' ? [] : [[f, r.rating] as const])));
-    expect(second.items).toEqual(generateBlockItems(numbers, 10, createRng(deriveSeed(21, '0:1:0'))));
   });
 
   it('answers must match the items of the block', async () => {
-    const h = await begin(planFree('numseries', 21));
+    const h = await begin({ ...planDiagnostic(1), segments: [planDiagnostic(1).segments[5] as Segment] });
     h.c.ackInstruction();
     const items = expectStep(h.c, 'numseries_block').items;
     await expect(h.c.submitNumSeries(perfectSeriesAnswers(items).slice(1))).rejects.toThrow(RangeError);
@@ -4487,9 +4385,9 @@ describe('SessionController — scale (e2e)', () => {
     await afterPart(t);
     expectStep(t.c, 'done'); // 5 min × 0.02 = 6 s: round(6 000 / 35 000) is 0, so one part (§6.4)
 
-    const n = await begin(planFree('numseries', 1), { scale: 0.02 });
+    const n = await begin(planFreeSet('numseries', 1), { scale: 0.02 });
     n.c.ackInstruction();
-    expect(expectStep(n.c, 'numseries_block').items).toHaveLength(3);
+    expect(expectStep(n.c, 'task_set').items).toHaveLength(3);
 
     const series: SessionPlan = { ...planDiagnostic(1), segments: [planDiagnostic(1).segments[5] as Segment] };
     const ds = await begin(series, { scale: 0.02 });
@@ -4537,7 +4435,7 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(await storedRows(h)).toEqual([]);
     expect(h.c.discards).toEqual([{ module: 'szmr', reason: 'user' }]);
 
-    expect(await h.c.discardBlock('user', 0.31)).toEqual({ kind: 'counted', progress: 0.31, lBefore: 5, lAfter: 3, levelMoves: true, series: false });
+    expect(await h.c.discardBlock('user', 0.31)).toEqual({ kind: 'counted', progress: 0.31, lBefore: 5, lAfter: 3, levelMoves: true });
     const [row] = await storedRows(h);
     expect(row).toMatchObject({ module: 'szmr', lBefore: 5, lAfter: 3, score: 0, flags: ['discarded'] });
     expect(await h.repo.listTrials(row?.id ?? '')).toEqual([]);
@@ -4559,7 +4457,7 @@ describe('SessionController — Esc policy (F11)', () => {
   });
 
   it('a counted Esc in a warm-up, an overload block or a test-format run keeps the level', async () => {
-    const counted = (lBefore: number): DiscardOutcome => ({ kind: 'counted', progress: 0.5, lBefore, lAfter: lBefore, levelMoves: false, series: false });
+    const counted = (lBefore: number): DiscardOutcome => ({ kind: 'counted', progress: 0.5, lBefore, lAfter: lBefore, levelMoves: false });
 
     // The warm-up plays L_saved − 1.
     const warmRepo = await calibratedRepo(stateWith('pzmr', { lSaved: 6, lastTrainedAt: YESTERDAY, lifetimeBlocks: 10 }));
@@ -4609,56 +4507,15 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(expectStep(run.c, 'instruction').view.exercise).toBe('szmr');
   });
 
-  it('number series: the answered items count, the rest are skipped', async () => {
-    const h = await begin(planFree('numseries', 21));
-    h.c.ackInstruction();
-    const block = expectStep(h.c, 'numseries_block');
-    expect(block.items).toHaveLength(10);
-    const answers = perfectSeriesAnswers(block.items).slice(0, 4);
-    answers[1] = { itemId: block.items[1]?.id ?? '', given: (block.items[1]?.answer ?? 0) + 1, timeMs: 9000 };
-    expect(await h.c.discardBlock('user', 0.4, answers)).toEqual({ kind: 'counted', progress: 0.4, lBefore: 0, lAfter: 0, levelMoves: false, series: true });
-
-    const items = await h.repo.listLogicItems();
-    expect(items).toHaveLength(10);
-    expect(items.map((i) => i.given === null)).toEqual([false, false, false, false, true, true, true, true, true, true]);
-    expect(items.map((i) => i.correct)).toEqual([true, false, true, true, false, false, false, false, false, false]);
-    expect(items.slice(4).map((i) => i.timeMs)).toEqual(Array<number>(6).fill(0));
-    const ratings = await h.repo.getRatings();
-    expect(ratings).toEqual(deriveRatings(items));
-    expect([...ratings.values()].reduce((n, r) => n + r.n, 0)).toBe(10);
-
-    const [row] = await storedRows(h);
-    expect(row).toMatchObject({ module: 'numseries', flags: ['discarded'], score: 0.3, lBefore: 0, lAfter: 0 });
-    const summary = summaryOf(row) as { correct: number; total: number; discarded: unknown; items: { itemId: string; skipped?: boolean }[] };
-    expect(summary).toMatchObject({ correct: 3, total: 10, discarded: { reason: 'user', progress: 0.4 } });
-    expect(summary.items.map((it) => it.skipped)).toEqual([undefined, undefined, undefined, undefined, true, true, true, true, true, true]);
-    expect(summary.items.map((it) => it.itemId)).toEqual(block.items.map((it) => it.id));
-    // Free number series play one block (§6.3); a block counted after Esc is that block: its result, then the end (§6.4).
-    expect(expectStep(h.c, 'result')).toMatchObject({ exercise: 'numseries', last: true });
-    await h.c.continueAfterResult();
-    expectStep(h.c, 'done');
-  });
-
-  it('number series: answers that are not the first items of the block are rejected', async () => {
-    const h = await begin(planFree('numseries', 21));
-    h.c.ackInstruction();
-    const block = expectStep(h.c, 'numseries_block');
-    const answers = perfectSeriesAnswers(block.items);
-    await expect(h.c.discardBlock('user', 0.4, answers.slice(1, 5))).rejects.toThrow(RangeError);
-    await expect(h.c.discardBlock('user', 0.4, [...answers, ...answers])).rejects.toThrow(RangeError);
-    expect(expectStep(h.c, 'numseries_block')).toBe(block);
-    expect(await h.repo.listBlocks()).toEqual([]);
-  });
-
   it('tables and memory count an Esc after 30 % as 0 too', async () => {
     const t = await begin(planFree('schulte', 5), { repo: await calibratedRepo(stateWith('schulte', { lSaved: 6, lastTrainedAt: T0, lifetimeBlocks: 10 })) });
     t.c.ackInstruction();
-    expect(await t.c.discardBlock('user', 0.5)).toEqual({ kind: 'counted', progress: 0.5, lBefore: 5, lAfter: 3, levelMoves: true, series: false });
+    expect(await t.c.discardBlock('user', 0.5)).toEqual({ kind: 'counted', progress: 0.5, lBefore: 5, lAfter: 3, levelMoves: true });
     expect((await storedRows(t))[0]).toMatchObject({ module: 'schulte', flags: ['discarded'], score: 0 });
 
     const m = await begin(planFree('memory', 5), { repo: await calibratedRepo(stateWith('memory', { lSaved: 1, lastTrainedAt: T0, lifetimeBlocks: 10 })) });
     m.c.ackInstruction();
-    expect(await m.c.discardBlock('user', 0.5)).toEqual({ kind: 'counted', progress: 0.5, lBefore: 0, lAfter: 0, levelMoves: false, series: false });
+    expect(await m.c.discardBlock('user', 0.5)).toEqual({ kind: 'counted', progress: 0.5, lBefore: 0, lAfter: 0, levelMoves: false });
     expect((await storedRows(m))[0]).toMatchObject({ module: 'memory', flags: ['discarded'], score: 0, lBefore: 0, lAfter: 0 });
   });
 
@@ -4669,7 +4526,7 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(expectStep(h.c, 'memory_block').trials).toHaveLength(10);
     // The share its view reports: answered rows / rows.
     expect(await h.c.discardBlock('user', 3 / 10)).toEqual({ kind: 'restarted' });
-    expect(await h.c.discardBlock('user', 4 / 10)).toEqual({ kind: 'counted', progress: 0.4, lBefore: 9, lAfter: 7, levelMoves: true, series: false });
+    expect(await h.c.discardBlock('user', 4 / 10)).toEqual({ kind: 'counted', progress: 0.4, lBefore: 9, lAfter: 7, levelMoves: true });
     const [row] = await storedRows(h);
     expect(row).toMatchObject({ module: 'memory', flags: ['discarded'], score: 0, lBefore: 9, lAfter: 7 });
     expect(summaryOf(row)).toEqual({ discarded: { reason: 'user', progress: 0.4 }, restarts: [{ reason: 'user', progress: 0.3 }] });

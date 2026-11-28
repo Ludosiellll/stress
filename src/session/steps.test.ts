@@ -10,7 +10,6 @@ import {
   plural,
   rdoSpeedNote,
   RESTART_USED_HINT,
-  SERIES_INSTRUCTION_TRAINING,
   SERIES_LETTER_HINT,
   seriesDiagnosticInstruction,
 } from './steps';
@@ -85,11 +84,7 @@ describe('Russian plurals and the series diagnostic instruction', () => {
 
   const SKIP = ' Пробел — пропустить задачу (засчитается как неверная).';
 
-  it('both instructions name the skip key; a letter item has its hint (Справочник F12)', () => {
-    expect(SERIES_INSTRUCTION_TRAINING).toBe(
-      'Найди закономерность и введи следующее число. На задачу до 30 секунд, на трудных уровнях меньше: остаток времени показывает полоса.' +
-        SKIP,
-    );
+  it('the instruction of the check names the skip key; a letter item has its hint (Справочник F12)', () => {
     expect(seriesDiagnosticInstruction(20, 600_000).endsWith(SKIP)).toBe(true);
     expect(SERIES_LETTER_HINT).toBe('Ответ — буква. Алфавит без Ё. Раскладку переключать не нужно.');
   });
@@ -106,14 +101,11 @@ describe('Russian plurals and the series diagnostic instruction', () => {
 });
 
 describe('discardText (F11)', () => {
-  const counted = { kind: 'counted', progress: 0.45, lBefore: 12.5, lAfter: 10.5, levelMoves: true, series: false } as const;
+  const counted = { kind: 'counted', progress: 0.45, lBefore: 12.5, lAfter: 10.5, levelMoves: true } as const;
 
-  it('the pause line of an Esc block: counted with the level, without it, number series; restarted', () => {
+  it('the pause line of an Esc block: counted with the level, without it; restarted', () => {
     expect(discardText(counted)).toBe('Блок прерван на 45 % — засчитан как 0, уровень 12,5 → 10,5.');
     expect(discardText({ ...counted, levelMoves: false })).toBe('Блок прерван на 45 % — засчитан как 0, уровень не меняется.');
-    expect(discardText({ ...counted, levelMoves: false, series: true })).toBe(
-      'Блок прерван на 45 % — отвеченные задачи засчитаны, остальные — как пропущенные.',
-    );
     expect(discardText({ kind: 'restarted' })).toBe('Блок прерван в начале — не засчитан.');
   });
 

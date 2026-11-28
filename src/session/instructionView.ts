@@ -221,7 +221,7 @@ export function instructionView(plan: BlockPlan, layout: LayoutId, o: Instructio
   return {
     exercise,
     title: info.title,
-    // Every block plan plays on the device, number series too (Проверка, old-style sessions; §9.1); the catalogue's
+    // Every block plan plays on the device, the number series of «Проверка» too (§9.1); the catalogue's
     // paper is for the logic sets.
     world: 'device',
     partLabel: part,

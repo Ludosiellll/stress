@@ -1,13 +1,12 @@
-import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode, type RefObject } from 'react';
+import { Component, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode, type RefObject } from 'react';
 import type { Repository } from '../../data/repository';
 import type { PartId } from '../../engine/dayPlan';
-import type { SessionPlan } from '../../engine/planner';
+import { playsOnPaper, type SessionPlan } from '../../engine/planner';
 import type { Platform } from '../../platform';
 import { isBlockStep, SessionController, type SessionStartOptions } from '../../session/controller';
-import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type DiscardOutcome, type SeriesAnswer, type Step } from '../../session/steps';
+import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type DiscardOutcome, type SeriesAnswer, type Step, type TaskAnswer } from '../../session/steps';
 import { mockHeader, NOT_SAVED_LINE, scoreLine } from '../../session/wording/mock';
 import { setPauseLine } from '../../session/wording/service';
-import { taskHeader } from '../../session/wording/task';
 import { e2eHooks } from '../../testing/e2eHooks';
 import { useApp } from '../AppContext';
 import { logEvent } from '../errorLog';
@@ -25,6 +24,7 @@ import Rest from '../views/Rest';
 import ResultCard from '../views/ResultCard';
 import StepPending from '../views/StepPending';
 import TableView from '../views/TableView';
+import TaskSetView from '../views/TaskSetView';
 import Warnings from '../views/Warnings';
 
 /** What the session screen uses of SessionController (tests pass a double). */
@@ -36,6 +36,7 @@ export type SessionDriver = Pick<
   | 'submitTable'
   | 'submitNumSeries'
   | 'submitMemory'
+  | 'submitTaskSet'
   | 'discardBlock'
   | 'continueAfterResult'
   | 'continueAfterRest'
@@ -102,17 +103,40 @@ interface PauseState {
   restartBlock: boolean;
 }
 
-/** The share of a block done and, for number series, the answers so far, as its view last reported them (F11). */
+/** The share of a block or a set done and, for number series and sets, the answers so far, as its view last reported them (F11, §8.7). */
 interface BlockProgress {
   step: Step;
   share: number;
-  answered: readonly SeriesAnswer[];
+  answered: readonly SeriesAnswer[] | readonly TaskAnswer[];
 }
 
 const NOT_STARTED: Omit<BlockProgress, 'step'> = { share: 0, answered: [] };
 
 /**
- * One session: pre-session check, fullscreen, then whatever `controller.step` says, until done or exit.
+ * A session in the notebook has no computer check (§8.9): nothing in it measures a reaction time. It starts the session
+ * at once, a task after it mounts (a mount undone at once, as in StrictMode, starts nothing).
+ */
+function NoCheck({ onReady }: { onReady: (nominalFrameMs: number) => void }) {
+  const ready = useEffectEvent(onReady);
+  useEffect(() => {
+    let live = true;
+    void Promise.resolve().then(() => {
+      if (live) ready(FALLBACK_FRAME_MS);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return (
+    <p className="screen-center" {...dataScreen('loading')}>
+      Загрузка…
+    </p>
+  );
+}
+
+/**
+ * One session: pre-session check (none in the notebook, §8.9), fullscreen, then whatever `controller.step` says, until
+ * done or exit.
  *
  * Every controller call goes through `run`: one at a time, controls disabled meanwhile, the screen re-read
  * from `controller.step` afterwards. A block view is keyed by its step object, so it mounts once per block
@@ -120,8 +144,9 @@ const NOT_STARTED: Omit<BlockProgress, 'step'> = { share: 0, answered: [] };
  * reported (F11): training and free sessions pause and say whether the block was restarted for free or counted as 0;
  * a diagnostic shows its restart notice, and once a task's restart is used up the block goes on with a hint. While
  * the controller decides, a new block step is not shown, so no fresh block starts under the pause. Escape elsewhere
- * pauses. Focus loss and drawing errors discard the block and explain before a fresh one starts. When nothing on the
- * new screen has focus, its heading gets it (screen readers announce the change).
+ * pauses. Focus loss and drawing errors discard the block and explain before a fresh one starts. Escape in a set sends
+ * the share of it done and the answers so far (§8.7): the controller keeps the solved tasks, the pause says so. When
+ * nothing on the new screen has focus, its heading gets it (screen readers announce the change).
  */
 function SessionFlow({
   plan,
@@ -295,8 +320,8 @@ function SessionFlow({
 
   const escAllowed = phase.kind === 'running' && phase.c.escAllowed;
 
-  /** Escape on the running block `s`, `share` of it done; number series also send the answers so far (F11). */
-  const escapeBlock = (s: Step, share: number, answered?: readonly SeriesAnswer[]): void => {
+  /** Escape on the running block or set `s`, `share` of it done; number series and sets also send the answers so far (F11, §8.7). */
+  const escapeBlock = (s: Step, share: number, answered?: readonly SeriesAnswer[] | readonly TaskAnswer[]): void => {
     if (!escAllowed) {
       setHintStep(s);
       return;
@@ -338,9 +363,9 @@ function SessionFlow({
       // The block after the notice has not started yet: nothing to discard.
       setNotice(null);
       setPause({ text: '', restartBlock: false });
-    } else if (isBlockStep(step)) {
+    } else if (isBlockStep(step) || step.kind === 'task_set') {
       const p = progressOf(step);
-      escapeBlock(step, p.share, step.kind === 'numseries_block' ? p.answered : undefined);
+      escapeBlock(step, p.share, step.kind === 'numseries_block' || step.kind === 'task_set' ? p.answered : undefined);
     } else setPause({ text: '', restartBlock: false });
   }, escapeListens);
 
@@ -348,7 +373,7 @@ function SessionFlow({
 
   switch (phase.kind) {
     case 'check':
-      return <Warnings measureFrames={measureFrames} onReady={begin} onBack={exit} />;
+      return playsOnPaper(plan) ? <NoCheck onReady={begin} /> : <Warnings measureFrames={measureFrames} onReady={begin} onBack={exit} />;
     case 'starting':
       return <p className="screen-center" {...dataScreen('loading')}>Загрузка…</p>;
     case 'failed':
@@ -527,8 +552,20 @@ function SessionFlow({
         />
       );
     case 'task_set':
-      // No screen of a set yet (task I2b2): nothing in the interface leads here before it.
-      return <StepPending screen="taskset" title={taskHeader(step.exercise, step.from, step.of)} onExit={exit} />;
+      return (
+        <TaskSetView
+          key={stepId(step)}
+          step={step}
+          exposeAnswer={hooks.enabled}
+          busy={busy}
+          onProgress={(share, answered) => {
+            progress.current = { step, share, answered };
+          }}
+          onSubmit={(answers) => {
+            run((c) => c.submitTaskSet(answers));
+          }}
+        />
+      );
     case 'mock_block':
       // No screen of «Как на тесте» yet (task I5b): nothing in the interface leads here before it.
       return <StepPending screen="mock" title={mockHeader(step.items.length)} onExit={exit} />;

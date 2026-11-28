@@ -1341,3 +1341,178 @@
   font-size: 16px;
   text-align: center;
 }
+
+/* ---------- the result page of the notebook (§9.4, §9.5; mockup frames 5а, 7, 15а: .page, .verdict, .day-rows) ---------- */
+
+/*
+ * The text elements of the page start from nothing, as the mockup's frame resets them; no specificity, so every rule of
+ * the page below wins.
+ */
+:where(.app-chrome) :where(.page h2),
+:where(.app-chrome) :where(.page p),
+:where(.app-chrome) :where(.page ul),
+:where(.app-chrome) :where(.page li) {
+  margin: 0;
+  padding: 0;
+}
+
+:where(.app-chrome) :where(.page ul) {
+  list-style: none;
+}
+
+/* A sheet of 808 px from the top of the window down past its bottom edge: the margin line runs the whole height. */
+:where(.app-chrome) .page {
+  position: relative;
+  box-sizing: border-box;
+  width: 808px;
+  max-width: calc(100% - 32px);
+  min-height: calc(100vh - 24px);
+  margin: 24px auto 0;
+  padding: 28px 48px 24px 120px;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--surface);
+  box-shadow: 0 8px 28px var(--shade);
+}
+
+/* The red margin line, 2 px, 95 px from the left edge; its token carries the half transparency. */
+:where(.app-chrome) .page::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 95px;
+  width: 2px;
+  background: var(--margin-line);
+}
+
+/* The name of the exercise, or the card and its date. */
+:where(.app-chrome) .page .who {
+  font: 500 18px/1.55 var(--font-ui);
+}
+
+/* The verdict in words, written by the red pen as a teacher's mark: the hand, 50 px, a little tilted (§9.4). */
+:where(.app-chrome) .page .verdict {
+  display: inline-block;
+  margin: 12px 0 14px;
+  color: var(--correction);
+  font: 600 50px/1 var(--font-hand);
+  transform: rotate(-2deg);
+  transform-origin: 0 100%;
+}
+
+/* «Верно 8 из 10 · обычно 7»: the numbers' font, the second half softer (§9.4, «ключевое число»). */
+:where(.app-chrome) .page .keyline {
+  font: 500 22px/31px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  word-spacing: -0.18em;
+}
+
+:where(.app-chrome) .page .keyline span {
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .page .tip {
+  margin-top: 10px;
+}
+
+/* The difficulty in words. */
+:where(.app-chrome) .page .next {
+  margin-top: 4px;
+  color: var(--text-soft);
+}
+
+/* The one flag of the card (§7.7), next to the number it speaks about. */
+:where(.app-chrome) .page .flag {
+  margin-top: 10px;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+:where(.app-chrome) .page .btn-row {
+  margin: 20px 0;
+}
+
+:where(.app-chrome) .page .kv-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The end of the card: the verdicts on the right in the hand, 28 px, the red pen (§9.4, «оценка словами в списке»). */
+:where(.app-chrome) .page .day-verdict {
+  color: var(--correction);
+  font: 600 28px/1 var(--font-hand);
+}
+
+:where(.app-chrome) .page.card-done .card-done-other {
+  margin-bottom: 0;
+}
+
+/* ---------- the rule of a set (§8.4, §9.5): the notebook's session column, the keys one per line ---------- */
+
+/* The 720 px column of a session in the notebook, a little nearer the top than the device's rule. */
+:where(.app-chrome) .dev.instruction.is-paper {
+  width: 720px;
+  padding-top: 64px;
+}
+
+/* A rule of a set is a few sentences, each on its line: the type of the task, not the device's large rule. */
+:where(.app-chrome) .instruction.is-paper .dev-rule,
+:where(.app-chrome) .instruction.is-paper .dev-rule.is-long {
+  margin-top: 16px;
+  font: 400 22px/32px var(--font-ui);
+  letter-spacing: 0;
+}
+
+/*
+ * The keys a list, one per line, whatever their number: a cap of 40 px and its meaning beside it, so five keys with the
+ * longest meaning stay inside the column (the device's 56 px caps in columns would not).
+ */
+:where(.app-chrome) .instruction.is-paper .keycaps,
+:where(.app-chrome) .instruction.is-paper .keycaps.is-two,
+:where(.app-chrome) .instruction.is-paper .keycaps.is-three {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 24px 0;
+}
+
+/* The caps in a column of their own, so the dashes and the meanings line up under each other. */
+:where(.app-chrome) .instruction.is-paper .keycaps li {
+  display: grid;
+  grid-template-columns: 84px max-content minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: center;
+}
+
+:where(.app-chrome) .instruction.is-paper .keycaps kbd {
+  justify-self: start;
+  min-width: 40px;
+  width: auto;
+  height: 40px;
+  padding: 0 10px;
+  border-bottom-width: 2px;
+  border-radius: var(--radius-small);
+  font: 500 18px/1 var(--font-mono);
+}
+
+:where(.app-chrome) .instruction.is-paper .keycaps kbd.is-word {
+  font: 500 16px/1 var(--font-ui);
+}
+
+:where(.app-chrome) .instruction.is-paper .btn-row {
+  margin-top: 28px;
+}
+
+/* A lower window (1280 × 720): the rule, five keys and the button without a scroll (§9.7 p. 5). */
+@media (max-height: 760px) {
+  :where(.app-chrome) .dev.instruction.is-paper {
+    padding-top: 32px;
+  }
+
+  :where(.app-chrome) .page {
+    min-height: calc(100vh - 16px);
+    margin-top: 16px;
+  }
+}

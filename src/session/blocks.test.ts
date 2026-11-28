@@ -1,6 +1,5 @@
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
-import { deriveRatings } from '../engine/derive';
 import {
   DIAGNOSTIC_VOLUME,
   EMPTY_METRICS,
@@ -10,9 +9,7 @@ import {
   diagnosticSeriesSchedule,
   planDiagnostic,
 } from '../engine/diagnostic';
-import { R0, updateRating, type Rating } from '../engine/elo';
 import { block, session } from '../data/repository.contract';
-import { effectiveDifficulty } from '../engine/itemLimit';
 import { FINISHER_AUDIO } from '../engine/audio/stressors';
 import { noiseFrame } from '../engine/noise';
 import { OVERLOAD_LEVEL_STEP, TEST_FORMAT_ORDER, type Segment, type TestFormatId } from '../engine/planner';
@@ -22,17 +19,14 @@ import {
   BAND_MODULES,
   REACTION_MODULE_IDS,
   isReactionModule,
-  type FamilyId,
   type LayoutId,
   type ModuleId,
   type ReactionModuleId,
-  type SeriesRatingKey,
 } from '../engine/types';
 import { createRng, deriveSeed } from '../engine/rng';
 import { sdTrimmed } from '../engine/stats';
 import { generateMemoryTrials, SPAN_PROTOCOL_PARAMS, spanProtocolTrials } from '../modules/memory/generate';
 import { CARD_AUDIO, memoryModeForBlock, memoryParams } from '../modules/memory/params';
-import { TRAINING_FAMILIES } from '../modules/numseries/families';
 import { diagnosticSeriesItems, type TimedSeriesItem } from '../modules/numseries/generate';
 import { NO_STRESSORS, bandIndex } from '../modules/reaction/common';
 import { DIAGNOSTIC_PARAMS } from '../modules/reaction/diagnosticParams';
@@ -69,7 +63,6 @@ import {
   scoreReaction,
   scoreSeries,
   trainingBlockSeed,
-  updatedRatings,
   GORBOV_SERIES_BLOCKS,
   type BlockPlan,
   type PlanContext,
@@ -178,7 +171,7 @@ describe('scale', () => {
     for (const plan of [...diag, ...free]) {
       const pair = condPairOf(plan.module) as CondPair;
       for (let seed = 0; seed < 300; seed++) {
-        const { step } = buildBlock(plan, seed, 'keyboard', new Map());
+        const { step } = buildBlock(plan, seed, 'keyboard');
         if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
         const counted = step.specs.filter((t) => t.practice !== true);
         for (const cond of [pair.slow, pair.fast]) {
@@ -265,7 +258,6 @@ describe('planBlock', () => {
     const segment = planDiagnostic(1).segments[5] as Segment;
     expect(planBlock({ ...segment, items: 50 }, 0, 0, { layout: 'keyboard', scale: 1, diagnostic: true, ...PLAIN })).toEqual({
       kind: 'numseries',
-      diagnostic: true,
       count: 20,
       totalLimitMs: 600_000,
     });
@@ -288,7 +280,7 @@ describe('planBlock', () => {
       keysHint: 'Цифры, Backspace, Enter',
     });
     expect(blockInstruction(planBlock(segment, 9, 1, ctx), 'pult').keysHint).toBe('Мышь, Enter');
-    const { step, paramsJson } = buildBlock(plan, 42, 'pult', new Map());
+    const { step, paramsJson } = buildBlock(plan, 42, 'pult');
     expect(step).toEqual({
       kind: 'memory_block',
       L: 9,
@@ -304,7 +296,7 @@ describe('planBlock', () => {
   it('a 3×3 card with sound carries CARD_AUDIO; other memory blocks none (F13)', () => {
     const segment: Segment = { module: 'memory', budgetMs: 300_000, purpose: 'free' };
     const ctx = { layout: 'keyboard' as const, scale: 1, diagnostic: false, ...PLAIN };
-    const at = (L: number, blockIndex: number) => buildBlock(planBlock(segment, L, blockIndex, ctx), 7, 'keyboard', new Map()).step as StepOf<'memory_block'>;
+    const at = (L: number, blockIndex: number) => buildBlock(planBlock(segment, L, blockIndex, ctx), 7, 'keyboard').step as StepOf<'memory_block'>;
     expect(at(21, 2)).toMatchObject({ mode: 'card3x3', audio: CARD_AUDIO });
     expect(at(21, 2).trials.every((t) => t.sound && t.cardMs === 5000)).toBe(true);
     expect(at(20, 2).audio).toBeNull();
@@ -327,7 +319,7 @@ describe('planBlock', () => {
     });
     expect(planBlock(segment, 0, 0, { ...ctx, scale: 0.02 })).toMatchObject({ protocol: 'span', count: 3 });
     expect(blockInstruction(plan, 'keyboard')).toEqual({ text: MEMORY_SPAN_INSTRUCTION, keysHint: 'Цифры, Backspace, Enter' });
-    const { step, paramsJson } = buildBlock(plan, 42, 'keyboard', new Map());
+    const { step, paramsJson } = buildBlock(plan, 42, 'keyboard');
     expect(step).toEqual({
       kind: 'memory_block',
       L: 0,
@@ -349,7 +341,7 @@ describe('planBlock', () => {
       sound: false,
       trials: 20,
     });
-    const short = buildBlock(planBlock(segment, 0, 0, { ...ctx, scale: 0.02 }), 42, 'keyboard', new Map()).step as StepOf<'memory_block'>;
+    const short = buildBlock(planBlock(segment, 0, 0, { ...ctx, scale: 0.02 }), 42, 'keyboard').step as StepOf<'memory_block'>;
     expect(short.trials).toEqual(spanProtocolTrials(createRng(42)).slice(0, 3));
   });
 });
@@ -434,8 +426,8 @@ describe('РДО speeds (F14)', () => {
 
   it('the stored params name the speed the block played', () => {
     const plan = planBlock(seg('free'), 4, 2, ctx);
-    expect(JSON.parse(buildBlock(plan, 5, 'keyboard', new Map()).paramsJson)).toMatchObject({ periodMs: rdoPeriod(ctx.planSeed, ctx.segmentIndex, 2) });
-    const { step } = buildBlock(plan, 5, 'keyboard', new Map());
+    expect(JSON.parse(buildBlock(plan, 5, 'keyboard').paramsJson)).toMatchObject({ periodMs: rdoPeriod(ctx.planSeed, ctx.segmentIndex, 2) });
+    const { step } = buildBlock(plan, 5, 'keyboard');
     if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
     expect(new Set(step.specs.map((t) => (t.stimulus.kind === 'rdo' ? t.stimulus.periodMs : null)))).toEqual(
       new Set([rdoPeriod(ctx.planSeed, ctx.segmentIndex, 2)]),
@@ -451,7 +443,7 @@ describe('diagnostic reaction blocks', () => {
     planDiagnostic(n).segments.flatMap((seg) => {
       if (!isReactionModule(seg.module)) return [];
       const plan = planBlock(seg, seg.fixedL ?? 0, 0, ctx);
-      const { step } = buildBlock(plan, diagnosticBlockSeed(n, seg.module, 0, 0), 'keyboard', new Map());
+      const { step } = buildBlock(plan, diagnosticBlockSeed(n, seg.module, 0, 0), 'keyboard');
       if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
       return [{ plan, step }];
     });
@@ -491,7 +483,7 @@ describe('diagnostic reaction blocks', () => {
       for (const seg of planDiagnostic(n).segments) {
         if (!isReactionModule(seg.module)) continue;
         const plan = planBlock(seg, seg.fixedL ?? 0, 0, mouse);
-        const { step } = buildBlock(plan, diagnosticBlockSeed(n, seg.module, 0, 0), 'mouse', new Map());
+        const { step } = buildBlock(plan, diagnosticBlockSeed(n, seg.module, 0, 0), 'mouse');
         if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
         const { keys, layout, legend, L } = step;
         const expected = step.specs.map((t) => (t.expected.kind === 'withhold' ? '-' : t.expected.key)).join(' ');
@@ -517,7 +509,7 @@ describe('diagnostic reaction blocks', () => {
     const seg = diagnosticSegment('numseries');
     const plan = planBlock(seg, 0, 0, ctx);
     const form = (seriesForm: number): string[] => {
-      const { step } = buildBlock(plan, 0, 'keyboard', new Map(), { seriesForm });
+      const { step } = buildBlock(plan, 0, 'keyboard', { seriesForm });
       if (step.kind !== 'numseries_block') throw new Error(step.kind);
       return step.items.map((it, i) => `${String(i + 1)} ${it.family}: ${it.shown.join(', ')} → ${String(it.answer)}`);
     };
@@ -544,7 +536,7 @@ describe('diagnostic reaction blocks', () => {
 
   it('a swapped segment plays swapped colours in training and free, never in a diagnostic', () => {
     const goOf = (plan: BlockPlan): Stimulus => {
-      const { step } = buildBlock(plan, 9, 'keyboard', new Map());
+      const { step } = buildBlock(plan, 9, 'keyboard');
       if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
       return (step.specs.find((t) => t.expected.kind === 'press') as TrialSpec).stimulus;
     };
@@ -594,7 +586,7 @@ describe('reaction blocks', () => {
 
   it('reaction step carries the legend', () => {
     const build = (module: Segment['module'], L: number, layout: 'keyboard' | 'pult' = 'keyboard') =>
-      buildBlock(planBlock(free(module), L, 0, { ...ctx, layout }), 1, layout, new Map()).step;
+      buildBlock(planBlock(free(module), L, 0, { ...ctx, layout }), 1, layout).step;
     expect(build('stroop', 0)).toMatchObject({ kind: 'reaction_block', legend: 'красный — F · зелёный — J' });
     expect(build('stroop', 0, 'pult')).toMatchObject({ legend: 'красный — ← · зелёный — →' });
     expect(build('stroop', 8)).toMatchObject({ legend: null });
@@ -603,7 +595,7 @@ describe('reaction blocks', () => {
 
   it('reaction step carries the module stressors and a layers seed', () => {
     const build = (module: Segment['module'], L: number, seed: number) =>
-      buildBlock(planBlock(free(module), L, 0, ctx), seed, 'keyboard', new Map()).step;
+      buildBlock(planBlock(free(module), L, 0, ctx), seed, 'keyboard').step;
     expect(build('pomeh', 8, 7)).toMatchObject({
       kind: 'reaction_block',
       layers: {
@@ -628,7 +620,7 @@ describe('reaction blocks', () => {
   });
 
   it('scoreReaction adds the per-condition statistics', () => {
-    const { step } = buildBlock(planBlock(free('stroop'), 8, 0, ctx), 3, 'keyboard', new Map());
+    const { step } = buildBlock(planBlock(free('stroop'), 8, 0, ctx), 3, 'keyboard');
     if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
     const scored = scoreReaction(step.specs, playTimeline(step.specs, perfectPlayer));
     expect(scored?.conditions).toEqual({
@@ -684,7 +676,7 @@ describe('overload blocks', () => {
 
   it('an overload reaction block adds the finisher sound for every trial; the noise keeps its own trials (W2-R10)', () => {
     const build = (module: Segment['module'], L: number, overload?: 'finisher' | 'mix') =>
-      buildBlock(planBlock(seg(module, overload), L, 0, ctx), 7, 'keyboard', new Map()).step;
+      buildBlock(planBlock(seg(module, overload), L, 0, ctx), 7, 'keyboard').step;
     expect(build('pzmr', 5, 'finisher')).toMatchObject({
       layers: { noise: null, audio: FINISHER_AUDIO, gate: 'all', seed: deriveSeed(7, 'layers') },
     });
@@ -715,11 +707,11 @@ describe('overload blocks', () => {
   });
 
   it('an overload table or memory block changes only the level', () => {
-    const table = buildBlock(planBlock(seg('schulte', 'finisher'), 7, 0, ctx), 3, 'keyboard', new Map());
-    const plain = buildBlock(planBlock(seg('schulte'), 7, 0, ctx), 3, 'keyboard', new Map());
+    const table = buildBlock(planBlock(seg('schulte', 'finisher'), 7, 0, ctx), 3, 'keyboard');
+    const plain = buildBlock(planBlock(seg('schulte'), 7, 0, ctx), 3, 'keyboard');
     expect(table).toEqual(plain);
-    const memory = buildBlock(planBlock(seg('memory', 'finisher'), 9, 0, ctx), 3, 'keyboard', new Map());
-    expect(memory).toEqual(buildBlock(planBlock(seg('memory'), 9, 0, ctx), 3, 'keyboard', new Map()));
+    const memory = buildBlock(planBlock(seg('memory', 'finisher'), 9, 0, ctx), 3, 'keyboard');
+    expect(memory).toEqual(buildBlock(planBlock(seg('memory'), 9, 0, ctx), 3, 'keyboard'));
   });
 
   it('the instruction of an overload table or memory block starts with OVERLOAD_PREFIX', () => {
@@ -748,7 +740,7 @@ describe('overload blocks', () => {
             : overloadBandPrefix(plan.load.loadBandLabel ?? '') + own + ` Нагрузка: ${plan.load.loadBandLabel ?? ''}.`;
         expect(plan.load === null, module).toBe(module === 'rdo');
         expect(blockInstruction(plan, 'keyboard')).toEqual({ text, keysHint: normal.keysHint });
-        const built = buildBlock(plan, 3, 'keyboard', new Map());
+        const built = buildBlock(plan, 3, 'keyboard');
         expect(built.step.kind === 'reaction_block' && built.step.layers.audio).toBeTruthy();
       }
     }
@@ -845,7 +837,7 @@ describe('the personal window floor and the overload band (F3)', () => {
     expect(high.asked).toEqual([['pzmr', 3]]);
     expect(plan.params).toEqual({ ...pzmr.params(12), windowMs: 412 });
     expect(plan.load).toEqual({ band: 3, bandLabel: 'интервал 0,3–3 с, помехи', loadBand: null, loadBandLabel: null, nominalWindowMs: 233, floorMs: 412 });
-    const { step, paramsJson } = buildBlock(plan, 5, 'keyboard', new Map());
+    const { step, paramsJson } = buildBlock(plan, 5, 'keyboard');
     if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
     expect(step.specs.map((t) => t.windowMs)).toEqual(Array<number>(15).fill(412));
     expect(JSON.parse(paramsJson)).toEqual({ ...pzmr.params(12), windowMs: 412, layout: 'keyboard', nominalWindowMs: 233, floorMs: 412 });
@@ -859,7 +851,7 @@ describe('the personal window floor and the overload band (F3)', () => {
     expect(reactionPlan(freeSegment('pzmr'), 12, { ...ctx, floors: () => null }).load).toMatchObject({ floorMs: null, nominalWindowMs: 233 });
     const none = reactionPlan(freeSegment('pzmr'), 12, ctx);
     expect([none.params, none.load?.floorMs]).toEqual([pzmr.params(12), null]);
-    expect(JSON.parse(buildBlock(none, 5, 'keyboard', new Map()).paramsJson)).toMatchObject({ windowMs: 233, nominalWindowMs: 233, floorMs: null });
+    expect(JSON.parse(buildBlock(none, 5, 'keyboard').paramsJson)).toMatchObject({ windowMs: 233, nominalWindowMs: 233, floorMs: null });
   });
 
   it('a swapped Go/No-Go keeps its colours under the floor', () => {
@@ -888,7 +880,7 @@ describe('the personal window floor and the overload band (F3)', () => {
       nominalWindowMs: 431,
       floorMs: 700,
     });
-    expect(JSON.parse(buildBlock(plan, 5, 'keyboard', new Map()).paramsJson)).toEqual({
+    expect(JSON.parse(buildBlock(plan, 5, 'keyboard').paramsJson)).toEqual({
       ...szmr.params(9, 3),
       mapping,
       layout: 'keyboard',
@@ -955,7 +947,7 @@ describe('test-format runs (F4)', () => {
       text: testFormatInstruction(70) + reactionModules.szmr.instruction('keyboard', DIAGNOSTIC_PARAMS.szmr),
       keysHint: 'F, J',
     });
-    const { step } = buildBlock(plan, 3, 'keyboard', new Map());
+    const { step } = buildBlock(plan, 3, 'keyboard');
     if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
     expect([step.specs.length, step.specs.filter((t) => t.practice === true).length]).toEqual([75, 5]);
     // РДО: its 3000 ms period and its block of 50.
@@ -973,7 +965,7 @@ describe('test-format runs (F4)', () => {
     expect(reactionPlan(freeSegment('gonogo'), 12, swapping).params).toMatchObject({ swapped: true });
     const plan = reactionPlan(runSegment('gonogo'), 12, swapping);
     expect(plan.params).toBe(DIAGNOSTIC_PARAMS.gonogo);
-    const { step } = buildBlock(plan, 9, 'keyboard', new Map());
+    const { step } = buildBlock(plan, 9, 'keyboard');
     if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
     const go = new Set(step.specs.flatMap((t) => (t.expected.kind === 'press' ? [JSON.stringify(t.stimulus)] : [])));
     expect([...go]).toEqual([JSON.stringify({ kind: 'shape', shape: 'circle', color: 'red' })]);
@@ -984,7 +976,7 @@ describe('the mark after a trial (F15)', () => {
   const ctx: PlanContext = { layout: 'keyboard', scale: 1, diagnostic: false, ...PLAIN, feedback: 'every' };
   const training = (module: ReactionModuleId): Segment => ({ module, budgetMs: 300_000, purpose: 'reaction', practiceTrials: 3 });
   const specsOf = (seg: Segment, c: PlanContext, seed = 9): TrialSpec[] => {
-    const { step } = buildBlock(planBlock(seg, 6, 0, c), seed, 'keyboard', new Map());
+    const { step } = buildBlock(planBlock(seg, 6, 0, c), seed, 'keyboard');
     if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
     return step.specs;
   };
@@ -1073,7 +1065,7 @@ describe('the key mapping of a segment (F9)', () => {
 
   it('the trials take the keys of the mapping', () => {
     const plan = reactionPlan(freeSegment('szmr'), 12, ctx);
-    const { step } = buildBlock(plan, 8, 'keyboard', new Map());
+    const { step } = buildBlock(plan, 8, 'keyboard');
     if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
     const mapping = (plan.params as { mapping: number[] }).mapping;
     for (const t of step.specs) {
@@ -1100,7 +1092,7 @@ describe('the key mapping of a segment (F9)', () => {
 
   it('paramsJson names the layout the block played and its mapping', () => {
     const stored = (plan: BlockPlan, layout: LayoutId = 'keyboard'): Record<string, unknown> =>
-      JSON.parse(buildBlock(plan, 5, layout, new Map()).paramsJson) as Record<string, unknown>;
+      JSON.parse(buildBlock(plan, 5, layout).paramsJson) as Record<string, unknown>;
     const free = reactionPlan(freeSegment('szmr'), 0, ctx);
     expect(stored(free)).toMatchObject({ layout: 'keyboard', mapping: (free.params as { mapping: unknown }).mapping });
     // The mouse serves two keys; four go to the keyboard: the layout the block played.
@@ -1117,7 +1109,7 @@ describe('stimulus jitter (F9)', () => {
   /** A training segment with 3 practice trials: the jitter covers them too. */
   const practiced = (module: ReactionModuleId): Segment => ({ module, budgetMs: 300_000, purpose: 'reaction', practiceTrials: 3 });
   const specsOf = (plan: BlockPlan, seed: number): TrialSpec[] => {
-    const { step } = buildBlock(plan, seed, 'keyboard', new Map());
+    const { step } = buildBlock(plan, seed, 'keyboard');
     if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
     return step.specs;
   };
@@ -1182,7 +1174,7 @@ describe('stimulus jitter (F9)', () => {
 
 describe('the stored block size (T-R48)', () => {
   const ctx: PlanContext = { layout: 'keyboard', scale: 1, diagnostic: false, ...PLAIN };
-  const storedTrials = (plan: BlockPlan): unknown => (JSON.parse(buildBlock(plan, 5, 'keyboard', new Map()).paramsJson) as { trials?: unknown }).trials;
+  const storedTrials = (plan: BlockPlan): unknown => (JSON.parse(buildBlock(plan, 5, 'keyboard').paramsJson) as { trials?: unknown }).trials;
   const diagnostic = (module: ReactionModuleId): Segment => planDiagnostic(1).segments.find((s) => s.module === module) as Segment;
 
   it('paramsJson.trials is the size the block played, practice left out', () => {
@@ -1304,49 +1296,6 @@ describe('number series', () => {
     expect(() => scoreSeries(step([null, null, null], 31_000), answers)).not.toThrow();
   });
 
-  it('updatedRatings uses the effective difficulty', () => {
-    const start = new Map<FamilyId, Rating>([['arith', { rating: 1400, n: 30 }]]);
-    const s: StepOf<'numseries_block'> = { kind: 'numseries_block', items: [seriesItem(1, 11_900, 950), seriesItem(2, 40_000, 900)], totalLimitMs: null };
-    const outcomes = scoreSeries(s, [
-      { itemId: 'arith:1', given: 4, timeMs: 11_000 },
-      { itemId: 'arith:2', given: 4, timeMs: 20_000 },
-    ]);
-    const first = updateRating({ rating: 1400, n: 30 }, effectiveDifficulty(950, 11_900), true);
-    expect(updatedRatings(start, outcomes).get('arith')).toEqual(updateRating(first, 900, true));
-    expect(updatedRatings(new Map(), outcomes.slice(1)).get('arith')).toEqual(updateRating({ rating: R0, n: 0 }, 900, true));
-  });
-
-  it('ratings updated live equal deriveRatings over the stored rows, for limits under 40 s (R36)', () => {
-    const item = fc.record({
-      family: fc.constantFrom(...TRAINING_FAMILIES),
-      difficulty: fc.integer({ min: 500, max: 1800 }),
-      timeLimitMs: fc.integer({ min: 80, max: 399 }).map((x) => x * 100),
-      correct: fc.boolean(),
-      timeMs: fc.integer({ min: 500, max: 45_000 }),
-    });
-    fc.assert(
-      fc.property(fc.array(fc.array(item, { minLength: 1, maxLength: 10 }), { minLength: 1, maxLength: 3 }), (blocks) => {
-        let live = new Map<SeriesRatingKey, Rating>();
-        const rows = blocks.flatMap((block, b) => {
-          const s: StepOf<'numseries_block'> = {
-            kind: 'numseries_block',
-            items: block.map((it, i) => ({ ...seriesItem(i, it.timeLimitMs, it.difficulty), id: `${String(b)}:${String(i)}`, family: it.family })),
-            totalLimitMs: null,
-          };
-          const outcomes = scoreSeries(
-            s,
-            block.map((it, i) => ({ itemId: `${String(b)}:${String(i)}`, given: it.correct ? 4 : 5, timeMs: it.timeMs })),
-          );
-          live = updatedRatings(live, outcomes);
-          return logicItemRows(`b${String(b)}`, outcomes, new Date(Date.UTC(2026, 9, 14 + b)).toISOString());
-        });
-        expect(rows.every((r) => r.timeLimitMs !== null && r.timeLimitMs < 40_000)).toBe(true);
-        expect(live).toEqual(deriveRatings(rows));
-      }),
-      { numRuns: 1000 },
-    );
-  });
-
   it('logicItemRows store timeLimitMs', () => {
     const outcomes = scoreSeries(step([11_900, null], null), [
       { itemId: 'arith:1', given: 4, timeMs: 5000 },
@@ -1363,7 +1312,7 @@ describe('number series', () => {
     const segment = planDiagnostic(1).segments[5] as Segment;
     const plan = planBlock(segment, 0, 0, { layout: 'keyboard', scale: 1, diagnostic: true, ...PLAIN });
     const seed = diagnosticBlockSeed(1, 'numseries', 0, 0);
-    const { step: built, paramsJson } = buildBlock(plan, seed, 'keyboard', new Map(), { seriesForm: 2 });
+    const { step: built, paramsJson } = buildBlock(plan, seed, 'keyboard', { seriesForm: 2 });
     if (built.kind !== 'numseries_block') throw new Error(built.kind);
     const schedule = diagnosticSeriesSchedule();
     // Form 2, the form of seed index 3 (diagnosticSeriesItems: aimed and without repeats, T-R72), from the schedule of
@@ -1371,9 +1320,9 @@ describe('number series', () => {
     expect(built.items).toEqual(diagnosticSeriesItems(3).map((it) => ({ ...it, timeLimitMs: null })));
     expect(built.items.map((it) => it.family)).toEqual(schedule.map((e) => e.family));
     // The block's own seed plays no part: the form is the item seeds.
-    const other = buildBlock(plan, seed + 1, 'keyboard', new Map(), { seriesForm: 2 }).step;
+    const other = buildBlock(plan, seed + 1, 'keyboard', { seriesForm: 2 }).step;
     expect(other).toEqual(built);
-    expect(() => buildBlock(plan, seed, 'keyboard', new Map())).toThrow(/seriesForm/);
+    expect(() => buildBlock(plan, seed, 'keyboard')).toThrow(/seriesForm/);
     expect(built.totalLimitMs).toBe(600_000);
     expect(JSON.parse(paramsJson)).toEqual({ items: 20, itemLimitsMs: Array<null>(20).fill(null), totalLimitMs: 600_000 });
     // The total limit applies as in W1: a slow answer is still a success while the block time lasts.
@@ -1381,14 +1330,11 @@ describe('number series', () => {
     expect(scoreSeries(built, slow).map((o) => o.success)).toEqual(built.items.map((_, i) => (i + 1) * 50_000 <= 600_000));
   });
 
-  it('training blocks store each item\'s limit in paramsJson', () => {
-    const plan = planBlock({ module: 'numseries', budgetMs: 0, purpose: 'logic' }, 0, 0, { layout: 'keyboard', scale: 1, diagnostic: false, ...PLAIN });
-    const ratings = new Map<FamilyId, Rating>([['arith', { rating: 1900, n: 50 }]]);
-    const { step: built, paramsJson } = buildBlock(plan, 9, 'keyboard', ratings);
-    if (built.kind !== 'numseries_block') throw new Error(built.kind);
-    expect(built.totalLimitMs).toBeNull();
-    expect(JSON.parse(paramsJson)).toEqual({ items: 10, itemLimitsMs: built.items.map((it) => it.timeLimitMs), totalLimitMs: null });
-    expect(built.items.every((it) => it.timeLimitMs !== null)).toBe(true);
+  it('number series outside a check are no block: they play as a set (RangeError)', () => {
+    expect(() => planBlock({ module: 'numseries', budgetMs: 0, purpose: 'logic' }, 0, 0, { layout: 'keyboard', scale: 1, diagnostic: false, ...PLAIN })).toThrow(RangeError);
+    expect(() => planBlock({ module: 'numseries', budgetMs: 0, purpose: 'free', runs: 1 }, 0, 0, { layout: 'keyboard', scale: 1, diagnostic: false, ...PLAIN })).toThrow(
+      /set/,
+    );
   });
 });
 
@@ -1406,7 +1352,7 @@ describe('Горбов: one table for the three tasks (F10)', () => {
     return plan;
   };
   const cellsOf = (plan: BlockPlan, seed: number, tableSeed?: number) => {
-    const { step } = buildBlock(plan, seed, 'keyboard', new Map(), tableSeed === undefined ? {} : { tableSeed });
+    const { step } = buildBlock(plan, seed, 'keyboard', tableSeed === undefined ? {} : { tableSeed });
     if (step.kind !== 'table_block') throw new Error('expected a table block');
     return step;
   };
@@ -1423,7 +1369,7 @@ describe('Горбов: one table for the three tasks (F10)', () => {
       expect(step.cells).toEqual(table);
       // The block's own seed still drives the reshuffles (TableView).
       expect(step.seed).toBe(seed);
-      expect(JSON.parse(buildBlock(plan, seed, 'keyboard', new Map(), { tableSeed }).paramsJson)).toEqual({
+      expect(JSON.parse(buildBlock(plan, seed, 'keyboard', { tableSeed }).paramsJson)).toEqual({
         task: plan.task,
         ...plan.params,
         table: 'series',
@@ -1436,7 +1382,7 @@ describe('Горбов: one table for the three tasks (F10)', () => {
     // An own-table block deals from its own seed, whatever table seed is passed.
     expect(cellsOf(own, ownSeed, tableSeed).cells).toEqual(generateGorbovTable(createRng(ownSeed)));
     expect(cellsOf(own, ownSeed, tableSeed).cells).not.toEqual(table);
-    expect(JSON.parse(buildBlock(own, ownSeed, 'keyboard', new Map(), { tableSeed }).paramsJson)).toMatchObject({ table: 'own', tableSeed: ownSeed });
+    expect(JSON.parse(buildBlock(own, ownSeed, 'keyboard', { tableSeed }).paramsJson)).toMatchObject({ table: 'own', tableSeed: ownSeed });
     expect(tablePlan(seg(), 6, 4).table).toBe('own');
     // Without a table seed a series block deals from its own seed (block 0).
     expect(cellsOf(tablePlan(seg(), 6, 0), tableSeed).cells).toEqual(table);
@@ -1493,7 +1439,7 @@ describe('Горбов: one table for the three tasks (F10)', () => {
     const schulte: Segment = { module: 'schulte', budgetMs: 300_000, purpose: 'attention' };
     const plan = planBlock(schulte, 4, 1, ctx);
     expect(plan).toMatchObject({ kind: 'table', table: 'own' });
-    const { step, paramsJson } = buildBlock(plan, 9, 'keyboard', new Map(), { tableSeed: 5 });
+    const { step, paramsJson } = buildBlock(plan, 9, 'keyboard', { tableSeed: 5 });
     if (step.kind !== 'table_block' || plan.kind !== 'table') throw new Error('expected a table block');
     expect(step.cells).toEqual(generateSchulteTable(plan.params.size, createRng(9)));
     expect(JSON.parse(paramsJson)).toEqual({ task: 'schulte', ...plan.params });
@@ -1691,7 +1637,6 @@ describe('plannedParts: the number of parts, fixed when the segment starts (§6.
 
   it('a segment without a budget plays its runs (1 without); a long series is one part', () => {
     expect(parts({ module: 'gorbov', budgetMs: 0, purpose: 'attention', runs: 3 }, 0)).toBe(3);
-    expect(parts({ module: 'numseries', budgetMs: 0, purpose: 'free', runs: 1 }, 0)).toBe(1);
     expect(parts({ module: 'schulte', budgetMs: 0, purpose: 'attention' }, 0)).toBe(1);
     expect(parts(runSegment('szmr'), 0)).toBe(1);
     // The diagnostic plays its runs as in 0.3.0, at its fixed level.

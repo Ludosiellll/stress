@@ -326,19 +326,19 @@ export interface FreeLayout {
   trainingDay: number;
 }
 
-/** What a free segment plays: 5 minutes; «Красно-чёрная таблица» its three tasks on one table, number series one block. */
+/** What a free segment plays: 5 minutes; «Красно-чёрная таблица» its three tasks on one table. */
 function freeVolume(module: ModuleId): Pick<Segment, 'budgetMs' | 'runs'> {
   if (module === 'gorbov') return { budgetMs: 0, runs: GORBOV_SHORT_RUNS };
-  if (module === 'numseries') return { budgetMs: 0, runs: 1 };
   return { budgetMs: FREE_MINUTES * MS_PER_MIN };
 }
 
 /**
- * One module for 5 minutes (the table and number series a fixed volume, freeVolume); with the phase of the day, its mark
- * rate (F15, Р10); with the user's layout, its rotation and the training day, the layout of the day (F9, T-R64; the
- * primary without a phase).
+ * One module for 5 minutes (the table a fixed volume, freeVolume); with the phase of the day, its mark rate (F15, Р10);
+ * with the user's layout, its rotation and the training day, the layout of the day (F9, T-R64; the primary without a
+ * phase). RangeError for number series: they play as a set of «Счёт и логика» (planFreeSet), in a check as its part.
  */
 export function planFree(module: ModuleId, seed: number, phase?: PhaseInfo, layout?: FreeLayout): SessionPlan {
+  if (module === 'numseries') throw new RangeError('planFree: number series play as a set (planFreeSet)');
   let plan: SessionPlan = { kind: 'free', seed, segments: [{ module, ...freeVolume(module), purpose: 'free' }] };
   if (phase !== undefined) plan = { ...plan, feedback: feedbackRate(phase.phase) };
   if (layout === undefined) return plan;
@@ -352,6 +352,24 @@ export function planFree(module: ModuleId, seed: number, phase?: PhaseInfo, layo
  */
 export function planFreeSet(exercise: LogicExerciseId, seed: number): SessionPlan {
   return { kind: 'free', seed, segments: [{ module: exercise, purpose: 'logic', budgetMs: 0, items: SET_SIZE[exercise] }] };
+}
+
+/**
+ * Whether a session plays in the notebook (spec §9.1, §9.2): the card «Счёт и логика» and «Как на тесте» do, and a free
+ * plan by what it plays — a set of «Счёт и логика» (planFreeSet: its segments are sets) in the notebook, any other
+ * exercise on the device. A training and a check play on the device, their number series too.
+ */
+export function playsOnPaper(plan: Pick<SessionPlan, 'kind' | 'segments'>): boolean {
+  switch (plan.kind) {
+    case 'logic':
+    case 'mock':
+      return true;
+    case 'training':
+    case 'diagnostic':
+      return false;
+    case 'free':
+      return plan.segments.length > 0 && plan.segments.every((s) => s.purpose === 'logic');
+  }
 }
 
 /** A control diagnostic is due if none was done yet or ≥ 14 days have passed since the last one. */

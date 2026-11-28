@@ -1,8 +1,6 @@
 import type { BlockLevelRow } from '../data/rows';
 import { isCountedSession, storedBand } from '../engine/derive';
 import { EMPTY_METRICS, diagnosticSegmentSeed, diagnosticSeriesSchedule, type DiagnosticResults } from '../engine/diagnostic';
-import { R0, updateRating, type Rating } from '../engine/elo';
-import { itemEffectiveDifficulty } from '../engine/itemLimit';
 import { keyLabel, layoutKeys } from '../engine/layouts';
 import { FINISHER_AUDIO, mergeAudio } from '../engine/audio/stressors';
 import { OVERLOAD_LEVEL_STEP, type FeedbackRate, type Segment } from '../engine/planner';
@@ -17,13 +15,11 @@ import {
   isModuleId,
   isReactionModule,
   type BandModuleId,
-  type FamilyId,
   type InputKey,
   type LayoutId,
   type LogicExerciseId,
   type ModuleId,
   type ReactionModuleId,
-  type SeriesRatingKey,
   type SessionKind,
   type TableModuleId,
 } from '../engine/types';
@@ -40,7 +36,7 @@ import {
   type MemoryMode,
   type MemoryParams,
 } from '../modules/memory/params';
-import { diagnosticSeriesItems, generateBlockItems, type TimedSeriesItem } from '../modules/numseries/generate';
+import { diagnosticSeriesItems, type TimedSeriesItem } from '../modules/numseries/generate';
 import { bandIndex, stressorsOf, withFloor, type BandFields, type BlockStressors, type ReactionModule } from '../modules/reaction/common';
 import { DIAGNOSTIC_PARAMS } from '../modules/reaction/diagnosticParams';
 import { gonogo, isSwappedSegment, swapColours } from '../modules/reaction/gonogo';
@@ -63,7 +59,6 @@ import {
   OVERLOAD_SOUND_PREFIX,
   overloadBandPrefix,
   rdoSpeedNote,
-  SERIES_INSTRUCTION_TRAINING,
   SERIES_KEYS_HINT,
   seriesDiagnosticInstruction,
   TABLE_KEYS_HINT,
@@ -76,7 +71,6 @@ import { testFormatInstruction } from './testFormat';
 
 /** Pure parts of a session block: what to play, its seed, its step, and scoring. No state, no I/O. */
 
-const SERIES_BLOCK_ITEMS = 10;
 /** Floor for block sizes and item counts under the e2e scale. */
 const MIN_SCALED = 3;
 /** Floor for blocks of modules with trial conditions (COND_PAIRS) under the e2e scale. */
@@ -240,8 +234,8 @@ export type BlockPlan =
    * when it stops.
    */
   | { kind: 'memory'; protocol: 'fixed' | 'span'; L: number; mode: MemoryMode; params: MemoryParams; count: number; overload: boolean }
-  /** Training items carry their own limits (R36); `totalLimitMs` is the diagnostic's block limit. */
-  | { kind: 'numseries'; diagnostic: boolean; count: number; totalLimitMs: number | null }
+  /** The number series of a check: `count` items of its form, `totalLimitMs` its block limit (elsewhere series are a set). */
+  | { kind: 'numseries'; count: number; totalLimitMs: number | null }
   /**
    * A «Счёт и логика» set of `size` tasks (spec §4.4): buildSet (taskSet.ts) builds it, the controller plays it (task
    * I2a2). It has no module instruction — its rule is LOGIC_RULES (instructionView) — and no step of buildBlock.
@@ -408,17 +402,15 @@ export function planBlock(segment: Segment, segmentL: number, blockIndex: number
     const mode = modeAfter(ctx.memoryFrom ?? 'digits', segment.overload === 'mix' ? Math.floor(blockIndex / 2) : blockIndex);
     return { kind: 'memory', protocol: 'fixed', L, mode, params: memoryParams(L, mode), count, overload };
   }
-  if (ctx.diagnostic) {
-    const scheduled = diagnosticSeriesSchedule().length;
-    const total = segment.totalTimeLimitMs;
-    return {
-      kind: 'numseries',
-      diagnostic: true,
-      count: Math.min(scheduled, scaledCount(segment.items ?? scheduled, ctx.scale)),
-      totalLimitMs: total === undefined ? null : Math.round(total * ctx.scale),
-    };
-  }
-  return { kind: 'numseries', diagnostic: false, count: scaledCount(SERIES_BLOCK_ITEMS, ctx.scale), totalLimitMs: null };
+  // Number series are a block of a check only: elsewhere they play as a set of «Счёт и логика» (buildSet).
+  if (!ctx.diagnostic) throw new RangeError(`planBlock: number series outside a check play as a set, not as a block`);
+  const scheduled = diagnosticSeriesSchedule().length;
+  const total = segment.totalTimeLimitMs;
+  return {
+    kind: 'numseries',
+    count: Math.min(scheduled, scaledCount(segment.items ?? scheduled, ctx.scale)),
+    totalLimitMs: total === undefined ? null : Math.round(total * ctx.scale),
+  };
 }
 
 /** The memory mode `steps` places after `from` in the cycle (digits → positions → 3×3 card → letters → digits). */
@@ -537,10 +529,7 @@ export function plainInstruction(plan: BlockPlan, layout: LayoutId): { text: str
         keysHint: memoryKeysHint(plan.mode),
       };
     case 'numseries':
-      return {
-        text: plan.diagnostic ? seriesDiagnosticInstruction(plan.count, plan.totalLimitMs) : SERIES_INSTRUCTION_TRAINING,
-        keysHint: SERIES_KEYS_HINT,
-      };
+      return { text: seriesDiagnosticInstruction(plan.count, plan.totalLimitMs), keysHint: SERIES_KEYS_HINT };
     case 'taskset':
       // A set has no module text: instructionView shows LOGIC_RULES. Every set of a segment has one rule (partRule).
       return { text: '', keysHint: '' };
@@ -635,16 +624,15 @@ export interface SharedSeeds {
 }
 
 /**
- * The block step for `plan` from `seed` (and the ratings, for training number series), plus its params JSON. A Горбов
- * series block deals its cells from `tableSeed` (the seed of block 0's counted attempt; its own seed without one) and
- * stores `table` and `tableSeed` (F10); reshuffles still follow the block's own seed. A diagnostic number-series block
- * plays the items of form `seriesForm` (F12), whatever its own seed.
+ * The block step for `plan` from `seed`, plus its params JSON. A Горбов series block deals its cells from `tableSeed`
+ * (the seed of block 0's counted attempt; its own seed without one) and stores `table` and `tableSeed` (F10); reshuffles
+ * still follow the block's own seed. The number-series block of a check plays the items of form `seriesForm` (F12),
+ * whatever its own seed.
  */
 export function buildBlock(
   plan: BlockPlan,
   seed: number,
   layout: LayoutId,
-  ratings: ReadonlyMap<SeriesRatingKey, Rating>,
   { tableSeed, seriesForm }: SharedSeeds = {},
 ): { step: BlockStep; paramsJson: string } {
   switch (plan.kind) {
@@ -701,10 +689,8 @@ export function buildBlock(
       };
     }
     case 'numseries': {
-      // Diagnostic items have no per-item limit: the total limit applies, as in 0.1.0 (R19, R36).
-      const items: TimedSeriesItem[] = plan.diagnostic
-        ? diagnosticFormItems(plan.count, seriesForm)
-        : generateBlockItems(familyRatings(ratings), plan.count, createRng(seed));
+      // The items of a check have no per-item limit: the total limit applies, as in 0.1.0 (R19, R36).
+      const items: TimedSeriesItem[] = diagnosticFormItems(plan.count, seriesForm);
       const { totalLimitMs } = plan;
       return {
         step: { kind: 'numseries_block', items, totalLimitMs },
@@ -820,24 +806,6 @@ export function scoreSeries(step: StepOf<'numseries_block'>, answers: readonly S
     const inTime = (limitMs === null || answer.timeMs <= limitMs) && (totalLimitMs === null || elapsed <= totalLimitMs);
     return { item, answer, correct, success: correct && inTime };
   });
-}
-
-/** The ratings of the families as the 0.3.0 series generator reads them; s_replace (0.4.0) has sets of its own. */
-function familyRatings(ratings: ReadonlyMap<SeriesRatingKey, Rating>): Map<FamilyId, number> {
-  return new Map([...ratings].flatMap(([key, r]) => (key === 's_replace' ? [] : [[key, r.rating] as const])));
-}
-
-/** Elo per family after the block's items, in order, at each item's effective difficulty (as deriveRatings, R36). */
-export function updatedRatings(
-  ratings: ReadonlyMap<SeriesRatingKey, Rating>,
-  outcomes: readonly SeriesOutcome[],
-): Map<SeriesRatingKey, Rating> {
-  const next = new Map(ratings);
-  for (const o of outcomes) {
-    const current = next.get(o.item.family) ?? { rating: R0, n: 0 };
-    next.set(o.item.family, updateRating(current, itemEffectiveDifficulty(o.item), o.success));
-  }
-  return next;
 }
 
 /**

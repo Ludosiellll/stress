@@ -4,7 +4,8 @@ import type { Repository } from '../data/repository';
 import type { WellbeingRow } from '../data/rows';
 import { planDiagnostic } from '../engine/diagnostic';
 import { currentPhase } from '../engine/phases';
-import { planFree, planTraining, type SessionPlan } from '../engine/planner';
+import { planFree, planFreeSet, planTraining, type SessionPlan } from '../engine/planner';
+import { encodeAnswer } from '../modules/tasks/answer';
 import { SessionController } from '../session/controller';
 import { localDate } from '../session/rowsBuild';
 import { perfectMemoryAnswers, perfectPlayer, perfectSeriesAnswers, perfectTableRun, playTimeline } from './sessionPlayers';
@@ -39,6 +40,11 @@ async function playToEnd(ctl: SessionController, advance: (ms: number) => void):
         advance(BLOCK_MS);
         await ctl.submitMemory(perfectMemoryAnswers(step.trials));
         break;
+      case 'task_set':
+        advance(BLOCK_MS);
+        // Every task right, 4 s each, as the set screen passes the answers (encodeAnswer).
+        await ctl.submitTaskSet(step.items.map((i) => ({ itemId: i.task.id, given: encodeAnswer(i.task.answer), timeMs: 4000 })));
+        break;
       case 'rest':
         await ctl.continueAfterRest();
         break;
@@ -60,8 +66,8 @@ async function playToEnd(ctl: SessionController, advance: (ms: number) => void):
 /**
  * Records into `repo` (a fresh MemoryRepository by default), at the e2e scale, from `startIso` (local time):
  * day 1 the first-day training (reaction blocks, memory) with a wellbeing entry; day 2 control diagnostic 1; day 3
- * free Струп, Переключение правил, Шульте and number series (the card of 0.4.0 has fewer slots, §6.3, so the history
- * still holds every module; number series move the ratings); day 4 a second training (with the three Горбов tasks as
+ * free Струп, Переключение правил, Шульте and a set of number series (the card of 0.4.0 has fewer slots, §6.3, so the
+ * history still holds every module; the set moves the series ratings); day 4 a second training (with the three Горбов tasks as
  * its short exercise) with another wellbeing entry. The app no longer asks for wellbeing (§10.6): the entries are
  * written as the form of 0.3.0 wrote them after a training, so the history still holds the rows old files restore.
  */
@@ -89,7 +95,7 @@ export async function recordHistory(repo: Repository = new MemoryRepository(), s
   await run(planFree('stroop', 3));
   await run(planFree('taskswitch', 6));
   await run(planFree('schulte', 7));
-  await run(planFree('numseries', 5));
+  await run(planFreeSet('numseries', 5));
   advance(DAY_MS);
   await run(await training(4), { sleepH: 6, caffeine: false, mood: 2 });
   return repo;

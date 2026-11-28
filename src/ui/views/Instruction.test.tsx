@@ -35,7 +35,42 @@ const TABLE: InstructionView = {
   alias: 'На отборе это называют: таблицы Шульте.',
 };
 
+/** The rule of a set of «Проценты и дроби» (§8.4): three lines, five keys with their meanings, in the notebook. */
+const SET: InstructionView = {
+  exercise: 'percent',
+  title: 'Проценты и дроби',
+  world: 'paper',
+  partLabel: null,
+  partsLine: '10 заданий',
+  rule: 'Реши задание и введи число.\nДробь пиши через косую черту: 2/5. Смешанное число — через пробел: 1 3/4.\nЕсли ответ не делится нацело, пиши дробью: 33 1/3.',
+  keys: [
+    { key: '0–9', meaning: 'цифры' },
+    { key: ',', meaning: 'запятая' },
+    { key: '/', meaning: 'дробь' },
+    { key: 'Enter', meaning: 'ответить' },
+    { key: 'Пробел', meaning: 'пропустить (засчитается как ошибка)' },
+  ],
+  keysNote: null,
+  badges: [],
+  alias: 'На отборе это называют: задачи на проценты и дроби.',
+};
+
 describe('Instruction', () => {
+  it('the rule of a set, in the notebook: its lines kept, the keys a list with their meanings, in the session column (§8.4, §9.5)', () => {
+    const { container } = render(<Instruction view={SET} onStart={vi.fn()} />);
+    const root = container.firstElementChild;
+    expect(root?.classList.contains('is-paper')).toBe(true);
+    expect(root?.getAttribute('data-screen')).toBe('instruction');
+    expect(screen.getByRole('heading', { name: 'Проценты и дроби · 10 заданий' })).toBeTruthy();
+    expect(container.querySelector('.dev-rule')?.textContent).toBe(SET.rule);
+    const keys = within(screen.getByRole('list', { name: 'Клавиши' })).getAllByRole('listitem');
+    expect(keys.map((li) => li.textContent)).toEqual(['0–9 — цифры', ', — запятая', '/ — дробь', 'Enter — ответить', 'Пробел — пропустить (засчитается как ошибка)']);
+    expect(screen.getByRole('button', { name: 'Начать (Enter)' }).getAttribute('data-action')).toBe('primary');
+    // The device keeps its own column.
+    const device = render(<Instruction view={VIEW} onStart={vi.fn()} />);
+    expect(device.container.firstElementChild?.classList.contains('is-paper')).toBe(false);
+  });
+
   it('draws the view: the part above, the title with the parts line, the rule, the keys one per line, the badges, the alias', () => {
     render(<Instruction view={VIEW} onStart={vi.fn()} />);
     const part = screen.getByText('Часть 3 из 7');

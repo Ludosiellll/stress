@@ -3,6 +3,7 @@ import { DETAILS_LABEL, mistakesButton, type ResultCardView } from '../../sessio
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
 import { dataAction, dataScreen } from '../screenIds';
 import Details from './Details';
+import ResultPage from './ResultPage';
 import ResultPanel from './ResultPanel';
 
 export interface ResultCardProps {
@@ -33,10 +34,12 @@ function KeyLine({ text }: { text: string }) {
 }
 
 /**
- * The result of an exercise (spec §7.1; mockup frame 13, `.panel`): on the device panel the name, the verdict, the
- * number against its «обычно», one tip, the difficulty in words, one flag, the main button and «Подробнее» folded.
- * Every string comes from the view (src/session/wording/result.ts). Enter or the focused main button goes on; Enter
- * on «Подробнее» opens or closes it; Esc pauses (the session screen).
+ * The result of an exercise (spec §7.1): the name, the verdict, the number against its «обычно», one tip, the difficulty
+ * in words, one flag, the main button — with «Ошибки (N)» beside it when the screen can show the mistakes of a set —
+ * and «Подробнее» folded. In the notebook it stands on the result page, the verdict written in the red pen (mockup
+ * frame 5а, `.page`); on the device on the panel (frame 13, `.panel`). Every string comes from the view
+ * (src/session/wording/result.ts). Enter or the focused main button goes on; Enter on «Подробнее» opens or closes it;
+ * Esc pauses (the session screen).
  */
 export default function ResultCard({ exercise, view, primaryLabel, busy, onContinue, onMistakes }: ResultCardProps) {
   useKeyDown((e) => {
@@ -45,8 +48,9 @@ export default function ResultCard({ exercise, view, primaryLabel, busy, onConti
     if (!busy) onContinue();
   });
 
+  const Sheet = view.world === 'paper' ? ResultPage : ResultPanel;
   return (
-    <ResultPanel className="result-card" {...dataScreen('result')} data-exercise={exercise} data-verdict={view.verdict ?? 'none'}>
+    <Sheet className="result-card" {...dataScreen('result')} data-exercise={exercise} data-verdict={view.verdict ?? 'none'}>
       <h2 className="who" tabIndex={-1}>
         {view.title}
       </h2>
@@ -75,6 +79,6 @@ export default function ResultCard({ exercise, view, primaryLabel, busy, onConti
         )}
       </div>
       {view.details.length > 0 && <Details label={DETAILS_LABEL} rows={view.details} />}
-    </ResultPanel>
+    </Sheet>
   );
 }

@@ -4,9 +4,7 @@ import type { BlockRow, DiagnosticRow, LogicItemRow, SessionRow } from '../data/
 import { applySet, defaultExerciseState, type LogicDeriveItem } from '../engine/deriveLogic';
 import { parseResults } from '../engine/diagnostic';
 import type { Rating } from '../engine/elo';
-import { trainingDayNumber } from '../engine/layouts';
-import { planFree, planFreeSet, type SessionPlan } from '../engine/planner';
-import { hashString } from '../engine/rng';
+import type { SessionPlan } from '../engine/planner';
 import { isLogicExerciseId, LOGIC_EXERCISE_IDS, SET_SIZE, type LogicExerciseId, type SeriesRatingKey } from '../engine/types';
 import { higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf, whole } from '../engine/verdict';
 import { EXERCISES } from '../modules/registry';
@@ -33,8 +31,8 @@ import {
   type RowKind,
 } from '../session/wording/results';
 import type { ChartDomain, ChartSeries } from './charts/LineChart';
+import { freePlan, freeRecipe } from './exercisesModel';
 import { localDate } from './format';
-import { card2Sessions, phaseOfDay } from './homeModel';
 
 /**
  * The model of «Результаты» (spec §7.11): sections 2 «Счёт и логика», 3 «Реакция и внимание», 4 «Память» and 5
@@ -378,21 +376,13 @@ export function logicPage(exercise: LogicExerciseId, blocks: readonly BlockRow[]
 }
 
 /**
- * The page and the plan of «Тренировать отдельно»: the free plan of the exercise as «Упражнения» makes it (the seed
- * from the day, the exercise and the sessions so far; the phase and the layout of the day, F15, F9); an exercise of
- * «Счёт и логика» plays one free set.
+ * The page and the plan of «Тренировать отдельно»: the free plan of the exercise as «Упражнения» makes it (freePlan of
+ * freeRecipe: the seed from the day, the exercise and the sessions so far; the phase and the layout of the day, F15, F9);
+ * an exercise of «Счёт и логика» plays one free set.
  */
 export async function loadExercisePage(repo: Repository, exercise: PageExerciseId, now: Date): Promise<ExercisePageModel & { plan: SessionPlan }> {
-  const today = localDate(now);
-  if (isLogicExerciseId(exercise)) {
-    const [blocks, sessions, items] = await Promise.all([repo.listBlocks(), repo.listSessions(), repo.listLogicItems()]);
-    const plan = planFreeSet(exercise, hashString(`free:${today}:${exercise}:${String(sessions.length)}`));
-    return { ...logicPage(exercise, blocks, sessions, items, now), plan };
-  }
   const [blocks, sessions, states, settings] = await Promise.all([repo.listBlocks(), repo.listSessions(), repo.getModuleStates(), repo.getSettings()]);
-  const phase = phaseOfDay(states, sessions, settings, today);
-  const trainingDay = trainingDayNumber(sessions, today, card2Sessions(blocks));
-  const layout = { primary: settings.layout, rotation: settings.layoutRotation, trainingDay };
-  const plan = planFree(exercise, hashString(`free:${today}:${exercise}:${String(sessions.length)}`), phase, layout);
+  const plan = freePlan(exercise, freeRecipe({ states, sessions, settings, blocks }, localDate(now)));
+  if (isLogicExerciseId(exercise)) return { ...logicPage(exercise, blocks, sessions, await repo.listLogicItems(), now), plan };
   return { ...exercisePage(exercise, blocks, sessions, now), plan };
 }

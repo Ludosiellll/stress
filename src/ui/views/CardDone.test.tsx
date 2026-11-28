@@ -64,6 +64,35 @@ describe('CardDone', () => {
     expect(rows.map((r) => r.textContent)).toEqual(['Разминка Как обычно', 'Реакция с выбором Лучше обычного', 'Нажать или удержаться Слабее обычного', 'Память Первый результат']);
   });
 
+  it('in the notebook the end of the card stands on the result page, the verdicts on the right (mockup frame 7)', () => {
+    const view: CardDoneView = {
+      ...VIEW,
+      who: 'Счёт и логика · 27 ноября',
+      world: 'paper',
+      rows: [
+        { name: 'Устный счёт', verdict: 'Лучше обычного' },
+        { name: 'Задачи', verdict: 'Слабее обычного' },
+      ],
+    };
+    const { container } = render(<CardDone view={view} onHome={vi.fn()} />);
+    const page = container.firstElementChild;
+    expect(page?.classList.contains('page')).toBe(true);
+    expect(page?.classList.contains('panel')).toBe(false);
+    expect(page?.getAttribute('data-screen')).toBe('done');
+    const rows = within(screen.getByRole('list', { name: 'Результаты' })).getAllByRole('listitem');
+    expect(rows.map((r) => [...r.children].map((c) => [c.className, c.textContent]))).toEqual([
+      [
+        ['', 'Устный счёт'],
+        ['day-verdict', 'Лучше обычного'],
+      ],
+      [
+        ['', 'Задачи'],
+        ['day-verdict', 'Слабее обычного'],
+      ],
+    ]);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Готово · 15 минут' }));
+  });
+
   it('Enter goes home once; repeats and the key that opened the screen do not; so does the button', async () => {
     const onHome = vi.fn();
     render(<CardDone view={VIEW} onHome={onHome} />);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { Repository } from '../data/repository';
 import type { PartId } from '../engine/dayPlan';
-import type { SessionPlan } from '../engine/planner';
+import { playsOnPaper, type SessionPlan } from '../engine/planner';
 import { getPlatform, type Platform } from '../platform';
 import { browserAudioOut } from '../runtime/audio/audioOut';
 import { AppContext } from './AppContext';
@@ -31,18 +31,13 @@ type Route =
 /** The two looks of the app (spec §9.1): «тетрадь» and «прибор». */
 type World = 'paper' | 'device';
 
-/** Paper outside a session; in a session, the world of its kind (spec §9.2): reaction and memory on the device. */
+/**
+ * Paper outside a session; in a session, the world of what it plays (spec §9.1, §9.2; playsOnPaper): the sets of «Счёт и
+ * логика» and «Как на тесте» in the notebook — a free set from «Упражнения» too —, reaction and memory on the device.
+ */
 export function worldOf(route: Route): World {
   if (route.screen !== 'session') return 'paper';
-  switch (route.plan.kind) {
-    case 'training':
-    case 'diagnostic':
-    case 'free':
-      return 'device';
-    case 'logic':
-    case 'mock':
-      return 'paper';
-  }
+  return playsOnPaper(route.plan) ? 'paper' : 'device';
 }
 
 type Boot = { status: 'loading' } | { status: 'ready'; repo: Repository } | { status: 'failed'; message: string };

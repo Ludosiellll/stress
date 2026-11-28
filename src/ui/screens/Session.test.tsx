@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { MemoryRepository } from '../../data/memoryRepository';
 import { EMPTY_RESULTS, type DiagnosticResults } from '../../engine/diagnostic';
 import type { PartId } from '../../engine/dayPlan';
-import { planFree, type SessionPlan } from '../../engine/planner';
+import { planFree, planFreeSet, type SessionPlan } from '../../engine/planner';
 import { CARD_AUDIO, CARD_LESSON } from '../../modules/memory/params';
 import type { TimedSeriesItem } from '../../modules/numseries/generate';
 import { NO_STRESSORS } from '../../modules/reaction/common';
 import type { BlockTimeline, TrialSpec } from '../../engine/reaction/types';
 import type { DiscardOutcome, SessionStartOptions } from '../../session/controller';
+import type { TaskItem } from '../../modules/tasks/types';
 import { DIAGNOSTIC_RESTART_NOTICE, UNRELIABLE_REPLAY_NOTICE, type LegacyCheckDone, type Step, type StepOf } from '../../session/steps';
 import type { CardDoneView } from '../../session/wording/cardDone';
 import { NOT_SAVED_LINE, type MockResultView } from '../../session/wording/mock';
@@ -131,6 +132,37 @@ const SERIES: StepOf<'numseries_block'> = {
   totalLimitMs: null,
 };
 
+/** A task of a set: a number with its unit, 90 s. */
+const TASK: TaskItem = {
+  id: 't_towards:1',
+  exercise: 'problems',
+  pattern: 't_towards',
+  seed: 1,
+  targetD: 1100,
+  difficulty: 1100,
+  prompt: { kind: 'text', text: 'Между городами 480 км. Скорости поездов 64 и 56 км/ч. Через сколько часов они встретятся?', lines: [] },
+  answer: { kind: 'number', value: { n: 4, d: 1 }, forms: ['integer', 'decimal', 'fraction', 'mixed'], reduced: false, display: 'integer', places: null, unitLabel: 'ч' },
+  solution: ['Скорости складываем: 64 + 56 = 120 км/ч.', 'Делим расстояние на общую скорость: 480 : 120 = 4.', 'Ответ: 4 ч.'],
+  column: null,
+  baseLimitMs: 90_000,
+  params: {},
+};
+
+/** A set of «Задачи» at its task 4 of 8, two tasks left in this block. */
+const SET: StepOf<'task_set'> = {
+  kind: 'task_set',
+  exercise: 'problems',
+  items: [
+    { task: TASK, timeLimitMs: 90_000, review: null },
+    { task: { ...TASK, id: 't_towards:2', seed: 2 }, timeLimitMs: 90_000, review: null },
+  ],
+  from: 4,
+  of: 8,
+};
+
+/** A free set (planFreeSet): the notebook, no computer check before it (§8.9). */
+const SET_PLAN: SessionPlan = planFreeSet('problems', 3);
+
 /** A controller double: each test scripts what the calls do to `step`. */
 type FakeDriver = { step: Step; escAllowed: boolean } & {
   [K in Exclude<keyof SessionDriver, 'step' | 'escAllowed'>]: Mock<SessionDriver[K]>;
@@ -157,6 +189,7 @@ function fakeDriver(first: Step): FakeDriver {
     submitTable: vi.fn(() => Promise.resolve()),
     submitNumSeries: vi.fn(() => Promise.resolve()),
     submitMemory: vi.fn(() => Promise.resolve()),
+    submitTaskSet: vi.fn(() => Promise.resolve()),
     discardBlock: vi.fn(() => Promise.resolve(RESTARTED)),
     continueAfterResult: vi.fn(() => Promise.resolve()),
     continueAfterRest: vi.fn(() => Promise.resolve()),
@@ -500,14 +533,102 @@ describe('Session hooks (spec §8.14)', () => {
 });
 
 describe('Session steps', () => {
-  it('a set has no screen yet (task I2b2): its step names the exercise and the task, and the way out leaves the session', async () => {
-    const task: StepOf<'task_set'> = { kind: 'task_set', exercise: 'percent', items: [], from: 4, of: 10 };
-    const { onExit } = await renderSession(fakeDriver(task));
+  it('a set is the set screen (spec §8.6): its task on the sheet, numbered on from the segment; the answers go to submitTaskSet', async () => {
+    const c = fakeDriver(SET);
+    await renderSession(c, { plan: SET_PLAN });
     expect(shownScreen()).toBe('taskset');
-    expect(screen.getByRole('heading', { name: 'Проценты и дроби · задание 4 из 10' })).toBeTruthy();
-    expect(actionOf('Закончить на сегодня')).toBe('exit');
-    await click('Закончить на сегодня');
-    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-screen="taskset"]')?.getAttribute('data-phase')).toBe('task');
+    expect(screen.getByRole('heading', { name: 'Задачи · задание 4 из 8' })).toBeTruthy();
+    expect(screen.getByText(TASK.prompt.kind === 'text' ? TASK.prompt.text : '')).toBeTruthy();
+    // No answer exposed outside e2e mode (§8.6).
+    expect(document.querySelector('[data-e2e-answer]')).toBeNull();
+    const field = screen.getByRole('textbox', { name: 'Ответ' });
+    for (const given of ['4', '5']) {
+      await act(async () => {
+        fireEvent.change(screen.getByRole('textbox', { name: 'Ответ' }), { target: { value: given } });
+        fireEvent.keyDown(screen.getByRole('textbox', { name: 'Ответ' }), { key: 'Enter', code: 'Enter' });
+        await Promise.resolve();
+      });
+      if (given === '4') {
+        // «Верно»: the next task comes by itself.
+        await waitFor(() => {
+          expect(screen.getByRole('heading', { name: 'Задачи · задание 5 из 8' })).toBeTruthy();
+        });
+      }
+    }
+    expect(field).toBeTruthy();
+    // The second is wrong: «Дальше» ends the block, and its answers go to the controller in order.
+    await click('Дальше (Enter)');
+    expect(c.submitTaskSet).toHaveBeenCalledTimes(1);
+    const answers = c.submitTaskSet.mock.calls[0]?.[0] ?? [];
+    expect(answers.map((a) => [a.itemId, a.given])).toEqual([
+      ['t_towards:1', '4'],
+      ['t_towards:2', '5'],
+    ]);
+  });
+
+  it('Esc in a set sends the share and the answers so far to discardBlock and pauses with the line of the set (§8.7)', async () => {
+    const c = fakeDriver(SET);
+    c.discardBlock.mockImplementation(() => {
+      // The solved task is stored, the rest of the set comes as a new block.
+      c.step = { ...SET, items: SET.items.slice(1), from: 5 };
+      return Promise.resolve({ kind: 'set_saved', solved: 1, left: 4 });
+    });
+    await renderSession(c, { plan: SET_PLAN });
+    await act(async () => {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Ответ' }), { target: { value: '4' } });
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Ответ' }), { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+    });
+    await press('Escape');
+    expect(c.discardBlock).toHaveBeenCalledTimes(1);
+    const [reason, share, answered] = c.discardBlock.mock.calls[0] ?? [];
+    expect([reason, share]).toEqual(['user', 0.5]);
+    expect((answered ?? []).map((a) => [a.itemId, a.given])).toEqual([['t_towards:1', '4']]);
+    expect(shownScreen()).toBe('pause');
+    expect(screen.getByText('Решённые задания сохранены. Дальше — новые.')).toBeTruthy();
+    await click('Продолжить');
+    // The rest of the set: a fresh screen at the next task of the segment.
+    expect(shownScreen()).toBe('taskset');
+    expect(screen.getByRole('heading', { name: 'Задачи · задание 5 из 8' })).toBeTruthy();
+
+    // Before any answer: nothing solved, the set starts again with new tasks.
+    cleanup();
+    const fresh = fakeDriver(SET);
+    fresh.discardBlock.mockImplementation(() => {
+      fresh.step = { ...SET };
+      return Promise.resolve({ kind: 'set_restarted' });
+    });
+    await renderSession(fresh, { plan: SET_PLAN });
+    await press('Escape');
+    expect(fresh.discardBlock.mock.calls[0]?.slice(0, 2)).toEqual(['user', 0]);
+    expect(fresh.discardBlock.mock.calls[0]?.[2]).toEqual([]);
+    expect(screen.getByText('Набор начнётся заново, с новыми заданиями.')).toBeTruthy();
+  });
+
+  it('a session of sets has no computer check: the controller starts at once, in the notebook (§8.9)', async () => {
+    const repo = new MemoryRepository();
+    const startSession = vi.fn((): Promise<SessionDriver> => Promise.resolve(fakeDriver(SET)));
+    for (const plan of [SET_PLAN, { ...SET_PLAN, kind: 'logic' } as const]) {
+      const { unmount } = renderWithApp(
+        <Session plan={plan} onExit={vi.fn()} onHome={vi.fn()} measureFrames={() => new Promise<number[]>(() => undefined)} startSession={startSession} />,
+        createFakePlatform({ repo, charging: false }),
+        repo,
+      );
+      await waitFor(() => {
+        expect(shownScreen()).toBe('taskset');
+      });
+      unmount();
+    }
+    expect(startSession).toHaveBeenCalledTimes(2);
+    // A reaction exercise keeps its check (the frames never come here: it waits on «checking»).
+    renderWithApp(
+      <Session plan={PLAN} onExit={vi.fn()} onHome={vi.fn()} measureFrames={() => new Promise<number[]>(() => undefined)} startSession={startSession} />,
+      createFakePlatform({ repo, charging: true }),
+      repo,
+    );
+    expect(await screen.findByText('Проверка экрана и питания…')).toBeTruthy();
+    expect(startSession).toHaveBeenCalledTimes(2);
   });
 
   it('«Как на тесте» and its result have no screen yet (task I5b): their steps say what they hold, the way out leaves the session', async () => {
@@ -1330,17 +1451,21 @@ describe('Session: Esc after 30 % and the diagnostic restart (F11)', () => {
     });
   });
 
-  it('Esc in number series sends the answers given so far', async () => {
+  it('Esc in the number series of a check sends the answers given so far; its restart notice follows', async () => {
     const two: StepOf<'numseries_block'> = { ...SERIES, items: [SERIES.items[0] as TimedSeriesItem, { ...(SERIES.items[0] as TimedSeriesItem), id: 'arith:2' }] };
     const c = fakeDriver(two);
-    c.discardBlock.mockImplementation(() => Promise.resolve({ kind: 'counted', progress: 0.5, lBefore: 0, lAfter: 0, levelMoves: false, series: true }));
-    await renderSession(c);
+    c.discardBlock.mockImplementation(() => {
+      c.step = { kind: 'notice', module: 'numseries', text: DIAGNOSTIC_RESTART_NOTICE };
+      return Promise.resolve(RESTARTED);
+    });
+    await renderSession(c, { plan: DIAGNOSTIC });
     const input = screen.getByRole('textbox', { name: 'Ответ' });
     fireEvent.change(input, { target: { value: '11' } });
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
     await press('Escape');
     expect(c.discardBlock).toHaveBeenCalledWith('user', 0.5, [expect.objectContaining({ itemId: 'arith:1', given: 11 })]);
-    expect(screen.getByText('Блок прерван на 50 % — отвеченные задачи засчитаны, остальные — как пропущенные.')).toBeTruthy();
+    expect(shownScreen()).toBe('notice');
+    expect(screen.queryByRole('heading', { name: 'Пауза' })).toBeNull();
   });
 
   it('the first Esc of a diagnostic task goes straight to the restart notice, without the pause', async () => {

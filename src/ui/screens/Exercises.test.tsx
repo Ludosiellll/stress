@@ -22,20 +22,19 @@ async function renderExercises(repo = new MemoryRepository()) {
 }
 
 describe('Exercises (spec §8.10; mockup frame 9а)', () => {
-  it('«Загрузка…» first, then the page: its line, the groups with cards; no lessons link and no empty group', async () => {
+  it('«Загрузка…» first, then the page: its line, the three groups with cards; no lessons link (U-R38)', async () => {
     const repo = new MemoryRepository();
     renderWithApp(<Exercises onStart={vi.fn()} />, createFakePlatform({ repo }), repo);
     expect(shownScreen()).toBe('loading');
     await screen.findByText('Любое упражнение можно сделать отдельно.');
     expect(shownScreen()).toBe('exercises');
     expect(screen.getByRole('region', { name: 'Упражнения' })).toBeTruthy();
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Реакция и внимание', 'Память']);
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Счёт и логика', 'Реакция и внимание', 'Память']);
     expect(screen.queryByText(/Как решать/)).toBeNull();
-    expect(screen.queryByText('Счёт и логика')).toBeNull();
     expect(document.querySelector('[data-nav]')).toBeNull();
   });
 
-  it('nine cards of «Реакция и внимание» and one of «Память»: name, «Что тренирует», when done last', async () => {
+  it('nine cards of «Счёт и логика», nine of «Реакция и внимание» and one of «Память»: name, «Что тренирует», when done last', async () => {
     const repo = new MemoryRepository();
     const yesterday = new Date(Date.now() - 86_400_000).toISOString();
     await repo.createSession(session('y', yesterday, { kind: 'free' }));
@@ -43,6 +42,17 @@ describe('Exercises (spec §8.10; mockup frame 9а)', () => {
     await renderExercises(repo);
     const groups = screen.getAllByRole('list');
     expect(within(groups[0] as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('data-exercise'))).toEqual([
+      'mental',
+      'written',
+      'percent',
+      'problems',
+      'numseries',
+      'words',
+      'proverbs',
+      'inference',
+      'details',
+    ]);
+    expect(within(groups[1] as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('data-exercise'))).toEqual([
       'pzmr',
       'szmr',
       'gonogo',
@@ -53,7 +63,7 @@ describe('Exercises (spec §8.10; mockup frame 9а)', () => {
       'gorbov',
       'schulte',
     ]);
-    expect(within(groups[1] as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('data-exercise'))).toEqual(['memory']);
+    expect(within(groups[2] as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('data-exercise'))).toEqual(['memory']);
     const stroop = cardOf('stroop');
     expect(within(stroop).getByText(EXERCISES.stroop.title).tagName).toBe('B');
     expect(within(stroop).getByText(EXERCISES.stroop.about)).toBeTruthy();
@@ -72,6 +82,16 @@ describe('Exercises (spec §8.10; mockup frame 9а)', () => {
     const plan = onStart.mock.calls[0]?.[0];
     expect(plan?.kind).toBe('free');
     expect(plan?.segments).toEqual([{ module: 'rdo', budgetMs: 300_000, purpose: 'free' }]);
+  });
+
+  it('an exercise of «Счёт и логика» starts one set of its tasks; «Числовые ряды» too (§4.7, §8.10)', async () => {
+    const { onStart } = await renderExercises();
+    fireEvent.click(cardOf('numseries'));
+    fireEvent.click(cardOf('written'));
+    expect(onStart.mock.calls.map(([plan]) => [plan.kind, plan.segments])).toEqual([
+      ['free', [{ module: 'numseries', purpose: 'logic', budgetMs: 0, items: 10 }]],
+      ['free', [{ module: 'written', purpose: 'logic', budgetMs: 0, items: 6 }]],
+    ]);
   });
 
   it('«Красно-чёрная таблица» starts its three tasks on one table', async () => {

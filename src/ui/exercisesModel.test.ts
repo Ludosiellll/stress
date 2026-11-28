@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryRepository } from '../data/memoryRepository';
 import { block, session } from '../data/repository.contract';
+import { planFree, planFreeSet } from '../engine/planner';
+import { hashString } from '../engine/rng';
+import { LOGIC_EXERCISE_IDS } from '../engine/types';
 import { EXERCISES } from '../modules/registry';
 import { findForbidden } from '../session/wording/glossary';
-import { loadExercisesModel, type ExercisesModel } from './exercisesModel';
+import { freePlan, freeRecipe, loadExercisesModel, type ExercisesModel } from './exercisesModel';
 import { localDate } from './format';
 
 const REACTION = ['pzmr', 'szmr', 'gonogo', 'rdo', 'pomeh', 'stroop', 'taskswitch', 'gorbov', 'schulte'] as const;
@@ -18,15 +21,56 @@ const TODAY = '2026-11-28';
 const card = (model: ExercisesModel, id: string) => model.groups.flatMap((g) => g.cards).find((c) => c.id === id);
 
 describe('loadExercisesModel (spec §8.10)', () => {
-  it('three groups in the order of the page; «Счёт и логика» and the lessons stay empty until later tasks', async () => {
+  it('three groups in the order of the page; the lessons stay empty until a later release (U-R38)', async () => {
     const model = await loadExercisesModel(new MemoryRepository(), TODAY);
     expect(model.groups.map((g) => [g.id, g.title])).toEqual([
       ['logic', 'Счёт и логика'],
       ['reaction', 'Реакция и внимание'],
       ['memory', 'Память'],
     ]);
-    expect(model.groups[0]?.cards).toEqual([]);
     expect(model.lessons).toEqual([]);
+  });
+
+  it('«Счёт и логика» has the nine exercises in the order of the catalogue, each a set (planFreeSet), number series too', async () => {
+    const model = await loadExercisesModel(new MemoryRepository(), TODAY);
+    const logic = model.groups[0]?.cards ?? [];
+    expect(logic.map((c) => c.id)).toEqual([...LOGIC_EXERCISE_IDS]);
+    for (const c of logic) {
+      expect([c.title, c.about, c.last]).toEqual([EXERCISES[c.id].title, EXERCISES[c.id].about, 'ещё не делал']);
+      expect(c.plan, c.id).toEqual(planFreeSet(c.id as (typeof LOGIC_EXERCISE_IDS)[number], hashString(`free:${TODAY}:${c.id}:0`)));
+      for (const text of [c.title, c.about, c.last]) expect(findForbidden(text), text).toEqual([]);
+    }
+    expect(card(model, 'numseries')?.plan.segments).toEqual([{ module: 'numseries', purpose: 'logic', budgetMs: 0, items: 10 }]);
+  });
+
+  it('when a set was done last: the day of the session of its latest block, of any kind', async () => {
+    const repo = new MemoryRepository();
+    await repo.createSession(session('l', noon(TODAY, 0), { kind: 'logic' }));
+    await repo.addBlock(block('l1', 'l', noon(TODAY, 0), { module: 'percent' }), [], []);
+    await repo.createSession(session('f', noon(TODAY, 3), { kind: 'free' }));
+    await repo.addBlock(block('f1', 'f', noon(TODAY, 3), { module: 'words' }), [], []);
+    // The number series of a check count too: the exercise was done.
+    await repo.createSession(session('d', noon(TODAY, 1), { kind: 'diagnostic' }));
+    await repo.addBlock(block('d1', 'd', noon(TODAY, 1), { module: 'numseries' }), [], []);
+    const model = await loadExercisesModel(repo, TODAY);
+    expect(card(model, 'percent')?.last).toBe('сегодня');
+    expect(card(model, 'words')?.last).toBe('3\u00a0дня назад');
+    expect(card(model, 'numseries')?.last).toBe('вчера');
+    expect(card(model, 'mental')?.last).toBe('ещё не делал');
+  });
+
+  it('one recipe of a free plan (also «Тренировать отдельно»): the seed of the day, the exercise and the sessions; the phase and the layout of the day', async () => {
+    const repo = new MemoryRepository();
+    const yesterday = noon(TODAY, 1);
+    await repo.createSession(session('y', yesterday, { endedAt: yesterday }));
+    await repo.addBlock(block('y1', 'y', yesterday, { module: 'pzmr' }), [], []);
+    const [states, sessions, settings, blocks] = await Promise.all([repo.getModuleStates(), repo.listSessions(), repo.getSettings(), repo.listBlocks()]);
+    const recipe = freeRecipe({ states, sessions, settings, blocks }, TODAY);
+    expect(recipe).toMatchObject({ today: TODAY, sessions: 1, layout: { primary: 'keyboard', rotation: true, trainingDay: 2 } });
+    expect(freePlan('szmr', recipe)).toEqual(planFree('szmr', hashString(`free:${TODAY}:szmr:1`), recipe.phase, recipe.layout));
+    expect(freePlan('words', recipe)).toEqual(planFreeSet('words', hashString(`free:${TODAY}:words:1`)));
+    expect(freePlan('numseries', recipe)).toEqual(planFreeSet('numseries', hashString(`free:${TODAY}:numseries:1`)));
+    expect(card(await loadExercisesModel(repo, TODAY), 'szmr')?.plan).toEqual(freePlan('szmr', recipe));
   });
 
   it('«Реакция и внимание» has the nine exercises pzmr … schulte, «Память» one; each with its name and «Что тренирует»', async () => {
@@ -77,7 +121,7 @@ describe('loadExercisesModel (spec §8.10)', () => {
     const repo = new MemoryRepository();
     const first = await loadExercisesModel(repo, TODAY);
     expect(card(first, 'pzmr')?.plan.seed).not.toBe(card(first, 'szmr')?.plan.seed);
-    expect((await loadExercisesModel(repo, '2026-11-29')).groups[1]?.cards[0]?.plan.seed).not.toBe(card(first, 'pzmr')?.plan.seed);
+    expect(card(await loadExercisesModel(repo, '2026-11-29'), 'pzmr')?.plan.seed).not.toBe(card(first, 'pzmr')?.plan.seed);
     await repo.createSession(session('s1', new Date().toISOString(), { kind: 'free' }));
     expect(card(await loadExercisesModel(repo, TODAY), 'pzmr')?.plan.seed).not.toBe(card(first, 'pzmr')?.plan.seed);
   });

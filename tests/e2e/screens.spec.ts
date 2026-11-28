@@ -1567,13 +1567,16 @@ test('screens: «Упражнения» and «Настройки», light and da
   // «Простая реакция» yesterday, «Цвет и слово» three days ago.
   await restoreBundle(page, await historyBundle(page, { sessions: [{ daysAgo: 1, blocks: [{}] }, { daysAgo: 3, blocks: [{ module: 'stroop' }] }] }));
 
-  // «Упражнения»: nine cards of «Реакция и внимание» and one of «Память», in two columns, when each was done last.
+  // «Упражнения»: nine cards of «Счёт и логика», nine of «Реакция и внимание» and one of «Память», in two columns, when
+  // each was done last (task I2b2 brings the first group).
   await goTo(page, 'exercises');
   const cards = page.locator('[data-screen="exercises"] [data-exercise]');
-  await expect(cards).toHaveCount(10);
+  await expect(cards).toHaveCount(19);
   expect(await cards.evaluateAll((els) => els.map((e) => e.getAttribute('data-exercise')))).toEqual([
+    'mental', 'written', 'percent', 'problems', 'numseries', 'words', 'proverbs', 'inference', 'details',
     'pzmr', 'szmr', 'gonogo', 'rdo', 'pomeh', 'stroop', 'taskswitch', 'gorbov', 'schulte', 'memory',
   ]);
+  await expect(page.locator('[data-screen="exercises"] h2')).toHaveText(['Счёт и логика', 'Реакция и внимание', 'Память']);
   await expect(page.getByText('Любое упражнение можно сделать отдельно.')).toBeVisible();
   await expect(page.locator('[data-exercise="pzmr"]')).toContainText('вчера');
   await expect(page.locator('[data-exercise="stroop"]')).toContainText('3 дня назад');
@@ -1583,14 +1586,16 @@ test('screens: «Упражнения» and «Настройки», light and da
   expect((second?.x ?? 0) - (first?.x ?? 0) - (first?.width ?? 0)).toBeCloseTo(12, 0);
   await expectFitsWidth(page.locator('[data-screen="exercises"]'), 'exercises');
   await shot(page, 'exercises');
-  // Keyboard: the first card comes right after the four items of the bar; Enter on it starts it, with the ring on it.
+  // Keyboard: the first card comes right after the four items of the bar; Enter on it starts it (its set), with the ring
+  // on it.
   await page.locator('[data-nav="settings"]').focus();
   await page.keyboard.press('Tab');
-  const pzmr = page.locator('[data-exercise="pzmr"]');
-  await expect(pzmr).toBeFocused();
-  expect(await pzmr.evaluate((el) => { const c = getComputedStyle(el); return `${c.outlineStyle} ${c.outlineWidth}`; })).toBe('solid 3px');
+  const mental = page.locator('[data-exercise="mental"]');
+  await expect(mental).toBeFocused();
+  expect(await mental.evaluate((el) => { const c = getComputedStyle(el); return `${c.outlineStyle} ${c.outlineWidth}`; })).toBe('solid 3px');
   await page.keyboard.press('Enter');
   await playSession(page, { stopAt: 'instruction' });
+  await expect(page.locator('[data-screen="instruction"]')).toHaveAttribute('data-exercise', 'mental');
   await endSession(page, 'exercises');
 
   // «Настройки»: four blocks on view, «Дополнительно» folded; the page fits 1280 × 720.
@@ -1852,4 +1857,90 @@ test('screens: a set — the time runs out (spec §8.6)', async ({ page }) => {
   await expect(page.locator('.fb-live')).toHaveText('Время вышло');
   await expect(page.locator('.ans .ask')).toHaveText(['Верный ответ']);
   await shot(page, 'feedback-timeout');
+});
+
+// ---------- the paper screens of a set: the rule, the result page, the end of the card (task I2b2) ----------
+
+/** Opens one screen of the gallery in the notebook (`?e2e=1&probe=gallery:{name}`). */
+async function openPaperGallery(page: Page, name: string): Promise<void> {
+  await page.goto(`/?e2e=1&probe=gallery:${name}`);
+  await expect(page.locator('.session.app-chrome > [data-screen]')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'paper');
+}
+
+test('screens: the paper screens of a set from the gallery — the rule, the result page, the end of the card (mockup frames 5а, 7)', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  // The rule of a set: its lines kept, the keys a list; five keys and the longest rule fit 1280 × 720 inside the column.
+  for (const name of ['instruction-paper', 'instruction-paper-longest']) {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openPaperGallery(page, name);
+    const start = page.locator('[data-screen="instruction"] [data-action="primary"]');
+    await expect(start).toBeFocused();
+    if (name === 'instruction-paper') await shot(page, name);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await shot(page, `${name}-720`);
+    await expectFitsViewport(page, name);
+    await expect(start).toBeInViewport({ ratio: 1 });
+    // Every key line stays inside the 720 px column.
+    const overflow = await page.locator('[data-screen="instruction"]').evaluate((root) => {
+      const right = root.getBoundingClientRect().right;
+      return [...root.querySelectorAll('.keycaps li')].filter((li) => li.getBoundingClientRect().right > right + 0.5).length;
+    });
+    expect(overflow, `${name}: key lines past the column`).toBe(0);
+  }
+
+  // The result page: the margin line, the verdict in the red hand, «Подробнее» folded; folded each fits 1280 × 720.
+  for (const name of ['result-paper-better', 'result-paper-first', 'result-paper-details']) {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openPaperGallery(page, name);
+    const card = page.locator('.page[data-screen="result"]');
+    await expect(card.locator('details')).not.toHaveAttribute('open');
+    await expect(card.locator('[data-action="primary"]')).toBeFocused();
+    expect(await card.locator('.verdict').evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/^Caveat/);
+    expect(await card.locator('.verdict').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(200, 55, 45)');
+    if (name !== 'result-paper-details') await shot(page, name);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    if (name === 'result-paper-better') await shot(page, `${name}-720`);
+    await expectFitsViewport(page, name);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // «Подробнее» of a set from the keyboard: Tab from the main button, Enter opens it.
+  const details = page.locator('.page[data-screen="result"]');
+  await page.keyboard.press('Tab');
+  await expect(details.locator('summary')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(details.locator('details')).toHaveAttribute('open');
+  await expect(details.getByRole('list', { name: 'Подробнее' }).getByRole('listitem').first()).toHaveText('Верно: 6 из 8');
+  await shot(page, 'result-paper-details');
+
+  // The end of the card «Счёт и логика»: the verdicts on the right in the hand, the focus on the heading (frame 7).
+  await openPaperGallery(page, 'card-done-paper');
+  await expect(page.locator('[data-screen="done"] h2')).toBeFocused();
+  expect(await page.locator('.page .day-verdict').first().evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/^Caveat/);
+  await shot(page, 'card-done-paper');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await shot(page, 'card-done-paper-720');
+  await expectFitsViewport(page, 'the end of the card «Счёт и логика»');
+});
+
+test('screens: a set in the dark notebook — the task and its result page (mockup frame 15а)', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openApp(page, E2E_URL);
+  await goTo(page, 'settings');
+  await page.getByRole('group', { name: 'Оформление' }).getByRole('button', { name: 'Светлое' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await startExercise(page, 'percent');
+  await playSession(page, { stopAt: 'taskset' });
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'paper');
+  await expect(page.locator('[data-screen="taskset"]')).toHaveAttribute('data-phase', 'task');
+  // The dark notebook keeps its grid and its pens (§9.2): the field in the lighter blue.
+  expect(await computedStyles(page, '.sheet', ['background-color'])).toMatchObject({ 'background-color': 'rgb(43, 43, 43)' });
+  await shot(page, 'taskset-dark');
+  await playSession(page, { stopAt: 'result' });
+  await expect(page.locator('.page[data-screen="result"] .verdict')).toBeVisible();
+  expect(await page.locator('.page .verdict').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(240, 137, 126)');
+  await shot(page, 'result-paper-dark');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expectFitsViewport(page, 'the result page in the dark');
 });

@@ -14,10 +14,10 @@ export interface ExercisesProps {
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /**
- * «Упражнения» (spec §8.10; mockup frame 9а): one line on top, then the groups, each a grid of cards in two columns. A
- * card is a button (`data-exercise`): a click or Enter on it starts the exercise on its own. A group with no card yet
- * («Счёт и логика» until task I2b2) is not shown, nor is the link to the lessons (task I4b, ruling U-R38). Nothing takes
- * the focus: Tab goes from the top bar into the cards.
+ * «Упражнения» (spec §8.10; mockup frame 9а): one line on top, then the groups — «Счёт и логика», «Реакция и внимание»,
+ * «Память» —, each a grid of cards in two columns. A card is a button (`data-exercise`): a click or Enter on it starts the
+ * exercise on its own (a set of «Счёт и логика», 5 minutes of the others). A group without a card is not shown, nor is
+ * the link to the lessons (task I4b, ruling U-R38). Nothing takes the focus: Tab goes from the top bar into the cards.
  */
 export default function Exercises({ onStart }: ExercisesProps) {
   const { repo } = useApp();

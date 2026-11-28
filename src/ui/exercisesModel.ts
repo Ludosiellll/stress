@@ -1,8 +1,19 @@
 import type { Repository } from '../data/repository';
+import type { SessionRow, Settings } from '../data/rows';
 import { trainingDayNumber } from '../engine/layouts';
-import { planFree, type SessionPlan } from '../engine/planner';
+import type { PhaseInfo } from '../engine/phases';
+import { planFree, planFreeSet, type FreeLayout, type ModuleState, type SessionPlan } from '../engine/planner';
 import { hashString } from '../engine/rng';
-import { isModuleId, REACTION_CARD_MODULES, type ExerciseId, type LessonId, type ModuleId } from '../engine/types';
+import {
+  isLogicExerciseId,
+  isModuleId,
+  LOGIC_EXERCISE_IDS,
+  REACTION_CARD_MODULES,
+  type BlockModuleId,
+  type ExerciseId,
+  type LessonId,
+  type ModuleId,
+} from '../engine/types';
 import { EXERCISE_ORDER, EXERCISES } from '../modules/registry';
 import { CARD_NAMES, lastDoneText } from '../session/wording/home';
 import { card2Sessions, phaseOfDay } from './homeModel';
@@ -21,7 +32,7 @@ export type ExerciseGroupId = 'logic' | 'reaction' | 'memory';
 
 export interface ExercisesModel {
   groups: ReadonlyArray<{ id: ExerciseGroupId; title: string; cards: readonly ExerciseCard[] }>;
-  /** The lessons «Как решать» at the bottom of the page; empty until task I4b. */
+  /** The lessons «Как решать» at the bottom of the page; empty in this release (U-R38). */
   lessons: ReadonlyArray<{ id: LessonId; title: string }>;
 }
 
@@ -31,18 +42,59 @@ const GROUPS: readonly (readonly [ExerciseGroupId, string])[] = [
   ['memory', EXERCISES.memory.title],
 ];
 
-/** The exercises of a group that play as a free 5-minute plan, in the order of the catalogue (§8.3). */
-function freeExercises(group: ExerciseGroupId): ModuleId[] {
-  // «Счёт и логика» plays sets, which task I2b2 brings to this page; until then the group has no card.
-  if (group === 'logic') return [];
-  return EXERCISE_ORDER.filter((id) => EXERCISES[id].group === group).filter(isModuleId);
+/**
+ * The exercises of a group, in the order of the catalogue (§8.3): «Счёт и логика» its nine exercises (each a set, number
+ * series too; «Как на тесте» comes with its screen, task I5b), the other groups their modules.
+ */
+function groupExercises(group: ExerciseGroupId): ExerciseId[] {
+  const ids = EXERCISE_ORDER.filter((id) => id !== 'mock' && EXERCISES[id].group === group) as ExerciseId[];
+  return group === 'logic' ? ids.filter(isLogicExerciseId) : ids.filter(isModuleId);
+}
+
+/** What a free plan of a day is made of (freeRecipe): the day, the sessions started so far, the phase and the layout of the day. */
+export interface FreeRecipe {
+  today: string;
+  sessions: number;
+  phase: PhaseInfo;
+  layout: FreeLayout;
 }
 
 /**
- * «Упражнения» on the local day `today` (YYYY-MM-DD). Each card plays the 0.3.0 free plan of its exercise (planFree):
- * 5 minutes, the table its three tasks; its seed changes with the day, the exercise and every session started; its
- * marks follow the phase of the day and its keys the layout of the day, as Home plans them (F15, F9, Р10, T-R64). When
- * an exercise was done last is the day of the session of its latest block (the day of a session is the day it started,
+ * The one recipe of a free plan, for «Упражнения» and «Тренировать отдельно» (spec §8.10, F15, F9, Р10, T-R64): on the
+ * local day `today` (YYYY-MM-DD), the phase of the day as Home plans it, the user's layout with its rotation over the
+ * training days (`blocks`: those of the sessions, any module; only the card «Реакция и внимание» makes a training day).
+ */
+export function freeRecipe(
+  i: {
+    states: Record<ModuleId, ModuleState>;
+    sessions: readonly SessionRow[];
+    settings: Pick<Settings, 'testDate' | 'layout' | 'layoutRotation'>;
+    blocks: readonly { sessionId: string; module: BlockModuleId }[];
+  },
+  today: string,
+): FreeRecipe {
+  const { states, sessions, settings, blocks } = i;
+  return {
+    today,
+    sessions: sessions.length,
+    phase: phaseOfDay(states, sessions, settings, today),
+    layout: { primary: settings.layout, rotation: settings.layoutRotation, trainingDay: trainingDayNumber(sessions, today, card2Sessions(blocks)) },
+  };
+}
+
+/**
+ * The free plan of an exercise by the recipe: its seed changes with the day, the exercise and every session started; an
+ * exercise of «Счёт и логика» plays one set (planFreeSet), the others the 0.3.0 free plan (planFree: 5 minutes, the table
+ * its three tasks) with the marks of the phase and the keys of the day.
+ */
+export function freePlan(exercise: ExerciseId, r: FreeRecipe): SessionPlan {
+  const seed = hashString(`free:${r.today}:${exercise}:${String(r.sessions)}`);
+  return isLogicExerciseId(exercise) ? planFreeSet(exercise, seed) : planFree(exercise, seed, r.phase, r.layout);
+}
+
+/**
+ * «Упражнения» on the local day `today` (YYYY-MM-DD): each card plays the free plan of its exercise (freePlan). When an
+ * exercise was done last is the day of the session of its latest block (the day of a session is the day it started,
  * §6.6), of any kind.
  */
 export async function loadExercisesModel(repo: Repository, today: string): Promise<ExercisesModel> {
@@ -50,28 +102,26 @@ export async function loadExercisesModel(repo: Repository, today: string): Promi
     repo.getModuleStates(),
     repo.listSessions(),
     repo.getSettings(),
-    Promise.all(REACTION_CARD_MODULES.map((m) => repo.listBlockLevels(m))),
+    Promise.all([...REACTION_CARD_MODULES, ...LOGIC_EXERCISE_IDS].map((m) => repo.listBlockLevels(m))),
   ]);
   const blocks = levels.flat();
-  const phase = phaseOfDay(states, sessions, settings, today);
-  const layout = { primary: settings.layout, rotation: settings.layoutRotation, trainingDay: trainingDayNumber(sessions, today, card2Sessions(blocks)) };
+  const recipe = freeRecipe({ states, sessions, settings, blocks }, today);
   const startOf = new Map(sessions.map((s) => [s.id, s.startedAt]));
-  const last = new Map<ModuleId, string>();
+  const last = new Map<BlockModuleId, string>();
   for (const b of blocks) {
-    if (!isModuleId(b.module)) continue;
     const at = startOf.get(b.sessionId) ?? b.startedAt;
     const seen = last.get(b.module);
     if (seen === undefined || Date.parse(at) > Date.parse(seen)) last.set(b.module, at);
   }
-  const card = (m: ModuleId): ExerciseCard => ({
-    id: m,
-    title: EXERCISES[m].title,
-    about: EXERCISES[m].about,
-    last: lastDoneText(last.get(m) ?? null, today),
-    plan: planFree(m, hashString(`free:${today}:${m}:${String(sessions.length)}`), phase, layout),
+  const card = (id: ExerciseId): ExerciseCard => ({
+    id,
+    title: EXERCISES[id].title,
+    about: EXERCISES[id].about,
+    last: lastDoneText(last.get(id) ?? null, today),
+    plan: freePlan(id, recipe),
   });
   return {
-    groups: GROUPS.map(([id, title]) => ({ id, title, cards: freeExercises(id).map(card) })),
+    groups: GROUPS.map(([id, title]) => ({ id, title, cards: groupExercises(id).map(card) })),
     lessons: [],
   };
 }

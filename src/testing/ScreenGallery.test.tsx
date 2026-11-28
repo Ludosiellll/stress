@@ -105,6 +105,47 @@ describe('ScreenGallery (`?e2e=1&probe=gallery:{name}`)', () => {
     expect([...document.querySelectorAll('.day-verdict')].map((v) => v.textContent)).toEqual(['Как обычно', 'Лучше обычного', 'Слабее обычного', 'Первый результат']);
   });
 
+  it('the paper screens of task I2b2: the results of sets by the real rules, their rule screens, the end of the card', () => {
+    const page = (name: string): { verdict: string | null; text: (sel: string) => string | null; rows: string[]; mistakes: boolean } => {
+      render(<ScreenGallery name={name} />);
+      const root = document.querySelector('.page[data-screen="result"]');
+      const text = (sel: string): string | null => root?.querySelector(sel)?.textContent ?? null;
+      const out = {
+        verdict: root?.getAttribute('data-verdict') ?? null,
+        rows: [...(root?.querySelectorAll('.kv') ?? [])].map((r) => r.textContent),
+        mistakes: screen.queryByRole('button', { name: 'Ошибки (2)' }) !== null,
+        text,
+      };
+      return out;
+    };
+    const better = page('result-paper-better');
+    expect(better.verdict).toBe('better');
+    expect([better.text('.verdict'), better.text('.keyline'), better.text('.next')]).toEqual(['Лучше обычного', 'Верно 8 из 10 · обычно 6', 'Дальше будет чуть сложнее.']);
+    expect(better.text('.tip')).toMatch(/^Чаще всего ошибался в заданиях /);
+    expect(better.mistakes).toBe(true);
+    cleanup();
+    const first = page('result-paper-first');
+    expect([first.verdict, first.text('.verdict'), first.text('.keyline')]).toEqual(['first', 'Первый результат', 'Верно 18 из 20']);
+    expect(first.mistakes).toBe(false);
+    cleanup();
+    const details = page('result-paper-details');
+    expect(details.verdict).toBe('usual');
+    expect(details.rows).toEqual(expect.arrayContaining(['Верно: 6 из 8', 'Не успел: 1', 'Пропустил: 1']));
+    cleanup();
+
+    for (const [name, keys] of [['instruction-paper', 5], ['instruction-paper-longest', 3]] as const) {
+      render(<ScreenGallery name={name} />);
+      expect(document.querySelector('[data-screen="instruction"]')?.classList.contains('is-paper')).toBe(true);
+      expect(document.querySelector('.dev-rule')?.textContent.split('\n').length).toBe(3);
+      expect(within(screen.getByRole('list', { name: 'Клавиши' })).getAllByRole('listitem')).toHaveLength(keys);
+      cleanup();
+    }
+
+    render(<ScreenGallery name="card-done-paper" />);
+    expect(document.querySelector('.page[data-screen="done"]')).not.toBeNull();
+    expect([...document.querySelectorAll('.day-verdict')].map((v) => v.textContent)).toEqual(['Первый результат', 'Лучше обычного', 'Слабее обычного', 'Как обычно']);
+  });
+
   it('the longest tasks of task I2b1: the last task of a set, in the notebook', () => {
     render(<ScreenGallery name="taskset-longest-syllogism" />);
     expect(document.querySelector('[data-screen="taskset"] h2')?.textContent).toBe('Логические выводы · задание 12 из 12');

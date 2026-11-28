@@ -113,7 +113,7 @@ describe('keyMeanings (controller ruling on keys)', () => {
               expect(plan).toMatchObject({ module: 'pomeh', params: { mode: 'simple' } });
               continue;
             }
-            const { step } = buildBlock(plan, planSeed * 7919, layout, new Map());
+            const { step } = buildBlock(plan, planSeed * 7919, layout);
             if (step.kind !== 'reaction_block') throw new Error('expected a reaction block');
             for (const { stimulus, expected } of step.specs) {
               if (expected.kind !== 'press' || 'frame' in stimulus) continue;
@@ -258,11 +258,9 @@ describe('instructionView (spec §8.4)', () => {
     expect(memory.alias).toBe(`На отборе это называют: ${EXERCISES.memory.alias}.`);
   });
 
-  it('number series blocks (Проверка, old-style sessions) are played on the device; the keysHint below', () => {
-    const training = instructionView({ kind: 'numseries', diagnostic: false, count: 10, totalLimitMs: null }, 'keyboard', NO_PARTS);
-    expect(training).toMatchObject({ exercise: 'numseries', title: 'Числовые ряды', world: 'device', keys: [], keysNote: SERIES_KEYS_HINT });
-    const diagnostic = instructionView({ kind: 'numseries', diagnostic: true, count: 10, totalLimitMs: 300_000 }, 'keyboard', NO_PARTS);
-    expect(diagnostic).toMatchObject({ exercise: 'numseries', world: 'device', keysNote: SERIES_KEYS_HINT });
+  it('the number series of «Проверка» are played on the device; the keysHint below', () => {
+    const diagnostic = instructionView({ kind: 'numseries', count: 10, totalLimitMs: 300_000 }, 'keyboard', NO_PARTS);
+    expect(diagnostic).toMatchObject({ exercise: 'numseries', title: 'Числовые ряды', world: 'device', keys: [], keysNote: SERIES_KEYS_HINT });
   });
 
   it('mouse keycaps read «левая кнопка» and «правая кнопка»; the rule text keeps the module words', () => {
@@ -415,6 +413,6 @@ describe('the rule screen of a «Счёт и логика» set (spec §8.4, LOG
     const plan: BlockPlan = { kind: 'taskset', exercise: 'mental', size: 20 };
     expect(plainInstruction(plan, 'keyboard')).toEqual({ text: '', keysHint: '' });
     expect(blockInstruction(plan, 'keyboard')).toEqual({ text: '', keysHint: '' });
-    expect(() => buildBlock(plan, 1, 'keyboard', new Map())).toThrow(RangeError);
+    expect(() => buildBlock(plan, 1, 'keyboard')).toThrow(RangeError);
   });
 });

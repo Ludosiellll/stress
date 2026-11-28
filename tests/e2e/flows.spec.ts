@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { BlockRow } from '../../src/data/rows';
 import type { ModuleId } from '../../src/engine/types';
-import { cancelPendingPresses, exportedFile, historyBundle, openApp, pageDate, playSeries, playSession, restoreBundle, type Screen } from './bot';
+import { cancelPendingPresses, exportedFile, historyBundle, openApp, pageDate, playSeries, playSession, playTaskSet, pressUntil, restoreBundle, type Screen } from './bot';
 import {
   action,
   dayCard,
@@ -483,25 +483,27 @@ test('free «Красно-чёрная таблица»: three tasks on one tabl
 });
 
 test('number series: a skipped item counts as wrong', async ({ page }) => {
-  // A whole check: its series comes after eight parts, its table after the memory.
-  test.setTimeout(480_000);
-  // The series of the check (the free number series leaves «Упражнения»: task I2b2 brings it back as a set, §8.10). The
-  // e2e scale: 3 items a block. Space skips the first; the bot answers the other two.
+  // A set of «Числовые ряды» from «Упражнения» (§8.10): under the e2e scale 3 tasks. Space skips the first («Пропущено»,
+  // the feedback with the right answer); the bot answers the other two.
   await openApp(page, E2E_URL);
-  await startDiagnostic(page);
-  await playSession(page, { stopAt: 'series', timeoutMs: 300_000 });
-  const counter = page.locator('.series .muted').first();
-  await expect(counter).toHaveText('Задача 1 из 3');
-  const input = page.getByRole('textbox', { name: 'Ответ' });
-  // The field is disabled while the session is busy: a press then would be lost (retries are 0).
-  await expect(input).toBeEnabled();
-  await input.press('Space');
-  await expect(counter).toHaveText('Задача 2 из 3');
-  // A check shows no result card (§7.10): the skipped item counts in its table at the end.
-  await playSession(page, { timeoutMs: 300_000 });
-  await screenIs(page, 'done');
-  const row = page.getByRole('table', { name: 'Результаты диагностики' }).getByRole('row').filter({ hasText: 'Числовые ряды — решено верно' });
-  await expect(row.locator('td').nth(1)).toHaveText('2 из 3');
+  await startExercise(page, 'numseries');
+  await playSession(page, { stopAt: 'taskset' });
+  const set = page.locator('[data-screen="taskset"]');
+  await expect(set.locator('h2')).toHaveText('Числовые ряды · задание 1 из 3');
+  await pressUntil(page, ' ', async () => (await set.getAttribute('data-phase')) === 'feedback');
+  await expect(set.locator('.fb-live')).toHaveText('Пропущено');
+  await expect(set.locator('.ans .ask')).toHaveText(['Твой ответ', 'Верный ответ']);
+  await primary(page);
+  await expect(set.locator('h2')).toHaveText('Числовые ряды · задание 2 из 3');
+  await playSession(page, { stopAt: 'result' });
+  const result = await readResult(page);
+  expect(result).toMatchObject({ exercise: 'numseries', title: 'Числовые ряды' });
+  expect(result.lines).toContain('Верно 2 из 3');
+  expect(result.details).toEqual(expect.arrayContaining(['Верно: 2 из 3', 'Пропустил: 1', 'Не успел: 0']));
+  // A free set is one segment: «Готово» on its result ends the session and returns to «Упражнения» (§7.9).
+  await expect(page.locator('[data-screen="result"] [data-action="primary"]')).toHaveAccessibleName('Готово (Enter)');
+  await playSession(page);
+  await screenIs(page, 'exercises');
 });
 
 test('settings layout pult changes key hints to arrows', async ({ page }) => {
@@ -691,4 +693,85 @@ test('progress shows charts after a diagnostic', async ({ page }) => {
   }
   // …and the table fits its section at 1280×800 (A-R24).
   await expectFitsWidth(page.getByRole('region', { name: 'Оценка по модулям' }), '«Оценка по модулям»');
+});
+
+// ---------- the sets of «Счёт и логика» from «Упражнения» (task I2b2) ----------
+
+test.describe('a set of «Счёт и логика» from «Упражнения»', () => {
+  /** Every screen of the session the bot passes is in the notebook, and none is the computer check (§8.9, §9.1). */
+  function inTheNotebook(page: Page, screens: Screen[]): (kind: Screen) => Promise<void> {
+    return async (kind) => {
+      screens.push(kind);
+      await expect(page.locator('html'), kind).toHaveAttribute('data-world', 'paper');
+    };
+  }
+
+  test('«Устный счёт»: the rule, the set, one result on the result page; «Готово» returns to «Упражнения»', async ({ page }) => {
+    await openApp(page, E2E_URL);
+    await startExercise(page, 'mental');
+    const screens: Screen[] = [];
+    const watch = inTheNotebook(page, screens);
+    const seen = await playSession(page, {
+      stopAt: 'result',
+      onScreen: async (kind) => {
+        await watch(kind);
+        if (kind === 'instruction') {
+          await expect(page.locator('[data-screen="instruction"]')).toHaveAttribute('data-exercise', 'mental');
+          await expect(page.locator('[data-screen="instruction"] h2')).toHaveText('Устный счёт · 3 задания');
+        }
+      },
+    });
+    expect(screens).toEqual(['instruction', 'taskset', 'result']);
+    // Nothing between the click and the rule: no computer check before a set.
+    expect(seen).not.toContain('checking');
+    expect(seen).not.toContain('warn');
+    const card = page.locator('.session [data-screen="result"]');
+    await expect(card).toHaveClass(/\bpage\b/);
+    const result = await readResult(page);
+    expect(result).toMatchObject({ exercise: 'mental', title: 'Устный счёт', verdict: 'first' });
+    expect(result.lines).toEqual(expect.arrayContaining(['Первый результат', 'Верно 3 из 3', 'Все ответы верные.']));
+    expect(result.details).toContain('Верно: 3 из 3');
+    await playSession(page);
+    await screenIs(page, 'exercises');
+    // The card says it was done today.
+    await expect(page.locator('[data-exercise="mental"]')).toContainText('сегодня');
+  });
+
+  test('«Слова» on the small banks: options by their keys, a result card', async ({ page }) => {
+    await openApp(page, E2E_URL);
+    await startExercise(page, 'words');
+    await playSession(page, { stopAt: 'taskset' });
+    const kinds = await playTaskSet(page);
+    expect(kinds).toHaveLength(3);
+    expect(kinds.every((k) => k === 'choice')).toBe(true);
+    await playSession(page, { stopAt: 'result' });
+    const result = await readResult(page);
+    expect(result).toMatchObject({ exercise: 'words', title: 'Слова' });
+    expect(result.lines).toContain('Верно 3 из 3');
+    await playSession(page);
+    await screenIs(page, 'exercises');
+  });
+
+  test('«Счёт на бумаге» with mistakes: the feedback shows the written work, the result counts them', async ({ page }) => {
+    await openApp(page, E2E_URL);
+    await startExercise(page, 'written');
+    await playSession(page, { stopAt: 'taskset' });
+    // Three kinds in a set of three (§4.4); only mixed numbers have no written work, so one of the first two shows it.
+    const columns: number[] = [];
+    await playTaskSet(page, {
+      wrongAt: [1, 2],
+      onFeedback: async (place) => {
+        const set = page.locator('[data-screen="taskset"]');
+        await expect(set.locator('.fb-live')).toHaveText('Неверно');
+        await expect(set.locator('.ans .ask')).toHaveText(['Твой ответ', 'Верный ответ']);
+        if ((await page.getByRole('img', { name: /^Запись в столбик: / }).count()) > 0) columns.push(place);
+      },
+    });
+    expect(columns.length).toBeGreaterThan(0);
+    await playSession(page, { stopAt: 'result' });
+    const result = await readResult(page);
+    expect(result.lines).toContain('Верно 1 из 3');
+    await playSession(page);
+    await screenIs(page, 'exercises');
+  });
 });

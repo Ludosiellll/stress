@@ -52,7 +52,6 @@ import {
   scoreReaction,
   scoreSeries,
   trainingBlockSeed,
-  updatedRatings,
   type BlockPlan,
   type BlockStep,
   type DiagnosticPart,
@@ -210,8 +209,8 @@ interface MockRead {
 
 /**
  * A plan the controller plays (§11.4): a set segment names an exercise of «Счёт и логика», any other segment one of the
- * eleven modules, and a logic session has sets only; a session of «Как на тесте» is its one segment, and that segment
- * comes in no other session.
+ * eleven modules, and a logic session has sets only; number series are a block of a check only (elsewhere a set); a
+ * session of «Как на тесте» is its one segment, and that segment comes in no other session.
  */
 function checkPlan(plan: SessionPlan): void {
   if (plan.kind === 'mock' && plan.segments.length !== 1) {
@@ -224,7 +223,7 @@ function checkPlan(plan: SessionPlan): void {
         ? plan.kind === 'mock' && s.purpose === 'mock' && s.module === 'mock'
         : s.purpose === 'logic'
           ? isLogicExerciseId(s.module)
-          : plan.kind !== 'logic' && isModuleId(s.module);
+          : plan.kind !== 'logic' && isModuleId(s.module) && (s.module !== 'numseries' || plan.kind === 'diagnostic');
     if (!ok) throw new RangeError(`SessionController: a ${s.purpose} segment of ${s.module} cannot be played in a ${plan.kind} session`);
   }
 }
@@ -238,11 +237,10 @@ function taskAnswersOf(answered: readonly (SeriesAnswer | TaskAnswer)[]): TaskAn
 }
 
 /** The answers discardBlock got for a block of the eleven modules: number series' (SeriesAnswer), never a set's (RangeError). */
-function seriesAnswersOf(answered: readonly (SeriesAnswer | TaskAnswer)[]): SeriesAnswer[] {
-  return answered.map((a): SeriesAnswer => {
+function checkSeriesAnswers(answered: readonly (SeriesAnswer | TaskAnswer)[]): void {
+  for (const a of answered) {
     if (typeof a.given === 'string' || 'reason' in a) throw new RangeError(`discardBlock: ${a.itemId} is an answer of a set, the step is a block`);
-    return 'skipped' in a ? a : { itemId: a.itemId, given: a.given, timeMs: a.timeMs };
-  });
+  }
 }
 
 interface SegmentRun {
@@ -413,7 +411,7 @@ interface SessionRules {
   readonly fixedRuns: boolean;
   /**
    * Moves levels after each block (nextLevel, calibration, fatigue; the warm-up and the test-format run hold theirs)
-   * and writes module_state and, for number series, the ratings.
+   * and writes module_state (number series move their ratings only as a set, in its own branch).
    */
   readonly movesLevels: boolean;
   /** Reads the block history at start: the past results, the window floors, the cycles of «Поймай момент» and memory. */
@@ -479,8 +477,8 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  *   lAfter = lBefore and its flag keeps it out of everything the warm-up stays out of, and out of the window floor.
  *   Its metrics are stored as summaryJson.testFormat.
  * - After each block: addBlock (with its trials / logic items); then the block's in-memory effects; then for
- *   training and free sessions the module state derived from the module's history (listBlockLevels) and, for
- *   number series, the ratings. Writes are tried 3 times (pauses 100 and 500 ms), then `save_error` keeps
+ *   training and free sessions the module state derived from the module's history (listBlockLevels). Writes are tried
+ *   3 times (pauses 100 and 500 ms), then `save_error` keeps
  *   everything in memory until `retrySave` succeeds or `abandonPending` gives up on it.
  * - Results (§7.1, §11.4): training and free sessions read the whole block history once at start (О11), as stored rows
  *   and as past results (buildResultHistory); each block is appended to the rows once it is stored, each segment's
@@ -488,8 +486,7 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  *   result (exerciseOutcome of the rows it stored, against those results) is the `result` step; the warm-up and a
  *   diagnostic have none. The end of a card of the day (cardDone) takes the verdicts of those results as they are.
  * - A segment plays a number of parts fixed when it starts (plannedParts, §6.4), however long they take: from its
- *   budget, or its `runs` (default 1) without one (the table of the card, free number series, every diagnostic
- *   segment). A part restarted before it counts takes no number; one counted as 0 after Esc does. Only the fatigue
+ *   budget, or its `runs` (default 1) without one (the table of the card, every diagnostic segment). A part restarted before it counts takes no number; one counted as 0 after Esc does. Only the fatigue
  *   question ends a segment earlier.
  * - An instruction (instructionView) comes before the first part of a segment, and before a later part when its core
  *   rule changes (partRule, U-R26, U-R33: the task, the keys and the colours, the table's task, the memory mode; not the
@@ -954,13 +951,12 @@ export class SessionController {
   }
 
   /**
-   * A number-series block from its scored items: the ratings move by every item (a skipped one is a failure), the
-   * summary keeps each item (`skipped: true` on the skipped ones, F11). `discardedAt`: counted after Esc (F11).
+   * The number-series block of a check from its scored items: the summary keeps each item (`skipped: true` on the skipped
+   * ones, F11), the check its form and count. A check moves no rating (elsewhere series are a set, applySet).
    */
-  private async completeSeries(outcomes: readonly SeriesOutcome[], discardedAt?: number): Promise<void> {
+  private async completeSeries(outcomes: readonly SeriesOutcome[]): Promise<void> {
     const successes = outcomes.filter((o) => o.success).length;
     const total = outcomes.length;
-    const ratings = this.rules.movesLevels ? updatedRatings(this.ratings, outcomes) : null;
     const at = this.now().toISOString();
     // The form a diagnostic played (T-R73), taken before the block is stored: storing it resets the attempt.
     const form = this.rules.fixedRuns ? this.seriesFormAt(this.segment().attempt) : null;
@@ -979,12 +975,9 @@ export class SessionController {
       hitRts: [],
       summary: { correct: successes, total, items },
       rows: (blockId) => ({ trials: [], items: logicItemRows(blockId, outcomes, at) }),
-      ...(discardedAt === undefined ? {} : { discardedAt }),
       onCommit: () => {
-        if (ratings !== null) this.ratings = ratings;
-        else if (form !== null) this.diagParts.push({ module: 'numseries', correct: successes, total, form });
+        if (form !== null) this.diagParts.push({ module: 'numseries', correct: successes, total, form });
       },
-      extraWrites: ratings === null ? [] : [{ label: 'saveRatings', run: () => this.repo.saveRatings(ratings) }],
     });
   }
 
@@ -1069,6 +1062,7 @@ export class SessionController {
     if (!(progress >= 0 && progress <= 1)) throw new RangeError(`discardBlock: progress must be within [0, 1], got ${String(progress)}`);
     if (step.kind === 'task_set') return this.discardSet(step, taskAnswersOf(answered));
     if (!isBlockStep(step)) throw new Error(`SessionController: expected a block step, current step is ${step.kind}`);
+    checkSeriesAnswers(answered);
     const module = moduleOfBlock(step);
     if (this.rules.fixedRuns) return this.restartDiagnostic(module, reason, progress);
     if (reason !== 'user' || progress <= DISCARD_FREE_SHARE + SHARE_EPS) {
@@ -1076,7 +1070,9 @@ export class SessionController {
       this.restartBlock(module, reason);
       return { kind: 'restarted' };
     }
-    return this.countDiscard(step, progress, seriesAnswersOf(answered));
+    // Number series are a block of a check only (checkPlan), whose Esc restarts them (restartDiagnostic).
+    if (step.kind === 'numseries_block') throw new Error('SessionController: number series outside a check');
+    return this.countDiscard(step, progress);
   }
 
   /**
@@ -1131,16 +1127,9 @@ export class SessionController {
 
   /**
    * A training or free block counted as s = 0 after Esc (F11): its level moves by nextLevel(L, s = 0) when the block
-   * moves the level at all, and it is stored without trials; number series keep the answered items and record the
-   * rest as skipped (RangeError, before anything changes, for answers that are not the block's first items).
+   * moves the level at all, and it is stored without trials. (Number series play only in a check, whose Esc restarts.)
    */
-  private async countDiscard(step: BlockStep, progress: number, answered: readonly SeriesAnswer[]): Promise<DiscardOutcome> {
-    if (step.kind === 'numseries_block') {
-      const skipped = step.items.slice(answered.length).map((it): SeriesAnswer => ({ itemId: it.id, given: null, timeMs: 0, skipped: true }));
-      const outcomes = scoreSeries(step, [...answered, ...skipped]);
-      await this.exclusive(() => this.completeSeries(outcomes, progress));
-      return { kind: 'counted', progress, lBefore: 0, lAfter: 0, levelMoves: false, series: true };
-    }
+  private async countDiscard(step: Exclude<BlockStep, StepOf<'numseries_block'>>, progress: number): Promise<DiscardOutcome> {
     const lBefore = step.L;
     let lAfter = lBefore;
     await this.exclusive(async () => {
@@ -1155,7 +1144,7 @@ export class SessionController {
         discardedAt: progress,
       });
     });
-    return { kind: 'counted', progress, lBefore, lAfter, levelMoves: lAfter !== lBefore, series: false };
+    return { kind: 'counted', progress, lBefore, lAfter, levelMoves: lAfter !== lBefore };
   }
 
   /**
@@ -1233,7 +1222,6 @@ export class SessionController {
     const { module } = segment;
     const at = (L: number): { L: number; startDrop: boolean } => ({ L, startDrop: false });
     if (this.rules.fixedRuns) return at(segment.fixedL ?? 0);
-    if (module === 'numseries') return at(0);
     // The finisher takes a module that is not in the plan: no level in this session yet (§6.3). A band module's plays
     // L_saved with the next band's load (F3); РДО, the tables and memory play L_saved + OVERLOAD_LEVEL_STEP.
     if (segment.overload === 'finisher') {
@@ -1757,7 +1745,7 @@ export class SessionController {
         : diagnosticBlockSeed(seedIndex, seg.segment.module, seg.blocksDone, seg.attempt);
     const series = plan.kind === 'table' && plan.table === 'series';
     if (series && seg.blocksDone === 0) seg.tableSeed = seed;
-    const { step, paramsJson } = buildBlock(plan, seed, this.blockLayout(seg.segment), this.ratings, {
+    const { step, paramsJson } = buildBlock(plan, seed, this.blockLayout(seg.segment), {
       ...(series ? { tableSeed: seg.tableSeed ?? seed } : {}),
       ...(seedIndex === null ? {} : { seriesForm: this.seriesFormAt(seg.attempt) }),
     });

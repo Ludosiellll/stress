@@ -14,8 +14,8 @@ import { SCREEN_IDS, type ScreenId } from '../../src/ui/screenIds';
  *   expected key (or mouse button) 280 ms after the onset, at onset + targetOffsetMs for timed (RDO) trials,
  *   and nothing on no-go trials. The runner stamps presses with `event.timeStamp`, so the synthetic events
  *   are timed like real ones.
- * - Tables are clicked in task order with real mouse clicks, number series and memory rows are answered from
- *   `data-e2e-answer`, and every other screen is driven through its buttons, like a user.
+ * - Tables are clicked in task order with real mouse clicks, number series, memory rows and the tasks of a set are
+ *   answered from `data-e2e-answer`, and every other screen is driven through its buttons, like a user.
  * - Screens are told apart by `data-screen` on their root and buttons by `data-action` (spec §8.14), never by
  *   their texts: texts and looks may change, the hooks stay.
  */
@@ -115,7 +115,7 @@ export type Screen = ScreenId | 'none' | 'unknown';
  * Screens the driver acts on; it waits through the others (`checking`, `loading`, `reaction`). A `notice` is acted on
  * only for a diagnostic replay (`data-reason` `timing` or `restart`).
  */
-const ACTIONABLE: readonly Screen[] = ['warn', 'instruction', 'rest', 'table', 'series', 'memory', 'lesson', 'result', 'fatigue', 'notice', 'done'];
+const ACTIONABLE: readonly Screen[] = ['warn', 'instruction', 'rest', 'table', 'series', 'memory', 'taskset', 'lesson', 'result', 'fatigue', 'notice', 'done'];
 /** Notices a perfect player still meets: a diagnostic block replayed after dropped frames or restarted by the first Esc. */
 const PASSED_NOTICES: readonly string[] = ['timing', 'restart'];
 /** The sections a session returns to: a free session ends on one of them, without an end screen (§7.9). */
@@ -231,6 +231,108 @@ export async function playSeries(page: Page): Promise<string[]> {
       item.counter,
     );
   }
+}
+
+/**
+ * A wrong number for the exposed answer of a set (§11.6: the right one plus 1): an integer or a decimal plus 1, a common
+ * fraction a/b as (a + b)/b, a mixed number with its whole part plus 1 — the same notation, so the answer reads and is
+ * wrong; a negative answer without its minus.
+ */
+export function wrongNumber(answer: string): string {
+  if (answer.startsWith('-')) return answer.slice(1);
+  const fraction = /^(\d+)\/(\d+)$/u.exec(answer);
+  if (fraction !== null) return `${String(Number(fraction[1]) + Number(fraction[2]))}/${fraction[2] ?? ''}`;
+  const lead = /^(\d+)(.*)$/u.exec(answer);
+  if (lead === null) throw new Error(`wrongNumber: ${answer} is not a number`);
+  return `${String(Number(lead[1]) + 1)}${lead[2] ?? ''}`;
+}
+
+/** The options of a wrong choice (§11.6: each the next one round): `keys` of `count`, each moved one on. */
+function nextOptions(keys: readonly number[], count: number): number[] {
+  return keys.map((k) => (k % count) + 1);
+}
+
+export interface TaskSetOptions {
+  /** The tasks to answer wrong, by their place in this set screen (1 — the first task the bot meets). */
+  wrongAt?: readonly number[];
+  /** The tasks to skip with Space, by the same places. */
+  skipAt?: readonly number[];
+  /** Called on the feedback of a wrong or skipped task, before its main button (checks, screenshots). */
+  onFeedback?: (place: number) => Promise<void>;
+}
+
+/**
+ * Plays the set on screen (§8.6, §11.6) until another screen comes: reads `data-answer-kind` and `data-e2e-answer` of
+ * each task; a number or a letter is typed into the field and sent with Enter; one option is its key and Enter, two
+ * options their two keys and Enter. At the places of `wrongAt` it answers wrong (a number plus 1, another letter, each
+ * option the next one round) and on the feedback presses the main button; at the places of `skipAt` it presses Space and
+ * goes on from the feedback the same way. A right answer goes on by itself. Keys are pressed only once the screen
+ * listens (the press-until idiom). Returns the kind of every task it answered, in order.
+ */
+export async function playTaskSet(page: Page, o: TaskSetOptions = {}): Promise<string[]> {
+  const root = page.locator('.session [data-screen="taskset"]');
+  const kinds: string[] = [];
+  for (let place = 1; ; place++) {
+    const task = await page.waitForFunction(() => {
+      const el = document.querySelector('.session [data-screen]');
+      if (el?.getAttribute('data-screen') !== 'taskset') return { done: true, kind: '', answer: '', header: '', options: 0 };
+      if (el.getAttribute('data-phase') !== 'task' || el.querySelector('[data-action="primary"]:disabled') !== null) return null;
+      return {
+        done: false,
+        kind: el.getAttribute('data-answer-kind') ?? '',
+        answer: el.getAttribute('data-e2e-answer') ?? '',
+        header: el.querySelector('h2')?.textContent ?? '',
+        options: el.querySelectorAll('.choices li').length,
+      };
+    });
+    const t = await task.jsonValue();
+    if (t === null || t.done) return kinds;
+    expect(t.answer, 'a set exposes data-e2e-answer in e2e mode').not.toBe('');
+    kinds.push(t.kind);
+    const wrong = o.wrongAt?.includes(place) === true;
+    const skip = o.skipAt?.includes(place) === true;
+    const feedback = (): Promise<boolean> => root.evaluate((el) => el.getAttribute('data-phase') === 'feedback').catch(() => false);
+    if (skip) {
+      await pressUntil(page, ' ', feedback);
+    } else if (t.kind === 'choice' || t.kind === 'pick2') {
+      const right = t.answer.split(',').map(Number);
+      const keys = wrong ? nextOptions(right, t.options) : right;
+      for (const [i, key] of keys.entries()) {
+        await pressUntil(page, String(key), () => root.locator('.choices li[aria-checked="true"]').count().then((n) => n === i + 1));
+      }
+      await pressUntil(page, 'Enter', feedback);
+    } else {
+      const field = root.getByRole('textbox', { name: 'Ответ' });
+      await expect(field).toBeFocused();
+      const given = !wrong ? t.answer : t.kind === 'letter' ? (t.answer === 'А' ? 'Б' : 'А') : wrongNumber(t.answer);
+      await field.fill(given);
+      await field.press('Enter');
+      await expect(root, `${t.header}: «${given}» was read (no hint about the notation)`).toHaveAttribute('data-phase', 'feedback');
+    }
+    if (wrong || skip) {
+      await o.onFeedback?.(place);
+      await root.locator('[data-action="primary"]').click();
+    }
+    // This task leaves the screen: the next one comes (another header), or another screen.
+    await page.waitForFunction(
+      (header) => {
+        const el = document.querySelector('.session [data-screen]');
+        return el?.getAttribute('data-screen') !== 'taskset' || (el.getAttribute('data-phase') === 'task' && el.querySelector('h2')?.textContent !== header);
+      },
+      t.header,
+    );
+  }
+}
+
+/**
+ * Presses `key` until `done` holds: a set screen listens to the window from the task after it came up (useKeyDown), so
+ * a key sent at once can be lost. Only for keys a further press does not undo once `done` holds.
+ */
+export async function pressUntil(page: Page, key: string, done: () => Promise<boolean>): Promise<void> {
+  await expect(async () => {
+    if (!(await done())) await page.keyboard.press(key);
+    expect(await done()).toBe(true);
+  }).toPass({ timeout: 10_000 });
 }
 
 /** What an English layout prints on the ЙЦУКЕН letter keys that are not letter keys there. */
@@ -467,6 +569,9 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
         break;
       case 'memory':
         await playMemory(page);
+        break;
+      case 'taskset':
+        await playTaskSet(page);
         break;
       case 'fatigue':
         await act(page, 'secondary');

@@ -6,7 +6,7 @@ import { MemoryRepository } from '../data/memoryRepository';
 import { exportBundle } from '../data/export';
 import { block, item, session, trial } from '../data/repository.contract';
 import { deriveRatings } from '../engine/derive';
-import { planFree } from '../engine/planner';
+import { planFree, planFreeSet, type SessionPlan } from '../engine/planner';
 import type { SessionKind } from '../engine/types';
 import { nextTask, settleUntil } from '../testing/domFakes';
 import { createFakePlatform, type FakePlatformOptions } from '../testing/fakePlatform';
@@ -34,10 +34,17 @@ async function findCard(id: string): Promise<HTMLElement> {
 /** The main button of Home: the card of the day Enter starts, «Счёт и логика» first. */
 const HOME_START = 'Начать (Enter)';
 
-/** Escape on the pre-session check leaves the session (its key listener is attached a task after it mounts). */
+/**
+ * Leaves the session: Escape on the pre-session check leaves it; a session in the notebook has no check, so Escape on its
+ * first screen opens the pause, whose way out ends it (key listeners are attached a task after a screen mounts).
+ */
 async function leaveSession(): Promise<void> {
   await settleUntil(() => {
-    if (inSession()) fireEvent.keyDown(document.body, { key: 'Escape' });
+    if (inSession()) {
+      const exit = document.querySelector<HTMLElement>('.session [data-screen="pause"] [data-action="exit"]');
+      if (exit !== null) fireEvent.click(exit);
+      else fireEvent.keyDown(document.body, { key: 'Escape' });
+    }
     return !inSession() && shownScreen() !== 'loading' && shownScreen() !== null;
   }, 'out of the session');
 }
@@ -117,12 +124,24 @@ describe('App', () => {
     expect(await screen.findByRole('region', { name: 'Сессия' })).toBeTruthy();
   });
 
-  it('Enter on Home opens the session screen, which starts with the pre-session check; no bar in a session', async () => {
+  it('Enter on Home opens the session screen of card 1: in the notebook, without the pre-session check; no bar in a session (§8.9)', async () => {
     await renderApp();
     fireEvent.keyDown(document.body, { key: 'Enter' });
     const session = await screen.findByRole('region', { name: 'Сессия' });
-    expect(within(session).getByText('Проверка экрана и питания…')).toBeTruthy();
+    expect(within(session).queryByText('Проверка экрана и питания…')).toBeNull();
+    await settleUntil(() => shownScreen() === 'instruction', 'the rule of the first set');
+    expect(document.documentElement.dataset.world).toBe('paper');
     expect(screen.queryByRole('navigation', { name: 'Разделы' })).toBeNull();
+  });
+
+  it('a reaction exercise still starts with the pre-session check, on the device', async () => {
+    await renderApp();
+    go('Упражнения');
+    fireEvent.click(await findCard('szmr'));
+    const session = await screen.findByRole('region', { name: 'Сессия' });
+    expect(within(session).getByText('Проверка экрана и питания…')).toBeTruthy();
+    expect(document.documentElement.dataset.world).toBe('device');
+    await leaveSession();
   });
 
   it('a session started on Home returns to Home', async () => {
@@ -240,6 +259,14 @@ describe('worldOf (spec §9.2)', () => {
     ['mock', 'paper'],
   ])('a %s session is drawn on %s', (kind, world) => {
     expect(worldOf({ screen: 'session', plan: { ...planFree('pzmr', 1), kind }, from: 'home' })).toBe(world);
+  });
+
+  it('a free session by what it plays: a set in the notebook — number series too —, a reaction or memory exercise on the device', () => {
+    const session = (plan: SessionPlan) => worldOf({ screen: 'session', plan, from: 'exercises' });
+    expect(session(planFreeSet('mental', 1))).toBe('paper');
+    expect(session(planFreeSet('numseries', 1))).toBe('paper');
+    expect(session(planFree('memory', 1))).toBe('device');
+    expect(session(planFree('szmr', 1))).toBe('device');
   });
 
   it('every section outside a session is paper', () => {

@@ -156,6 +156,20 @@ describe('ResultCard', () => {
     expect(fireEvent.keyDown(next, { key: 'Enter', code: 'Enter', repeat: true })).toBe(false);
   });
 
+  it('in the notebook the card stands on the result page — the margin line, the verdict in the hand —, on the device on the panel (§9.1, §9.4, §9.5)', () => {
+    const paper = card({ exercise: 'percent', view: { ...VIEW, title: 'Проценты и дроби', world: 'paper', keyLine: 'Верно 8 из 10 · обычно 7' } });
+    const page = paper.container.firstElementChild;
+    expect(page?.classList.contains('page')).toBe(true);
+    expect(page?.classList.contains('panel')).toBe(false);
+    expect(page?.getAttribute('data-screen')).toBe('result');
+    expect(paper.container.querySelector('.verdict')?.closest('.page')).toBe(page);
+    expect(paper.container.querySelector('.keyline span')?.textContent).toBe('· обычно 7');
+    paper.unmount();
+    const device = card();
+    expect(device.container.firstElementChild?.classList.contains('panel')).toBe(true);
+    expect(device.container.querySelector('.page')).toBeNull();
+  });
+
   it('«Ошибки (n)» next to the main button when the card has mistakes and the screen can show them (§7.1, §8.8)', () => {
     const onMistakes = vi.fn();
     const { unmount } = card({ view: WITH_MISTAKES, onMistakes });
