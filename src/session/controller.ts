@@ -13,7 +13,7 @@ import { stabilityOf } from '../engine/reaction/stability';
 import type { BlockTimeline, TrialResult } from '../engine/reaction/types';
 import { readinessOfLatest } from '../engine/readiness';
 import { BAND_MODULES, isBandModule, isModuleId, isReactionModule, type BlockFlag, type LayoutId, type ModuleId, type SeriesRatingKey } from '../engine/types';
-import { CARD_LESSON } from '../modules/memory/params';
+import { CARD_LESSON, nextMemoryMode, type MemoryMode } from '../modules/memory/params';
 import { memorySpan, scoreMemoryBlock, type MemoryAnswer } from '../modules/memory/score';
 import { bandIndex } from '../modules/reaction/common';
 import type { RdoParams } from '../modules/reaction/rdo';
@@ -31,6 +31,7 @@ import {
   levelFloors,
   planBlock,
   plannedParts,
+  ruleKey,
   scoreReaction,
   scoreSeries,
   trainingBlockSeed,
@@ -45,6 +46,7 @@ import {
 import {
   appendPast,
   hasPlayedMode,
+  lastMemoryMode,
   lastSetup,
   pastBlocks,
   rdoCycleCount,
@@ -57,7 +59,7 @@ import {
   type PastBlocks,
   type SegmentSetup,
 } from './pastBlocks';
-import { instructionView, type InstructionView } from './instructionView';
+import { instructionView } from './instructionView';
 import { restPart } from './resultModel';
 import { blockRow, errorLogRow, logicItemRows, sessionRow, trialRows, wellbeingRow } from './rowsBuild';
 import { SaveQueue, type SaveOutcome, type Write } from './saveQueue';
@@ -152,6 +154,8 @@ interface SegmentRun {
   startDrop: boolean;
   /** The parts the segment plays: plannedParts of its first block, fixed when it starts (§6.4). */
   parts: number;
+  /** The mode of the segment's first memory part (memoryStart, U-R27). */
+  memoryFrom: MemoryMode;
   /** Parts stored (or given up on after a failed write); a part restarted before it counts takes no number (§6.4). */
   blocksDone: number;
   /** The fatigue question ended the segment early (answerFatigue(true)). */
@@ -175,7 +179,7 @@ interface SegmentRun {
   attempt: number;
   /** Diagnostics: the current block was already replayed once for timingUnreliable (I1). */
   unreliableReplayed: boolean;
-  /** The rule and keys (ruleOf) of the last instruction shown in the segment: the next part gets one when they change. */
+  /** The rule key (ruleKey) of the last instruction shown in the segment: the next part gets one when it changes. */
   lastRule: string | null;
   /** The rest line (restLine) of the part just finished. */
   lastLine: string | null;
@@ -203,15 +207,6 @@ interface HistoryRead {
 const tenthMs = (x: number): number => Math.round(10 * x) / 10;
 
 const MS_PER_MINUTE = 60_000;
-
-/**
- * The rule and keys of an instruction (§8.4: `rule + '\n' + keys`): a later part of the segment gets its instruction
- * when this changes. The badges and «Часть k из n» are no change of rules.
- */
-function ruleOf(view: InstructionView): string {
-  const keys = view.keys.map((k) => (k.meaning === null ? k.key : `${k.key} — ${k.meaning}`)).join(', ');
-  return `${view.rule}\n${keys}${view.keysNote ?? ''}`;
-}
 
 /** A finished block of this session, for calibration, the g = 2 rule and fatigue. */
 interface SessionBlock {
@@ -332,11 +327,12 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  *   segment). A part restarted before it counts takes no number; one counted as 0 after Esc does. Only the fatigue
  *   question ends a segment earlier.
  * - An instruction (instructionView) comes before the first part of a segment, and before a later part when its rule
- *   or keys change (ruleOf; the tasks of the table, the modes of memory, the rules of СЗМР / Go/No-Go / Шульте that move
- *   with the level). Between the parts of a training or free segment there is one screen: the fatigue question when it
- *   is due, else that instruction with «Часть k из n», else `rest`. The summary comes after the last part of a segment
- *   (until task U4b1); a diagnostic keeps it after every block and plays its next block straight on, or after its
- *   instruction.
+ *   changes (ruleKey, U-R26: the tasks of the table, the modes of memory, the keys and colours that move with the level;
+ *   not the pace of «Поймай момент» nor the sound of an overload part). Between the parts of a training or free segment
+ *   there is one screen: the fatigue question when it is due, else that instruction with «Часть k из n», else `rest`.
+ *   The summary comes after the last part of a segment (until task U4b1); a diagnostic keeps it after every block and
+ *   plays its next block straight on, or after its instruction.
+ * - The memory modes go on in their cycle across training and free sessions (memoryStart, U-R27).
  */
 export class SessionController {
   readonly sessionId = uuidv4();
@@ -357,7 +353,7 @@ export class SessionController {
   /** Replaced before start() resolves. */
   private current: Step = { kind: 'wellbeing' };
   private seg: SegmentRun | null = null;
-  /** The part the instruction or the rest on screen comes before, and its rule and keys (ruleOf). */
+  /** The part the instruction or the rest on screen comes before, and its rule key (ruleKey). */
   private next: { plan: BlockPlan; rule: string } | null = null;
   /**
    * The badge «Сегодня кнопки: …» (§8.4) still marks the next instruction of a reaction block on the layout of the day,
@@ -943,12 +939,14 @@ export class SessionController {
       return;
     }
     const { L, startDrop } = this.segmentLevel(segment);
+    const memoryFrom = this.memoryStart();
     this.seg = {
       index,
       segment,
       L,
       startDrop,
-      parts: plannedParts(segment, planBlock(segment, L, 0, this.planContext({ index, segment })), this.scale),
+      parts: plannedParts(segment, planBlock(segment, L, 0, this.planContext({ index, segment, memoryFrom })), this.scale),
+      memoryFrom,
       blocksDone: 0,
       stopped: false,
       levelBlockStored: false,
@@ -1015,7 +1013,7 @@ export class SessionController {
    * planBlock keeps it to the blocks with marks.
    * The РДО speed cycle goes on from the same history (T-R61); without it a segment plays its own order.
    */
-  private planContext(seg: Pick<SegmentRun, 'index' | 'segment'>): PlanContext {
+  private planContext(seg: Pick<SegmentRun, 'index' | 'segment' | 'memoryFrom'>): PlanContext {
     const floored = this.counted && seg.segment.purpose !== 'test_format';
     return {
       layout: this.blockLayout(seg.segment),
@@ -1026,7 +1024,18 @@ export class SessionController {
       floors: !floored ? null : this.past !== null ? floorsFrom(this.past) : this.fallbackFloors,
       feedback: this.plan.feedback ?? 'none',
       rdoCount: this.counted && this.past !== null ? rdoCycleCount(this.past) : null,
+      memoryFrom: seg.memoryFrom,
     };
+  }
+
+  /**
+   * Where the memory cycle goes on (U-R27): the mode after the last one played in a training or free session — the
+   * history read at start and the blocks of this session stored since, as the РДО speed cycle (T-R61). Digits without
+   * one, without the history (Р18) and in a diagnostic, which plays its own span protocol.
+   */
+  private memoryStart(): MemoryMode {
+    const last = this.counted && this.past !== null ? lastMemoryMode(this.past) : null;
+    return last === null ? 'digits' : nextMemoryMode(last);
   }
 
   /**
@@ -1040,7 +1049,7 @@ export class SessionController {
   }
 
   /**
-   * The next part: its instruction when the segment starts or its rule or keys changed (ruleOf, §8.4), «Часть k из n»
+   * The next part: its instruction when the segment starts or its rule changed (ruleKey, §8.4, U-R26), «Часть k из n»
    * on it between parts; otherwise, between two parts of a training or free segment (`rest`), the rest step, or the
    * part itself (`start`: after the fatigue question, in a diagnostic). The first instruction of a reaction block on the
    * layout of the day, when that is not the user's own, has the badge «Сегодня кнопки: …» (F9); tables, memory and
@@ -1061,7 +1070,7 @@ export class SessionController {
       minutes: segment.budgetMs > 0 && segment.purpose !== 'test_format' ? segment.budgetMs / MS_PER_MINUTE : null,
       warmup: segment.purpose === 'warmup',
     });
-    const rule = ruleOf(view);
+    const rule = ruleKey(plan, layout);
     this.next = { plan, rule };
     const lesson = this.lessonDue(plan);
     if (lesson || rule !== seg.lastRule) {

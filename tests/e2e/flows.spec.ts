@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { BlockRow } from '../../src/data/rows';
 import type { ModuleId } from '../../src/engine/types';
-import { cancelPendingPresses, historyBundle, openApp, pageDate, playSeries, playSession, restoreBundle, type Screen } from './bot';
+import { cancelPendingPresses, exportedFile, historyBundle, openApp, pageDate, playSeries, playSession, restoreBundle, type Screen } from './bot';
 import {
   action,
   E2E_URL,
@@ -299,17 +299,19 @@ test('free training of Помехоустойчивость reaches 100 %', asyn
   await expect(page.getByRole('list', { name: 'Итог по модулям' })).toContainText('Помехоустойчивость: блоков');
 });
 
-test('free training of Память reaches 100 %', async ({ page }) => {
-  // Scale 0.4: 5 minutes × 0.4 = 2 parts of 75 s (§6.4), digits then positions, at 4 rows each (10 × 0.4). The 3×3 card
-  // and its lesson come with the third part: the screens test plays them.
-  await openApp(page, '/?e2e=1&scale=0.4');
+test('free training of Память: four parts, the four modes in turn, each reproduced exactly', async ({ page }) => {
+  // Four parts of memory: digits, positions, the 3×3 card after its lesson, letters.
+  test.setTimeout(420_000);
+  // Scale 0.9: 5 minutes × 0.9 = round(3.6) = 4 parts of 75 s (§6.4), at 9 rows each (round(10 × 0.9)). From an empty
+  // history the mode cycle starts at digits (U-R27).
+  await openApp(page, '/?e2e=1&scale=0.9');
   await startExercise(page, 'memory');
   const titles: string[] = [];
   const instructions: { text: string; part: string | null }[] = [];
   const counters = new Set<string>();
   const summaries = checkSummaries(page, titles);
   const screens = await playSession(page, {
-    timeoutMs: 200_000,
+    timeoutMs: 380_000,
     onScreen: async (kind) => {
       if (kind === 'instruction') {
         const instruction = page.locator('[data-screen="instruction"]');
@@ -317,8 +319,9 @@ test('free training of Память reaches 100 %', async ({ page }) => {
         const part = instruction.locator('.instruction-part');
         instructions.push({ text: await instruction.innerText(), part: (await part.count()) > 0 ? await part.innerText() : null });
       }
+      if (kind === 'lesson') await expect(page.getByRole('heading', { name: 'Как запоминать карточку 3×3.' })).toBeVisible();
       if (kind === 'memory') {
-        // The first row of the block: its counter names the rows of the block.
+        // The first row of the part: its counter names the rows of the part.
         const counter = page.locator('.memory-response .muted');
         await expect(counter).toHaveText(/^Проба 1 из \d+$/, { timeout: 30_000 });
         counters.add(await counter.innerText());
@@ -326,18 +329,32 @@ test('free training of Память reaches 100 %', async ({ page }) => {
       await summaries(kind);
     },
   });
-  expect(screens.filter((s) => s === 'memory')).toHaveLength(2);
-  // Each part plays another mode: its rule, with «Часть 2 из 2» on the second, instead of the rest (§8.4, §7.8).
+  expect(screens.filter((s) => s === 'memory')).toHaveLength(4);
+  // Each part plays the next mode: its rule, with «Часть k из 4», instead of the rest (§8.4, §7.8).
   expect(screens).not.toContain('rest');
-  expect(instructions.map((i) => i.part)).toEqual([null, 'Часть 2 из 2']);
-  expect(instructions[0]?.text).toContain('Запомни цифры');
-  expect(instructions[0]?.text).toContain('2 части, около 5 минут');
-  expect(instructions[1]?.text).toContain('Клетки загораются');
-  // Every part plays 4 rows under the e2e scale.
-  expect([...counters]).toEqual(['Проба 1 из 4']);
-  // The summary after the last part is 100 %, and both parts are in «Итог по модулям».
+  expect(instructions.map((i) => i.part)).toEqual([null, 'Часть 2 из 4', 'Часть 3 из 4', 'Часть 4 из 4']);
+  expect(instructions[0]?.text).toContain('4 части, около 5 минут');
+  const modes = ['Запомни цифры', 'Клетки загораются', 'На карточке', 'Запомни буквы'];
+  modes.forEach((mode, i) => {
+    expect(instructions[i]?.text, mode).toContain(mode);
+  });
+  expect(instructions[2]?.text).toContain('Стратегия: читай строки как трёхзначные числа.');
+  // The lesson comes once, right before the card's rule (F13).
+  expect(screens.filter((s) => s === 'lesson')).toHaveLength(1);
+  expect(screens[screens.indexOf('lesson') + 1]).toBe('instruction');
+  // Every part plays 9 rows under this scale.
+  expect([...counters]).toEqual(['Проба 1 из 9']);
+  // The summary after the last part is 100 %; the end screen counts the four parts.
   expect(titles).toEqual(['Память']);
-  await expect(page.getByRole('list', { name: 'Итог по модулям' }).getByRole('listitem')).toHaveText([/^Память: блоков 2, уровень /]);
+  await expect(page.getByRole('list', { name: 'Итог по модулям' }).getByRole('listitem')).toHaveText([/^Память: блоков 4, уровень /]);
+  // A free exercise returns to «Упражнения».
+  await primary(page);
+  await screenIs(page, 'exercises');
+  // Every part reproduced exactly: the stored parts, from the export (a part has no summary of its own any more).
+  const bundle = JSON.parse(await exportedFile(page)) as { blocks: Pick<BlockRow, 'module' | 'score' | 'summaryJson'>[] };
+  const parts = bundle.blocks.filter((b) => b.module === 'memory');
+  expect(parts.map((b) => (JSON.parse(b.summaryJson) as { mode?: unknown }).mode)).toEqual(['digits', 'positions', 'card3x3', 'letters']);
+  expect(parts.map((b) => b.score)).toEqual([1, 1, 1, 1]);
 });
 
 test('free «Красно-чёрная таблица»: three tasks on one table, a rule before each, no rest between them', async ({ page }) => {

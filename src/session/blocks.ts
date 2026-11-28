@@ -33,7 +33,6 @@ import {
   MEMORY_TRIALS,
   memoryInstruction,
   memoryKeysHint,
-  memoryModeForBlock,
   memoryParams,
   nextMemoryMode,
   type MemoryMode,
@@ -267,6 +266,11 @@ export interface PlanContext {
    * (rdoPeriod).
    */
   rdoCount: number | null;
+  /**
+   * The mode of the segment's first memory part (U-R27): the cycle goes on from the last mode of the training and free
+   * history; absent: digits (no history, a diagnostic).
+   */
+  memoryFrom?: MemoryMode;
 }
 
 /** The modules whose training and free blocks mark a trial after it (F15); not РДО: its dial shows the error. */
@@ -394,7 +398,8 @@ export function planBlock(segment: Segment, segmentL: number, blockIndex: number
     }
     const count = scaledCount(MEMORY_TRIALS, ctx.scale);
     // A mix alternates normal and overload blocks, so its modes advance every two blocks: each mode gets both (W2-R27).
-    const mode = memoryModeForBlock(segment.overload === 'mix' ? Math.floor(blockIndex / 2) : blockIndex);
+    // The cycle starts at ctx.memoryFrom (U-R27).
+    const mode = modeAfter(ctx.memoryFrom ?? 'digits', segment.overload === 'mix' ? Math.floor(blockIndex / 2) : blockIndex);
     return { kind: 'memory', protocol: 'fixed', L, mode, params: memoryParams(L, mode), count, overload };
   }
   if (ctx.diagnostic) {
@@ -408,6 +413,13 @@ export function planBlock(segment: Segment, segmentL: number, blockIndex: number
     };
   }
   return { kind: 'numseries', diagnostic: false, count: scaledCount(SERIES_BLOCK_ITEMS, ctx.scale), totalLimitMs: null };
+}
+
+/** The memory mode `steps` places after `from` in the cycle (digits → positions → 3×3 card → letters → digits). */
+function modeAfter(from: MemoryMode, steps: number): MemoryMode {
+  let mode = from;
+  for (let i = 0; i < steps; i++) mode = nextMemoryMode(mode);
+  return mode;
 }
 
 /**
@@ -558,6 +570,21 @@ export function plainInstruction(plan: BlockPlan, layout: LayoutId): { text: str
         keysHint: SERIES_KEYS_HINT,
       };
   }
+}
+
+/**
+ * What makes the rule of a part (spec §8.4, U-R26): the module's instruction for the plan's parameters and the keys it
+ * plays, without the conditions around the rule — the pace of «Поймай момент» (rdoSpeedNote) and the overload flag (an
+ * overload part drops its sound sentence: its sound is a condition). The meanings of the keys are in the module's
+ * text (instructionView checks each one against it). A later part of a segment gets the rule again only when this
+ * changes; the screen shows plainInstruction.
+ */
+export function ruleKey(plan: BlockPlan, layout: LayoutId): string {
+  if (plan.kind !== 'reaction') {
+    const { text, keysHint } = plainInstruction(plan, layout);
+    return `${text}\n${keysHint}`;
+  }
+  return `${reactionModules[plan.module].instruction(layout, plan.params, false)}\n${plan.keys.map(keyLabel).join(', ')}`;
 }
 
 /** Training and free blocks: deriveSeed(plan.seed, `segment:block:attempt`). */

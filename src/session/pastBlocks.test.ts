@@ -6,6 +6,7 @@ import {
   appendPast,
   cleanHitsByBand,
   hasPlayedMode,
+  lastMemoryMode,
   lastSetup,
   pastBlocks,
   rdoCycleCount,
@@ -351,5 +352,40 @@ describe('hasPlayedMode (F13)', () => {
     const damaged = memory('c', { summaryJson: 'not json', paramsJson: '{"mode":"card4x4"}' });
     expect(hasPlayedMode(pastBlocks([other, damaged], sessions), 'card3x3')).toBe(false);
     expect(hasPlayedMode(pastBlocks([], sessions), 'card3x3')).toBe(false);
+  });
+});
+
+describe('lastMemoryMode (U-R27)', () => {
+  const sessions = [
+    session('t', '2026-10-10T09:00:00'),
+    session('f', '2026-10-11T09:00:00', { kind: 'free' }),
+    session('d', '2026-10-12T09:00:00', { kind: 'diagnostic' }),
+  ];
+  const memory = (id: string, sessionId: string, over: Partial<BlockRow>): BlockRow => block(id, sessionId, '2026-10-10T09:01:00', { module: 'memory', ...over });
+
+  it('the mode of the latest memory block of a training or free session, by its summary or its params', () => {
+    const rows = [
+      memory('a', 't', { summaryJson: '{"mode":"digits"}' }),
+      memory('b', 'f', { summaryJson: '{"mode":"positions"}' }),
+      block('c', 'f', '2026-10-11T09:05:00', { module: 'pzmr' }),
+    ];
+    expect(lastMemoryMode(pastBlocks(rows, sessions))).toBe('positions');
+    // Counted as 0 after Esc: the mode in the params, and it was played.
+    const counted = memory('e', 'f', { flags: ['discarded'], summaryJson: '{}', paramsJson: '{"mode":"card3x3"}' });
+    expect(lastMemoryMode(pastBlocks([...rows, counted], sessions))).toBe('card3x3');
+  });
+
+  it('a diagnostic, the card of 0.2.0, a block without a mode and an unknown session leave the cycle where it was', () => {
+    const rows = [
+      memory('a', 't', { summaryJson: '{"mode":"letters"}' }),
+      memory('b', 'd', { summaryJson: '{"protocol":"span","mode":"digits"}' }),
+      memory('c', 'f', { summaryJson: '{"mode":"card"}' }),
+      memory('e', 'f', { summaryJson: '{}', paramsJson: '{}' }),
+    ];
+    const past = pastBlocks(rows, sessions);
+    appendPast(past, memory('g', 'x', { summaryJson: '{"mode":"digits"}' }), 'training');
+    past.kinds.delete('x');
+    expect(lastMemoryMode(past)).toBe('letters');
+    expect(lastMemoryMode(pastBlocks([], sessions))).toBeNull();
   });
 });

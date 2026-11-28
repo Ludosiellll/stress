@@ -39,7 +39,7 @@ import { DIAGNOSTIC_PARAMS } from '../modules/reaction/diagnosticParams';
 import { gonogo, isSwappedSegment } from '../modules/reaction/gonogo';
 import { pomeh } from '../modules/reaction/pomeh';
 import { pzmr } from '../modules/reaction/pzmr';
-import { RDO_PERIODS, rdo, rdoCyclePeriod, rdoPeriod } from '../modules/reaction/rdo';
+import { RDO_PERIODS, rdo, rdoCyclePeriod, rdoPeriod, type RdoParams } from '../modules/reaction/rdo';
 import { szmr, type SzmrParams } from '../modules/reaction/szmr';
 import { bandModules, reactionModules } from '../modules/registry';
 import { generateGorbovTable, gorbovMetrics, gorbovParams, tableInstruction } from '../modules/tables/gorbov';
@@ -61,6 +61,8 @@ import {
   NOMINAL_PART_MS,
   planBlock,
   plannedParts,
+  plainInstruction,
+  ruleKey,
   scaledCount,
   scaledPractice,
   scoreReaction,
@@ -1725,5 +1727,67 @@ describe('plannedParts: the number of parts, fixed when the segment starts (§6.
   it('a segment with a budget needs a nominal part: RangeError for «Красно-чёрная таблица» and number series', () => {
     expect(() => parts(seg('gorbov', 3), 0)).toThrow(RangeError);
     expect(() => parts(seg('numseries', 3), 0)).toThrow(RangeError);
+  });
+});
+
+describe('ruleKey: what makes the rule of a part (§8.4, U-R26)', () => {
+  const ctx: PlanContext = { layout: 'keyboard', scale: 1, diagnostic: false, ...PLAIN };
+  const seg = (module: ModuleId, over: Partial<Segment> = {}): Segment => ({ module, budgetMs: 300_000, purpose: 'reaction', ...over });
+
+  it('the pace of «Поймай момент» is a condition: another speed, the same key; the screen names the speed', () => {
+    const [slow, fast] = [0, 1].map((rdoCount) => planBlock(seg('rdo'), 4, 0, { ...ctx, rdoCount }));
+    if (slow?.kind !== 'reaction' || fast === undefined) throw new Error('two reaction plans');
+    expect(plainInstruction(slow, 'keyboard').text).not.toBe(plainInstruction(fast, 'keyboard').text);
+    expect(ruleKey(slow, 'keyboard')).toBe(ruleKey(fast, 'keyboard'));
+    // The module's own text and the keys: no speed note.
+    expect(ruleKey(slow, 'keyboard')).toBe(`${rdo.instruction('keyboard', slow.params as RdoParams, false)}\nПробел`);
+  });
+
+  it('an overload part is a condition: a ПЗМР mix at level 20 has one key; the screen leaves out the sound sentence', () => {
+    const mix = seg('pzmr', { overload: 'mix' });
+    const [normal, overload] = [0, 1].map((i) => planBlock(mix, 20, i, ctx));
+    if (normal === undefined || overload === undefined) throw new Error('two plans');
+    expect(plainInstruction(normal, 'keyboard').text).toContain('надень наушники');
+    expect(plainInstruction(overload, 'keyboard').text).not.toContain('надень наушники');
+    expect(ruleKey(overload, 'keyboard')).toBe(ruleKey(normal, 'keyboard'));
+  });
+
+  it('keys, colours, the task and the mode are the rule: each changes the key', () => {
+    // СЗМР: a third colour at level 8; the same level on the arrows.
+    const szmr0 = planBlock(seg('szmr'), 0, 0, ctx);
+    expect(ruleKey(planBlock(seg('szmr'), 8, 0, ctx), 'keyboard')).not.toBe(ruleKey(szmr0, 'keyboard'));
+    expect(ruleKey(planBlock(seg('szmr'), 0, 0, { ...ctx, layout: 'pult' }), 'pult')).not.toBe(ruleKey(szmr0, 'keyboard'));
+    expect(ruleKey(szmr0, 'keyboard').endsWith('\nF, J')).toBe(true);
+    // An overload part of a mix that plays 4 colours on 4 keys (СЗМР at level 10).
+    const mix = seg('szmr', { overload: 'mix' });
+    expect(ruleKey(planBlock(mix, 10, 1, ctx), 'keyboard')).not.toBe(ruleKey(planBlock(mix, 10, 0, ctx), 'keyboard'));
+    // The tasks of «Красно-чёрная таблица», the modes of memory.
+    const gorbov = seg('gorbov', { budgetMs: 0, runs: 3 });
+    expect(new Set([0, 1, 2].map((i) => ruleKey(planBlock(gorbov, 0, i, ctx), 'keyboard'))).size).toBe(3);
+    const memory = seg('memory');
+    expect(ruleKey(planBlock(memory, 0, 1, ctx), 'keyboard')).not.toBe(ruleKey(planBlock(memory, 0, 0, ctx), 'keyboard'));
+    const table = planBlock(seg('schulte'), 0, 0, ctx);
+    expect(ruleKey(table, 'keyboard')).toBe(`${plainInstruction(table, 'keyboard').text}\nМышь`);
+  });
+});
+
+describe('planBlock: the memory cycle goes on from ctx.memoryFrom (U-R27)', () => {
+  const ctx: PlanContext = { layout: 'keyboard', scale: 1, diagnostic: false, ...PLAIN };
+  const modes = (segment: Segment, c: PlanContext, n: number): string[] =>
+    Array.from({ length: n }, (_, i) => {
+      const plan = planBlock(segment, 0, i, c);
+      return plan.kind === 'memory' ? plan.mode : plan.kind;
+    });
+  const memory: Segment = { module: 'memory', budgetMs: 300_000, purpose: 'free' };
+
+  it('from the given mode on, in order; digits without one', () => {
+    expect(modes(memory, { ...ctx, memoryFrom: 'card3x3' }, 4)).toEqual(['card3x3', 'letters', 'digits', 'positions']);
+    expect(modes(memory, ctx, 4)).toEqual(['digits', 'positions', 'card3x3', 'letters']);
+  });
+
+  it('a mix advances every two parts from it; a diagnostic plays its span protocol on digits whatever it says', () => {
+    expect(modes({ ...memory, overload: 'mix' }, { ...ctx, memoryFrom: 'letters' }, 4)).toEqual(['letters', 'letters', 'digits', 'digits']);
+    const span = planBlock({ module: 'memory', budgetMs: 0, purpose: 'diagnostic' }, 0, 0, { ...ctx, diagnostic: true, memoryFrom: 'card3x3' });
+    expect(span).toMatchObject({ kind: 'memory', protocol: 'span', mode: 'digits' });
   });
 });

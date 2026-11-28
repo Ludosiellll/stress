@@ -402,8 +402,14 @@ describe('SessionController — flow', () => {
   it('free session ends with done, no wellbeing', async () => {
     const h = await begin(planFree('rdo', 3));
     const seen = await drive(h, { blockMs: 100_000 });
-    // Each РДО part names its own speed, so each comes with its instruction instead of the rest (T-R61, §8.4).
-    expect(seen).toEqual([...Array.from({ length: 8 }, () => ['instruction:rdo', 'reaction_block:rdo']).flat(), 'summary', 'done']);
+    // Each part of «Поймай момент» plays another speed, a condition, not a rule (§8.4, U-R26): one rule, then 7 rests.
+    expect(seen).toEqual([
+      'instruction:rdo',
+      'reaction_block:rdo',
+      ...Array.from({ length: 7 }, (_, i) => [`rest:${String(i + 2)}/8`, 'reaction_block:rdo']).flat(),
+      'summary',
+      'done',
+    ]);
     expect((await h.repo.listSessions())[0]?.endedAt).not.toBeNull();
     expect(await h.repo.listWellbeing()).toEqual([]);
   });
@@ -2086,23 +2092,22 @@ describe('SessionController — the РДО speed cycle (T-R61)', () => {
     expect(await periods(repo)).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map(rdoCyclePeriod));
   });
 
-  it('each instruction names its block\'s speed, so a new speed brings the instruction back', async () => {
+  it('the rule on screen names the speed of its part; a new speed brings the rest, not the rule (§8.4, U-R26)', async () => {
     const h = await begin(planFree('rdo', 1));
     expect(expectStep(h.c, 'instruction').view.rule.endsWith(` ${rdoSpeedNote(rdoCyclePeriod(0))}`)).toBe(true);
     await playReaction(h);
-    // The speed is in the rule: a new speed is a new rule, so the instruction instead of the rest (§8.4).
-    expect(expectStep(h.c, 'instruction').view).toMatchObject({ partLabel: 'Часть 2 из 8' });
-    expect(expectStep(h.c, 'instruction').view.rule.endsWith(` ${rdoSpeedNote(rdoCyclePeriod(1))}`)).toBe(true);
+    expect(expectStep(h.c, 'rest')).toMatchObject({ part: 2, of: 8 });
+    await h.c.continueAfterRest();
+    expect(speedOf(expectStep(h.c, 'reaction_block'))).toBe(rdoCyclePeriod(1));
   });
 
   it('a block counted as 0 after Esc leaves the cycle where it was: the next block plays its speed again', async () => {
     const h = await begin(planFree('rdo', 1));
     await playReaction(h);
     await afterPart(h);
-    h.c.ackInstruction();
     expect(speedOf(expectStep(h.c, 'reaction_block'))).toBe(rdoCyclePeriod(1));
     expect(await h.c.discardBlock('user', 0.5)).toMatchObject({ kind: 'counted' });
-    // The same speed: the same rule, so the rest, then the part at that speed.
+    // The rest, then the part at the same speed.
     expect(expectStep(h.c, 'rest')).toMatchObject({ part: 3, of: 8 });
     await h.c.continueAfterRest();
     expect(speedOf(expectStep(h.c, 'reaction_block'))).toBe(rdoCyclePeriod(1));
@@ -2650,6 +2655,25 @@ describe('SessionController — overload', () => {
     expect(partView(h).flags).toEqual(['overload']);
   });
 
+  it('an overload part with the same rule brings the rest: a ПЗМР mix at level 20 (§8.4, U-R26)', async () => {
+    // L_saved 21 a day ago: the segment starts at 20 (band 5, with its sound); its overload parts play band 6 and drop the
+    // headphones sentence from the shown rule. Answers at 130 ms stay inside the window of these levels.
+    const h = await begin(training(overloadSegment('pzmr', 'mix')), { repo: await trainedRepo('pzmr', 21) });
+    expect(expectStep(h.c, 'instruction').view.rule).toContain('надень наушники');
+    const fast: Respond = (spec, idx) => {
+      const r = perfectPlayer(spec, idx);
+      return r === null ? null : { ...r, rtMs: 130 };
+    };
+    const between: string[] = [];
+    const flags: string[][] = [];
+    for (let part = 1; part <= 4; part++) {
+      if (part > 1) between.push(label(h.c.step));
+      flags.push((await playReaction(h, fast)).view.flags);
+    }
+    expect(flags).toEqual([[], ['overload'], [], ['overload']]);
+    expect(between).toEqual(['rest:2/9', 'rest:3/9', 'rest:4/9']);
+  });
+
   it('the instruction of an overload part has the badge «Усиленное»', async () => {
     const repo = await trainedRepo('szmr', 10);
     const h = await begin(training(overloadSegment('szmr', 'mix')), { repo });
@@ -3151,6 +3175,16 @@ describe('SessionController — memory', () => {
     return expectStep(h.c, 'memory_block');
   }
 
+  /**
+   * A card, then positions, in the calibrated history: no lesson in the way, and the next memory segment starts at the
+   * card (U-R27).
+   */
+  async function cardNext(repo: MemoryRepository): Promise<void> {
+    const hoursBefore = (n: number): string => new Date(new Date(T0).getTime() - n * 3_600_000).toISOString();
+    await repo.addBlock(block('card', 'calibrated', hoursBefore(2), { module: 'memory', paramsJson: '{"mode":"card3x3"}' }), [], []);
+    await repo.addBlock(block('positions', 'calibrated', hoursBefore(1), { module: 'memory', paramsJson: '{"mode":"positions"}' }), [], []);
+  }
+
   it('memory block in free training raises the level for a perfect player', async () => {
     const h = await begin(planFree('memory', 3));
     expect(expectStep(h.c, 'instruction').view).toMatchObject({
@@ -3237,6 +3271,59 @@ describe('SessionController — memory', () => {
     expect(modes).toEqual(['digits', 'positions', 'card3x3', 'letters']);
   });
 
+  it('the mode cycle goes on across sessions: the daily card trains every mode in turn (U-R27)', async () => {
+    // The short exercise of the card: 3 minutes of memory, 2 parts (§6.3, §6.4).
+    const card = (seed: number): SessionPlan => ({ kind: 'training', seed, phase: 'base', segments: [{ module: 'memory', budgetMs: 3 * MIN, purpose: 'attention' }] });
+    const repo = new MemoryRepository();
+    const clock = new Clock();
+    const modes: string[][] = [];
+    for (let day = 0; day < 3; day++) {
+      const h = await begin(card(day + 1), { repo, clock });
+      const played: string[] = [];
+      for (let part = 0; part < 2; part++) {
+        if (h.c.step.kind === 'lesson') h.c.ackLesson();
+        const b = memoryBlock(h);
+        played.push(b.mode);
+        await h.c.submitMemory(perfectMemoryAnswers(b.trials));
+        await afterPart(h);
+      }
+      modes.push(played);
+      expect(await drive(h)).toEqual(['wellbeing', 'done']);
+      clock.advance(DAY);
+    }
+    // The first session ends on positions, so the next starts at the card (with its lesson); after letters it wraps.
+    expect(modes).toEqual([
+      ['digits', 'positions'],
+      ['card3x3', 'letters'],
+      ['digits', 'positions'],
+    ]);
+  });
+
+  it('the first memory part follows the last mode of the training and free history; a diagnostic is no part of the cycle (U-R27)', async () => {
+    const yesterday = new Date(new Date(T0).getTime() - DAY).toISOString();
+    const hourAfter = (iso: string, n: number): string => new Date(new Date(iso).getTime() + n * 3_600_000).toISOString();
+    const repo = new MemoryRepository();
+    await repo.createSession(session('t', yesterday, { endedAt: yesterday }));
+    await repo.addBlock(block('t0', 't', yesterday, { module: 'memory', paramsJson: '{"mode":"card3x3"}' }), [], []);
+    await repo.addBlock(block('t1', 't', hourAfter(yesterday, 1), { module: 'memory', paramsJson: '{"mode":"positions"}' }), [], []);
+    // A diagnostic after it plays the span protocol on digits: it does not move the cycle.
+    await repo.createSession(session('d', hourAfter(yesterday, 2), { kind: 'diagnostic', endedAt: hourAfter(yesterday, 3) }));
+    await repo.addBlock(block('d0', 'd', hourAfter(yesterday, 2), { module: 'memory', summaryJson: '{"protocol":"span","mode":"digits"}' }), [], []);
+    const h = await begin(planFree('memory', 5), { repo });
+    // After positions the card (no lesson: a card was played), then on in order: letters, digits, positions.
+    const modes: string[] = [];
+    for (let part = 0; part < 4; part++) {
+      const b = memoryBlock(h);
+      modes.push(b.mode);
+      await h.c.submitMemory(perfectMemoryAnswers(b.trials));
+      await afterPart(h);
+    }
+    expect(modes).toEqual(['card3x3', 'letters', 'digits', 'positions']);
+    // The diagnostic keeps its fixed span protocol on digits, whatever the training history says.
+    const d = await begin({ ...planDiagnostic(1), segments: [planDiagnostic(1).segments[9] as Segment] }, { repo });
+    expect(memoryBlock(d)).toMatchObject({ protocol: 'span', mode: 'digits' });
+  });
+
   it('the strategy lesson comes once, before the first 3×3 card', async () => {
     // 7 parts: two cycles of the modes.
     const h = await begin({ kind: 'free', seed: 5, segments: [segment('memory', 7 * 75_000)] });
@@ -3288,9 +3375,10 @@ describe('SessionController — memory', () => {
     await played.addBlock(block('b0', 's0', yesterday, { module: 'memory', paramsJson, flags: ['discarded'], summaryJson: '{}' }), [], []);
     const unread = new MemoryRepository();
     vi.spyOn(unread, 'listBlocks').mockRejectedValueOnce(new Error('disk I/O error'));
-    for (const repo of [played, unread]) {
+    // After a card the cycle goes on with letters, digits, positions (U-R27); without the history it starts at digits.
+    for (const [repo, before] of [[played, 3], [unread, 2]] as const) {
       const h = await begin(planFree('memory', 5), { repo });
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < before; i++) {
         await h.c.submitMemory(perfectMemoryAnswers(memoryBlock(h).trials));
         await afterPart(h);
       }
@@ -3301,8 +3389,7 @@ describe('SessionController — memory', () => {
   it('a 3×3 card with sound carries CARD_AUDIO and says so (F13)', async () => {
     // L_saved 22 today: the segment starts at 21, where the card plays 9 digits for 5 s with sound.
     const repo = await calibratedRepo(stateWith('memory', { lSaved: 22, lastTrainedAt: T0, lifetimeBlocks: 10 }));
-    // A card in the history: no lesson in the way.
-    await repo.addBlock(block('card', 'calibrated', T0, { module: 'memory', paramsJson: '{"mode":"card3x3"}' }), [], []);
+    await cardNext(repo);
     const h = await begin(planFree('memory', 5), { repo });
     const audios: unknown[] = [];
     for (let i = 0; i < 3; i++) {
@@ -3322,28 +3409,32 @@ describe('SessionController — memory', () => {
       }
       await afterPart(h);
     }
-    expect(audios).toEqual([null, null, CARD_AUDIO]);
+    // The card, then letters and digits: the cycle goes on (U-R27).
+    expect(audios).toEqual([CARD_AUDIO, null, null]);
   });
 
   it('a card whose sound never started stores sound: false and says the sound did not play (T-R67)', async () => {
     const repo = await calibratedRepo(stateWith('memory', { lSaved: 22, lastTrainedAt: T0, lifetimeBlocks: 10 }));
-    await repo.addBlock(block('card', 'calibrated', T0, { module: 'memory', paramsJson: '{"mode":"card3x3"}' }), [], []);
+    await cardNext(repo);
     const h = await begin(planFree('memory', 5), { repo });
     const lines: string[][] = [];
+    const rows: BlockRow[] = [];
     for (let i = 0; i < 3; i++) {
       const b = memoryBlock(h);
       const given = (t: (typeof b.trials)[number]) => t.items.map((x, k) => (k < Math.round(0.8 * t.items.length) ? x : ''));
       if (b.mode === 'card3x3') await h.c.submitMemory(b.trials.map((t) => ({ given: given(t), timeMs: 3000 })), false);
       else await h.c.submitMemory(b.trials.map((t) => ({ given: given(t), timeMs: 3000 })));
       lines.push(partView(h).lines);
+      rows.push(...(await h.repo.listBlocks()).filter((r) => r.sessionId === h.c.sessionId).slice(-1));
       await afterPart(h);
     }
-    const card = lines[2] ?? [];
+    // The card is the first part (U-R27).
+    const card = lines[0] ?? [];
     expect(card[0]).toMatch(/ · длина 9 \(карточка 3×3, 5 с\)$/);
     expect(card.at(-1)).toBe(AUDIO_NOT_PLAYED);
     // The blocks without sound have no such line.
-    expect(lines.slice(0, 2).flat()).not.toContain(AUDIO_NOT_PLAYED);
-    const row = (await h.repo.listBlocks()).filter((r) => r.sessionId === h.c.sessionId).at(-1);
+    expect(lines.slice(1).flat()).not.toContain(AUDIO_NOT_PLAYED);
+    const [row] = rows;
     expect(JSON.parse(row?.summaryJson ?? '')).toMatchObject({ mode: 'card3x3', exposureMs: 5000, sound: false });
     // The parameters keep what was planned: a card with sound.
     expect(JSON.parse(row?.paramsJson ?? '')).toMatchObject({ mode: 'card3x3', sound: true });

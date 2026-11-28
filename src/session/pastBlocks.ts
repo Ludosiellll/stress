@@ -5,7 +5,7 @@ import { isCountedSession, storedBand } from '../engine/derive';
 import type { TestFormatId } from '../engine/planner';
 import type { BlockFlag, LayoutId, ReactionModuleId, SessionKind } from '../engine/types';
 import { FLOOR_HITS } from '../engine/windowFloor';
-import type { StoredMemoryMode } from '../modules/memory/params';
+import { isMemoryMode, type MemoryMode, type StoredMemoryMode } from '../modules/memory/params';
 import { bandIndex } from '../modules/reaction/common';
 import { pzmr } from '../modules/reaction/pzmr';
 import { memoryModeOf, parseObject } from './blockHistory';
@@ -253,4 +253,20 @@ export function cleanHitsByBand(past: PastBlocks, module: ReactionModuleId): Map
  */
 export function hasPlayedMode(past: PastBlocks, mode: StoredMemoryMode): boolean {
   return past.blocks.some((row) => row.module === 'memory' && memoryModeOf(row) === mode);
+}
+
+/**
+ * The memory mode played last in a training or free session (U-R27), from the latest memory block back: a block counted
+ * as 0 after Esc played its mode too; a diagnostic is not a counted session; the card of 0.2.0 is no mode of the cycle
+ * (Р27). null: none. The next memory segment starts at the mode after it (nextMemoryMode).
+ */
+export function lastMemoryMode(past: PastBlocks): MemoryMode | null {
+  for (let i = past.blocks.length - 1; i >= 0; i--) {
+    const row = past.blocks[i] as BlockRow;
+    if (row.module !== 'memory') continue;
+    const kind = past.kinds.get(row.sessionId);
+    const mode = memoryModeOf(row);
+    if (kind !== undefined && isCountedSession(kind) && mode !== null && isMemoryMode(mode)) return mode;
+  }
+  return null;
 }
