@@ -77,11 +77,14 @@ fn backup_plugin<R: Runtime>() -> TauriPlugin<R> {
 }
 
 /// Label of the window from tauri.conf.json (the default label of the first window).
+#[cfg(desktop)]
 const MAIN_WINDOW: &str = "main";
 
 /// A second launch brings the running window forward instead of opening another app on the same
 /// database (M7). Registered first: in the second process the plugin exits during its setup, before
-/// the backup plugin or plugin-sql run.
+/// the backup plugin or plugin-sql run. Desktop only: the plugin does not support Android, where the
+/// system itself keeps one instance of the app's activity.
+#[cfg(desktop)]
 fn focus_existing_window<R: Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
@@ -90,12 +93,18 @@ fn focus_existing_window<R: Runtime>(app: &tauri::AppHandle<R>) {
     }
 }
 
+/// The app on the desktop (`main.rs`) and on Android (the entry point the generated Android project
+/// loads from the `cdylib`). On Android the database, its backups and the backup's `last_version`
+/// live in the app's private folder: `app_config_dir()` resolves there (tauri 2.12 PathPlugin.kt
+/// `getConfigDir`: `activity.dataDir`), which needs no permission.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            focus_existing_window(app);
-        }))
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        focus_existing_window(app);
+    }));
+    builder
         .plugin(backup_plugin())
         .plugin(
             tauri_plugin_sql::Builder::default()

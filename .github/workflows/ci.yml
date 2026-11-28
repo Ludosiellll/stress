@@ -59,3 +59,31 @@ jobs:
             src-tauri/target/release/bundle/**/*.msi
             src-tauri/target/release/bundle/**/*.exe
           if-no-files-found: error
+
+  # The Android app from the same code, unsigned (no key in CI): a broken Android build shows on every push.
+  build-android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      # The SDK platform, build-tools, NDK and Rust targets of docs/ANDROID_BUILD.md; exports ANDROID_HOME and NDK_HOME.
+      - run: bash scripts/android-setup.sh
+      - run: npm ci
+      - run: npx tauri android build --apk --target aarch64 --target armv7 --ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StressTrainer-android-unsigned
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

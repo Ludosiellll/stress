@@ -5,4 +5,11 @@ test-results
 playwright-report
 coverage
 .superpowers/
-src-tauri/gen
+# Schemas are rewritten by every build; the Android project in src-tauri/gen/android is kept.
+src-tauri/gen/schemas
+# Signing material and packages never belong here (the key is kept outside the repository).
+*.jks
+*.keystore
+keystore.properties
+*.apk
+*.aab
