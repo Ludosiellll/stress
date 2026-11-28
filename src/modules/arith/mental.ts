@@ -265,15 +265,20 @@ const SHIFTS: readonly { b: Rational; zeros: string | null }[] = [
 const STAGE7_FACTORS: readonly number[] = [2, 3, 4, 5, 6, 8, 12, 20, 40, 80];
 const SIGN: Noun = UNITS.sign;
 
-/** «67 × 8 = 60 × 8 + 7 × 8 = 480 + 56 = 536.» — the tens of a, then its units. */
-function byTensOfA(a: number, b: number): string {
-  const tens = a - (a % 10);
-  return `${show(a)} × ${show(b)} = ${show(tens)} × ${show(b)} + ${show(a % 10)} × ${show(b)} = ${show(tens * b)} + ${show((a % 10) * b)} = ${show(a * b)}.`;
+/**
+ * «67 × 8 = 60 × 8 + 7 × 8 = 480 + 56 = 536.» — the round part of a, then the rest: its tens and units, or for a
+ * three-digit a its hundreds and the rest («454 × 3 = 400 × 3 + 54 × 3 = 1200 + 162 = 1362.»).
+ */
+function byPartsOfA(a: number, b: number): string {
+  const round = a >= 100 ? a - (a % 100) : a - (a % 10);
+  const rest = a - round;
+  return `${show(a)} × ${show(b)} = ${show(round)} × ${show(b)} + ${show(rest)} × ${show(b)} = ${show(round * b)} + ${show(rest * b)} = ${show(a * b)}.`;
 }
 
-/** Stage 0: «4 × 3 = 4 + 4 + 4 = 12.» */
+/** Stage 0: the shorter sum, the larger factor as many times as the smaller says. «2 × 5 = 5 + 5 = 10.» */
 function repeatedSum(a: number, b: number): string {
-  return `${show(a)} × ${show(b)} = ${Array.from({ length: b }, () => show(a)).join(' + ')} = ${show(a * b)}.`;
+  const [larger, times] = [Math.max(a, b), Math.min(a, b)];
+  return `${show(a)} × ${show(b)} = ${Array.from({ length: times }, () => show(larger)).join(' + ')} = ${show(a * b)}.`;
 }
 
 /** Stage 1: the larger factor split as 5 and the rest. «7 × 8 = 7 × 5 + 7 × 3 = 35 + 21 = 56.» */
@@ -290,12 +295,12 @@ function shiftStep(a: number, b: Rational, zeros: string | null): string {
   return `Умножить на ${show(b)} — то же, что разделить на ${show(b.d)}: ${show(a)} : ${show(b.d)} = ${product}.`;
 }
 
-/** Stage 5: the trick of × 25, × 50, × 15; × 12 and × 11 go by tens. */
+/** Stage 5: the trick of × 25, × 50, × 15; × 12 and × 11 go by parts. */
 function trickStep(a: number, b: number): string {
   if (b === 25) return `${show(a)} × 25 = ${show(a)} × 100 : 4 = ${show(a * 25)}.`;
   if (b === 50) return `${show(a)} × 50 = ${show(a)} × 100 : 2 = ${show(a * 50)}.`;
   if (b === 15) return `${show(a)} × 10 + половина от этого = ${show(a * 15)}.`;
-  return byTensOfA(a, b);
+  return byPartsOfA(a, b);
 }
 
 /** An integer a × b of stages 0, 1, 3–6, 8, or null for a candidate that breaks the stage's conditions. */
@@ -354,7 +359,7 @@ function mulBuild(rng: Rng, targetD: number): TaskDraft | null {
   const pair = mulIntegers(row.stage, rng);
   if (pair === null) return null;
   const [a, b] = pair;
-  const step = row.stage === 0 ? repeatedSum(a, b) : row.stage === 1 ? byFive(a, b) : row.stage === 5 ? trickStep(a, b) : byTensOfA(a, b);
+  const step = row.stage === 0 ? repeatedSum(a, b) : row.stage === 1 ? byFive(a, b) : row.stage === 5 ? trickStep(a, b) : byPartsOfA(a, b);
   return draftOf(row, { difficulty: row.d, lines: [`${show(a)} × ${show(b)}`], text: '', answer: numberAnswer(rat(a * b)), steps: [step], params: { kind: 'mul', a, b } });
 }
 
@@ -480,19 +485,25 @@ interface ChainStep {
 }
 
 interface ChainRow extends Row {
+  /** The nominal D of the stage, without the trap; `d` is the D the stage is selected by. */
+  base: number;
   steps: number;
   /** How many steps are × or :, from–to. */
   muldiv: readonly [number, number];
 }
 
+/**
+ * L-R27: on stages 1–3 the trap is a drawn variant, and a stage is selected by the D of the trap (as m_addsub stage 5
+ * by its middle D), so that both variants sit inside the window over the stage's whole band.
+ */
 const CHAIN_ROWS: readonly ChainRow[] = [
-  { stage: 0, d: 850, t: 12, steps: 2, muldiv: [0, 0] },
-  { stage: 1, d: 950, t: 15, steps: 3, muldiv: [1, 1] },
-  { stage: 2, d: 1050, t: 20, steps: 4, muldiv: [1, 2] },
-  { stage: 3, d: 1150, t: 25, steps: 5, muldiv: [2, 3] },
+  { stage: 0, d: 850, base: 850, t: 12, steps: 2, muldiv: [0, 0] },
+  { stage: 1, d: 1010, base: 950, t: 15, steps: 3, muldiv: [1, 1] },
+  { stage: 2, d: 1110, base: 1050, t: 20, steps: 4, muldiv: [1, 2] },
+  { stage: 3, d: 1210, base: 1150, t: 25, steps: 5, muldiv: [2, 3] },
 ];
 const CHAIN_MAX = 100;
-/** +60 when the school order of operations would give another number. */
+/** +60 when the school order of operations would give another number: the trap. */
 const ORDER_BONUS = 60;
 const CHAIN_TEXT = 'Считай по порядку, слева направо.';
 const INVERSE: Readonly<Record<ChainOp, ChainOp>> = { '+': '−', '−': '+', '×': ':', ':': '×' };
@@ -536,9 +547,28 @@ function schoolValue(first: number, steps: readonly ChainStep[]): Rational {
   return terms.reduce((sum, t) => (t.minus ? ratSub(sum, t.value) : ratAdd(sum, t.value)), rat(0));
 }
 
+/** The sets of `size` places among 0…n − 1. */
+function subsets(n: number, size: number): number[][] {
+  if (size === 0) return [[]];
+  if (n < size) return [];
+  return [...subsets(n - 1, size), ...subsets(n - 1, size - 1).map((s) => [...s, n - 1])];
+}
+
+/**
+ * The places of × and : (L-R27). Without the trap (½) they lead the chain, before the first + or −, so that both
+ * orders give one number; with it at least one of them stands after a + or −.
+ */
+function muldivPlaces(rng: Rng, row: ChainRow): { places: ReadonlySet<number>; trap: boolean } {
+  const count = rng.int(row.muldiv[0], row.muldiv[1]);
+  if (count === 0) return { places: new Set(), trap: false };
+  const trap = rng.int(0, 1) === 1;
+  if (!trap) return { places: new Set(ints(0, count - 1)), trap };
+  return { places: new Set(rng.pick(subsets(row.steps, count).filter((s) => s.some((place) => place >= count)))), trap };
+}
+
 function chainBuild(rng: Rng, targetD: number): TaskDraft | null {
   const row = pickStage(CHAIN_ROWS, targetD, rng);
-  const muldiv = new Set(rng.shuffle(Array.from({ length: row.steps }, (_, i) => i)).slice(0, rng.int(row.muldiv[0], row.muldiv[1])));
+  const { places: muldiv, trap } = muldivPlaces(rng, row);
   const first = rng.int(2, 60);
   const steps: ChainStep[] = [];
   const shown: string[] = [];
@@ -552,9 +582,11 @@ function chainBuild(rng: Rng, targetD: number): TaskDraft | null {
     steps.push(s);
     v = next;
   }
+  // A trap whose numbers give the same value both ways («3 + 2 × 6 − 8 : 2» is 11 either way) is not one.
+  if (trap === ratEq(schoolValue(first, steps), rat(v))) return null;
   const answer = numberAnswer(rat(v));
   return draftOf(row, {
-    difficulty: row.d + (ratEq(schoolValue(first, steps), rat(v)) ? 0 : ORDER_BONUS),
+    difficulty: row.base + (trap ? ORDER_BONUS : 0),
     lines: [[show(first), ...steps.map((s) => `${s.op} ${show(s.x)}`)].join(' ')],
     text: CHAIN_TEXT,
     answer,

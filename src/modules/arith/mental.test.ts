@@ -190,7 +190,8 @@ const ADDSUB: PatternChecks = {
   mustSee: {
     'two or more carries or borrows (+40)': (item) => [970, 1050, 1260].includes(item.difficulty),
     'fewer carries at a stage with the surcharge': (item) => [930, 1010, 1220].includes(item.difficulty),
-    'a complement from 100 and from 1000': (item) => item.params['a'] === 100,
+    'a complement from 100': (item) => item.params['a'] === 100,
+    'a complement from 1000': (item) => item.params['a'] === 1000,
     'a decimal difference': (item) => item.params['stage'] === 6 && item.params['kind'] === 'sub',
   },
 };
@@ -387,6 +388,8 @@ function schoolOrder(a: number, steps: readonly Step[]): Frac {
 
 const INVERSE: Readonly<Record<ChainOp, ChainOp>> = { '+': '−', '−': '+', '×': ':', ':': '×' };
 const CHAIN_D = [850, 950, 1050, 1150];
+/** L-R27: the D a stage is selected by, that of its trap. */
+const CHAIN_PICK = [850, 1010, 1110, 1210];
 const CHAIN_T = [12, 15, 20, 25];
 const CHAIN_STEPS = [2, 3, 4, 5];
 const CHAIN_MULDIV: readonly (readonly [number, number])[] = [
@@ -402,9 +405,8 @@ function chainOf(p: Params): { a: number; steps: Step[] } {
 }
 
 const CHAIN: PatternChecks = {
-  // At the nominal D a chain that breaks the school order (D + 60) is outside the window [t − 150; t + 50]: every
-  // chain there starts with × or :. Each stage is listed once more 50 above, where both kinds come up.
-  stages: CHAIN_D.flatMap((target, stage) => (stage === 0 ? [{ stage, target }] : [{ stage, target }, { stage, target: target + 50 }])),
+  // L-R27: each stage at the D it is selected by, its trap's; there both variants are inside the window.
+  stages: CHAIN_PICK.map((target, stage) => ({ stage, target })),
   reference: {
     chain: (p) => {
       const { a, steps } = chainOf(p);
@@ -434,6 +436,10 @@ const CHAIN: PatternChecks = {
       need(fInt(v) && v.n >= 0n && v.n <= 100n, () => `step ${String(i + 1)} gives ${String(v.n)}/${String(v.d)}`);
     });
     need(v.n > 0n, () => 'the answer is not positive');
+    // L-R27: the × and : lead the chain (no trap) exactly when both orders give one number.
+    const places = steps.flatMap((s, i) => (s.op === '×' || s.op === ':' ? [i] : []));
+    const leading = places.every((place, i) => place === i);
+    need(leading === fEq(v, schoolOrder(a, steps)), () => (leading ? 'the × and : lead, yet the orders differ' : 'a trap whose orders agree'));
     plainAnswer(item);
     expression(item, [String(a), ...steps.map((s) => `${s.op} ${String(s.x)}`)].join(' '), CHAIN_TEXT);
   },
@@ -444,8 +450,12 @@ const CHAIN: PatternChecks = {
   },
   limitMs: (p) => row(CHAIN_T, num(p, 'stage')) * SECOND,
   mustSee: {
-    'the school order gives another number (+60)': (item) => item.difficulty === row(CHAIN_D, num(item.params, 'stage')) + 60,
-    'the school order agrees at a stage with × or :': (item) => num(item.params, 'stage') > 0 && item.difficulty === row(CHAIN_D, num(item.params, 'stage')),
+    ...Object.fromEntries(
+      [1, 2, 3].flatMap((stage) => [
+        [`stage ${String(stage)}: the trap (+60)`, (item: TaskItem) => item.params['stage'] === stage && item.difficulty === row(CHAIN_D, stage) + 60],
+        [`stage ${String(stage)}: no trap`, (item: TaskItem) => item.params['stage'] === stage && item.difficulty === row(CHAIN_D, stage)],
+      ]),
+    ) as Record<string, (item: TaskItem) => boolean>,
     'three of × and : at stage 3': (item) => (str(item.params, 'ops').match(/[×:]/g) ?? []).length === 3,
   },
 };
@@ -741,6 +751,7 @@ const PINS: readonly Pin[] = [
   pin('m_addsub', 2, 1220, 7, 1220, 20, '', ['4477 − 4087'], '390', ['4477 − 4087: 4477 − 4080 = 397, 397 − 7 = 390.', 'Ответ: 390.']),
 
   pin('m_mul', 1, 720, 0, 720, 6, '', ['3 × 2'], '6', ['3 × 2 = 3 + 3 = 6.', 'Ответ: 6.']),
+  pin('m_mul', 5, 720, 0, 720, 6, '', ['2 × 5'], '10', ['2 × 5 = 5 + 5 = 10.', 'Ответ: 10.']),
   pin('m_mul', 1, 800, 1, 800, 6, '', ['8 × 4'], '32', ['8 × 4 = 5 × 4 + 3 × 4 = 20 + 12 = 32.', 'Ответ: 32.']),
   pin('m_mul', 4, 800, 1, 800, 6, '', ['6 × 7'], '42', ['6 × 7 = 6 × 5 + 6 × 2 = 30 + 12 = 42.', 'Ответ: 42.']),
   pin('m_mul', 12, 850, 2, 850, 8, '', ['392 × 1000'], '392⍽000', ['Умножить на 1000 — значит приписать три нуля: 392 × 1000 = 392⍽000.', 'Ответ: 392⍽000.']),
@@ -751,7 +762,8 @@ const PINS: readonly Pin[] = [
   pin('m_mul', 1, 1060, 5, 1060, 15, '', ['12 × 50'], '600', ['12 × 50 = 12 × 100 : 2 = 600.', 'Ответ: 600.']),
   pin('m_mul', 4, 1060, 5, 1060, 15, '', ['64 × 15'], '960', ['64 × 10 + половина от этого = 960.', 'Ответ: 960.']),
   pin('m_mul', 2, 1060, 5, 1060, 15, '', ['42 × 11'], '462', ['42 × 11 = 40 × 11 + 2 × 11 = 440 + 22 = 462.', 'Ответ: 462.']),
-  pin('m_mul', 1, 1100, 6, 1100, 15, '', ['454 × 3'], '1362', ['454 × 3 = 450 × 3 + 4 × 3 = 1350 + 12 = 1362.', 'Ответ: 1362.']),
+  pin('m_mul', 1, 1100, 6, 1100, 15, '', ['454 × 3'], '1362', ['454 × 3 = 400 × 3 + 54 × 3 = 1200 + 162 = 1362.', 'Ответ: 1362.']),
+  pin('m_mul', 8, 1100, 6, 1100, 15, '', ['909 × 5'], '4545', ['909 × 5 = 900 × 5 + 9 × 5 = 4500 + 45 = 4545.', 'Ответ: 4545.']),
   pin('m_mul', 2, 1150, 7, 1150, 15, '', ['0,393 × 5'], '1,965', ['Умножь как целые: 393 × 5 = 1965. Отдели 3 знака запятой: 1,965.', 'Ответ: 1,965.']),
   pin('m_mul', 1, 1150, 7, 1150, 15, '', ['0,17 × 4'], '0,68', ['Умножь как целые: 17 × 4 = 68. Отдели 2 знака запятой: 0,68.', 'Ответ: 0,68.']),
   pin('m_mul', 1, 1200, 8, 1200, 20, '', ['26 × 12'], '312', ['26 × 12 = 20 × 12 + 6 × 12 = 240 + 72 = 312.', 'Ответ: 312.']),
@@ -770,13 +782,13 @@ const PINS: readonly Pin[] = [
   pin('m_div', 7, 1250, 6, 1250, 20, '', ['0,9 : 0,15'], '6', ['Умножь оба числа на 100: 90 : 15 = 6.', 'Ответ: 6.']),
   pin('m_div', 48, 1250, 6, 1250, 20, '', ['1 : 0,125'], '8', ['Умножь оба числа на 1000: 1000 : 125 = 8.', 'Ответ: 8.']),
 
-  pin('m_chain', 1, 850, 0, 850, 12, CHAIN_TEXT, ['17 − 2 + 32'], '47', ['17 − 2 = 15 → 15 + 32 = 47.', 'Ответ: 47.']),
-  pin('m_chain', 1, 950, 1, 950, 15, CHAIN_TEXT, ['56 : 7 − 4 − 2'], '2', ['56 : 7 = 8 → 8 − 4 = 4 → 4 − 2 = 2.', 'Ответ: 2.']),
-  pin('m_chain', 1, 1000, 1, 1010, 15, CHAIN_TEXT, ['42 + 24 − 52 × 5'], '70', ['42 + 24 = 66 → 66 − 52 = 14 → 14 × 5 = 70.', 'Ответ: 70.']),
-  pin('m_chain', 1, 1050, 2, 1050, 20, CHAIN_TEXT, ['17 × 5 + 9 + 2 − 19'], '77', ['17 × 5 = 85 → 85 + 9 = 94 → 94 + 2 = 96 → 96 − 19 = 77.', 'Ответ: 77.']),
-  pin('m_chain', 1, 1100, 2, 1110, 20, CHAIN_TEXT, ['2 + 31 − 8 : 5 × 8'], '40', ['2 + 31 = 33 → 33 − 8 = 25 → 25 : 5 = 5 → 5 × 8 = 40.', 'Ответ: 40.']),
-  pin('m_chain', 1, 1150, 3, 1150, 25, CHAIN_TEXT, ['13 × 2 × 3 − 37 + 40 + 15'], '96', ['13 × 2 = 26 → 26 × 3 = 78 → 78 − 37 = 41 → 41 + 40 = 81 → 81 + 15 = 96.', 'Ответ: 96.']),
-  pin('m_chain', 1, 1200, 3, 1210, 25, CHAIN_TEXT, ['25 − 21 + 36 : 2 − 11 × 4'], '36', ['25 − 21 = 4 → 4 + 36 = 40 → 40 : 2 = 20 → 20 − 11 = 9 → 9 × 4 = 36.', 'Ответ: 36.']),
+  pin('m_chain', 1, 850, 0, 850, 12, CHAIN_TEXT, ['2 + 42 + 23'], '67', ['2 + 42 = 44 → 44 + 23 = 67.', 'Ответ: 67.']),
+  pin('m_chain', 1, 1010, 1, 950, 15, CHAIN_TEXT, ['17 × 2 + 31 − 14'], '51', ['17 × 2 = 34 → 34 + 31 = 65 → 65 − 14 = 51.', 'Ответ: 51.']),
+  pin('m_chain', 4, 1010, 1, 1010, 15, CHAIN_TEXT, ['2 + 36 − 22 × 6'], '96', ['2 + 36 = 38 → 38 − 22 = 16 → 16 × 6 = 96.', 'Ответ: 96.']),
+  pin('m_chain', 1, 1110, 2, 1050, 20, CHAIN_TEXT, ['17 × 2 + 31 − 14 − 31'], '20', ['17 × 2 = 34 → 34 + 31 = 65 → 65 − 14 = 51 → 51 − 31 = 20.', 'Ответ: 20.']),
+  pin('m_chain', 4, 1110, 2, 1110, 20, CHAIN_TEXT, ['2 + 36 − 22 × 6 : 3'], '32', ['2 + 36 = 38 → 38 − 22 = 16 → 16 × 6 = 96 → 96 : 3 = 32.', 'Ответ: 32.']),
+  pin('m_chain', 1, 1210, 3, 1150, 25, CHAIN_TEXT, ['17 × 2 × 2 − 15 − 32 + 45'], '66', ['17 × 2 = 34 → 34 × 2 = 68 → 68 − 15 = 53 → 53 − 32 = 21 → 21 + 45 = 66.', 'Ответ: 66.']),
+  pin('m_chain', 2, 1210, 3, 1210, 25, CHAIN_TEXT, ['46 : 2 − 17 : 6 + 57 : 2'], '29', ['46 : 2 = 23 → 23 − 17 = 6 → 6 : 6 = 1 → 1 + 57 = 58 → 58 : 2 = 29.', 'Ответ: 29.']),
 
   pin('m_fact', 1, 900, 0, 900, 10, 'Запиши десятичной дробью: 1/5', [], '0,2', ['1/5 = 1 : 5 = 0,2.', 'Ответ: 0,2.']),
   pin('m_fact', 1, 1000, 0, 1000, 10, 'Запиши десятичной дробью: 5/8', [], '0,625', ['5/8 = 5 : 8 = 0,625.', 'Ответ: 0,625.']),
@@ -840,11 +852,21 @@ describe('both branches of every surcharge come up', () => {
     expect(a(1060)).toEqual(new Set([100, 1000]));
   });
 
-  it('m_chain: the school order agrees at the nominal D only, both kinds 50 above', () => {
+  it('m_chain (L-R27): no trap at stage 0; both variants at the D each stage is selected by, and from 960 on', () => {
     expect(dOf(tasksAt('m_chain', 850))).toEqual(new Set([850]));
-    for (const d of [950, 1050, 1150]) {
-      expect(dOf(tasksAt('m_chain', d))).toEqual(new Set([d]));
-      expect(dOf(tasksAt('m_chain', d + 50))).toEqual(new Set([d, d + 60]));
+    for (const [stage, pick] of CHAIN_PICK.entries()) {
+      if (stage > 0) expect(dOf(tasksAt('m_chain', pick))).toEqual(new Set([row(CHAIN_D, stage), row(CHAIN_D, stage) + 60]));
+    }
+    expect(dOf(tasksAt('m_chain', 960))).toEqual(new Set([950, 1010]));
+    expect(dOf(tasksAt('m_chain', 1061))).toEqual(new Set([1050, 1110]));
+  });
+
+  it('m_chain (L-R27): the trap in 35–65 % of 1000 tasks at 1010, 1110 and 1210', () => {
+    for (const [stage, pick] of CHAIN_PICK.entries()) {
+      if (stage === 0) continue;
+      const traps = Array.from({ length: 1000 }, (_, i) => generateTask('m_chain', i + 1, pick)).filter((t) => t.difficulty === row(CHAIN_D, stage) + 60).length;
+      expect(traps, `targetD ${String(pick)}`).toBeGreaterThanOrEqual(350);
+      expect(traps, `targetD ${String(pick)}`).toBeLessThanOrEqual(650);
     }
   });
 });
