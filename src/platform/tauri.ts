@@ -67,9 +67,9 @@ const ignore = (): void => undefined;
  * The system Back button (phone spec §5): `onBackButtonPress` of `@tauri-apps/api/app` (since 2.9.0). While a listener is
  * registered, Android leaves the decision to it; registering is asynchronous, so a call to the returned function before
  * it settled unregisters the listener as soon as it is there. A failed registration leaves the system's own Back (it
- * leaves the app): nothing on the page can do more about it.
+ * leaves the app); `onError` hears why, so the app's log (and the user's error report) shows it (M-R21).
  */
-function onSystemBack(handler: () => void): () => void {
+function onSystemBack(handler: () => void, onError?: (e: unknown) => void): () => void {
   let stopped = false;
   let listener: PluginListener | null = null;
   const drop = (l: PluginListener): void => {
@@ -78,10 +78,15 @@ function onSystemBack(handler: () => void): () => void {
   onBackButtonPress(() => {
     // A press while an unsubscribed listener is still being unregistered is not this handler's any more.
     if (!stopped) handler();
-  }).then((l) => {
-    if (stopped) drop(l);
-    else listener = l;
-  }, ignore);
+  }).then(
+    (l) => {
+      if (stopped) drop(l);
+      else listener = l;
+    },
+    (e: unknown) => {
+      onError?.(e);
+    },
+  );
   return () => {
     stopped = true;
     if (listener !== null) drop(listener);
@@ -107,7 +112,7 @@ export function createTauriPlatform(profile: Profile = 'desktop'): Platform {
     backupStatus,
     backupNow,
     openRepository: async () => new SqliteRepository(createTauriExecutor(await Database.load(DB_URL))),
-    onBack: (handler) => (phone ? onSystemBack(handler) : ignore),
+    onBack: (handler, onError) => (phone ? onSystemBack(handler, onError) : ignore),
     leaveApp: () => (phone ? exit(0) : Promise.resolve()),
   };
 }

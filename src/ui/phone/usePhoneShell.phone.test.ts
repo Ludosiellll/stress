@@ -5,6 +5,7 @@ import { MemoryRepository } from '../../data/memoryRepository';
 import { createAudioOut } from '../../runtime/audio/audioOut';
 import { createFakePlatform, type FakePlatform } from '../../testing/fakePlatform';
 import { AppContext } from '../AppContext';
+import { pressEscape } from './escape';
 import { usePhoneShell } from './usePhoneShell';
 
 /**
@@ -24,14 +25,16 @@ function setVisibility(state: 'hidden' | 'visible'): void {
   document.dispatchEvent(new Event('visibilitychange'));
 }
 
-/** A session window with one screen of `screen` in `phase` (the markup the set screen draws). */
-function showScreen(screen: string, phase?: string): void {
-  document.body.innerHTML = `<main><section class="session"><div data-screen="${screen}"${phase === undefined ? '' : ` data-phase="${phase}"`}></div></section></main>`;
+/**
+ * A session window with one screen of `screen` in `phase` (the markup the set screen draws); `auto` — the feedback of a
+ * right answer, which brings the next task by itself (`data-auto`, M-R21).
+ */
+function showScreen(screen: string, phase?: string, auto = false): void {
+  document.body.innerHTML = `<main><section class="session"><div data-screen="${screen}"${phase === undefined ? '' : ` data-phase="${phase}"`}${auto ? ' data-auto=""' : ''}><h2>Задачи · задание 4 из 8</h2></div></section></main>`;
 }
 
-function render(enabled: boolean, onBack: () => void = vi.fn()) {
-  const wrapper = ({ children }: { children: ReactNode }) =>
-    createElement(AppContext.Provider, { value: { platform, repo: new MemoryRepository(), audio: createAudioOut(null) } }, children);
+function render(enabled: boolean, onBack: () => void = vi.fn(), repo = new MemoryRepository()) {
+  const wrapper = ({ children }: { children: ReactNode }) => createElement(AppContext.Provider, { value: { platform, repo, audio: createAudioOut(null) } }, children);
   return renderHook((props: { enabled: boolean; onBack: () => void }) => { usePhoneShell(props); }, { wrapper, initialProps: { enabled, onBack } });
 }
 
@@ -76,6 +79,50 @@ describe('usePhoneShell: the app hidden (phone spec §5)', () => {
     expect(event).toMatchObject({ key: 'Escape', code: 'Escape', cancelable: true, bubbles: true });
   });
 
+  it('hidden in the pause after a right answer, before the next task comes by itself: exactly one Escape (M-R21)', () => {
+    render(true);
+    showScreen('taskset', 'feedback', true);
+    setVisibility('hidden');
+    expect(escapes).toBe(1);
+  });
+
+  it('hidden on the feedback of a wrong answer (it waits for «Дальше», no clock runs): no Escape (M-R21)', () => {
+    render(true);
+    showScreen('taskset', 'feedback');
+    setVisibility('hidden');
+    expect(escapes).toBe(0);
+  });
+
+  it('Back and hiding at the same moment on a task: one Escape, not two', () => {
+    render(true, pressEscape);
+    showScreen('taskset', 'task');
+    platform.back();
+    setVisibility('hidden');
+    expect(escapes).toBe(1);
+    // A changed screen is another moment: hidden on it, the Escape goes.
+    setVisibility('visible');
+    showScreen('taskset', 'feedback', true);
+    setVisibility('hidden');
+    expect(escapes).toBe(2);
+  });
+
+  it('a hide a moment later than Back is not held back (a Back the screen missed must not cost the task)', async () => {
+    render(true, pressEscape);
+    showScreen('taskset', 'task');
+    platform.back();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    setVisibility('hidden');
+    expect(escapes).toBe(2);
+  });
+
+  it('Back pressed again on the same screen is sent again (a press lost before the screen listened is not swallowed)', () => {
+    render(true, pressEscape);
+    showScreen('taskset', 'task');
+    platform.back();
+    platform.back();
+    expect(escapes).toBe(2);
+  });
+
   it('hidden on the feedback of a task, the rule, a result, the test, the pause or outside a session: no Escape', () => {
     render(true);
     for (const [screen, phase] of [['taskset', 'feedback'], ['instruction'], ['result'], ['mock'], ['pause'], ['mistakes']] as const) {
@@ -110,6 +157,18 @@ describe('usePhoneShell: the app hidden (phone spec §5)', () => {
 });
 
 describe('usePhoneShell: the system Back button', () => {
+  it('a Back handler the system did not take is written to the app log (M-R21): the error report shows it', async () => {
+    const repo = new MemoryRepository();
+    platform = { ...createFakePlatform({ profile: 'mobile' }), onBack: (_handler, onError) => {
+      onError?.(new Error('not allowed: plugin:app|register_listener'));
+      return () => undefined;
+    } };
+    render(true, vi.fn(), repo);
+    await vi.waitFor(async () => {
+      expect((await repo.listLog(10)).map((r) => [r.level, r.message])).toEqual([['error', 'Кнопка «Назад» не подключена: not allowed: plugin:app|register_listener']]);
+    });
+  });
+
   it('each press calls onBack — the latest one given; after unmount none', () => {
     const first = vi.fn();
     const second = vi.fn();

@@ -119,18 +119,25 @@ describe('the Tauri app on the phone', () => {
     expect(unregister).toHaveBeenCalledTimes(1);
   });
 
-  it('a registration or an unregistration that fails is not an error of the page (Back keeps the default of the system)', async () => {
-    onBackButtonPress.mockRejectedValue(new Error('not allowed'));
-    const off = createTauriPlatform('mobile').onBack(vi.fn());
+  it('a registration that fails is reported to onError (the app logs it, M-R21); an unregistration that fails is not an error of the page', async () => {
+    const failure = new Error('not allowed');
+    onBackButtonPress.mockRejectedValue(failure);
+    const onError = vi.fn();
+    const off = createTauriPlatform('mobile').onBack(vi.fn(), onError);
     await settle();
+    expect(onError).toHaveBeenCalledWith(failure);
     off();
+    // Without onError the failure is not an unhandled rejection either.
+    createTauriPlatform('mobile').onBack(vi.fn());
+    await settle();
     onBackButtonPress.mockResolvedValue({ unregister });
     unregister.mockRejectedValue(new Error('gone'));
-    const second = createTauriPlatform('mobile').onBack(vi.fn());
+    const second = createTauriPlatform('mobile').onBack(vi.fn(), onError);
     await settle();
     second();
     await settle();
     expect(unregister).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 
   it('leaveApp: exit(0), which on Android finishes the activity', async () => {

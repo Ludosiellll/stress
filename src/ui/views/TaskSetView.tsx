@@ -249,6 +249,7 @@ export default function TaskSetView({ step, exposeAnswer, busy, onProgress, onSu
       className="sess taskset"
       {...dataScreen('taskset')}
       data-phase={phase}
+      data-auto={feedback?.outcome === 'correct' ? '' : undefined}
       data-answer-kind={exposeAnswer ? task.answer.kind : undefined}
       data-e2e-answer={exposeAnswer ? e2eAnswer(task) : undefined}
     >

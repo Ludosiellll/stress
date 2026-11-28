@@ -28,8 +28,9 @@ export interface Platform {
   /**
    * Calls `handler` on each press of the system Back button (phone spec §5) until the returned function runs. Only the
    * phone has one: the laptop app registers nothing. In a browser it is the window event `trainer:back` (the e2e).
+   * `onError` hears why the system did not take the handler (the app writes it to its log, M-R21).
    */
-  onBack(handler: () => void): () => void;
+  onBack(handler: () => void, onError?: (e: unknown) => void): () => void;
   /** Leaves the app (Back on «Сегодня», phone spec §5); nothing on the laptop. In a browser the window event `trainer:left`. */
   leaveApp(): Promise<void>;
 }

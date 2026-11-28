@@ -516,7 +516,8 @@
   border-top: 1px solid var(--border);
 }
 
-:root[data-profile="mobile"] .settings.is-phone .set:first-of-type {
+/* The first block (the date) has no line above it; the copy block (the first div) keeps its own. */
+:root[data-profile="mobile"] .settings.is-phone section.set:first-of-type {
   border-top: 0;
 }
 

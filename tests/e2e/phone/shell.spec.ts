@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { patternOwner, isPatternId } from '../../../src/engine/types';
-import { playSession } from '../bot';
+import { playSession, pressUntil } from '../bot';
 import { shot } from '../fixtures';
 import { back, backUntil, expect, expectNoSideScroll, hide, leftCount, openPhone, phoneExport, show, tab, test } from './fixtures';
 
@@ -25,6 +25,56 @@ async function shots(page: Page, name: string): Promise<void> {
 /** No key badge or key line on the section on screen. */
 async function expectNoKeys(page: Page, what: string): Promise<void> {
   await expect(page.locator('main kbd:visible, main .keys-line:visible'), `${what}: no key on screen`).toHaveCount(0);
+}
+
+declare global {
+  interface Window {
+    /** A task of a set came up while the app was hidden (M-R21: never). */
+    __taskWhileHidden?: boolean;
+  }
+}
+
+/**
+ * Answers the task on screen right and hides the app inside the 600 ms of «Верно»: the field (or the options) filled from
+ * Playwright, then — in one go inside the page, so no round trip eats the 600 ms — the Enter, the wait for the feedback
+ * that brings the next task by itself (`data-auto`), and the app hidden. From then on the page records whether a task of
+ * a set comes up while the app stays hidden.
+ */
+async function answerRightThenHide(page: Page): Promise<void> {
+  const root = page.locator('.session [data-screen="taskset"][data-phase="task"]');
+  const kind = await root.getAttribute('data-answer-kind');
+  const answer = (await root.getAttribute('data-e2e-answer')) ?? '';
+  const typed = kind !== 'choice' && kind !== 'pick2';
+  if (typed) {
+    await root.getByRole('textbox', { name: 'Ответ' }).fill(answer);
+  } else {
+    for (const [i, key] of answer.split(',').entries()) {
+      await pressUntil(page, key, () => root.locator('.choices li[aria-checked="true"]').count().then((n) => n === i + 1));
+    }
+  }
+  await page.evaluate(async (inField) => {
+    const set = document.querySelector('.session [data-screen="taskset"]');
+    if (set === null) throw new Error('no set on screen');
+    window.__taskWhileHidden = false;
+    new MutationObserver(() => {
+      if (document.visibilityState === 'hidden' && document.querySelector('.session [data-screen="taskset"][data-phase="task"]') !== null) window.__taskWhileHidden = true;
+    }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    const target: EventTarget = inField ? (set.querySelector('input') ?? window) : window;
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+    await new Promise<void>((resolve) => {
+      if (set.hasAttribute('data-auto')) resolve();
+      else
+        new MutationObserver((_, o) => {
+          if (set.hasAttribute('data-auto')) {
+            o.disconnect();
+            resolve();
+          }
+        }).observe(set, { attributes: true });
+    });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, typed);
 }
 
 test('the frame: tabs at the bottom, one card, the reduced sections, Back; nothing wider than the screen', async ({ page }) => {
@@ -131,9 +181,20 @@ test('a set: Back pauses; the app hidden drops the task, the pause says the set 
   const second = await session.locator('[data-screen="instruction"]').getAttribute('data-exercise');
   expect(second).toBe('percent');
 
-  // A task of the second set on screen; the app hidden and shown again: the pause, the set starts again.
+  // The first task of the second set answered right, the app hidden in the 600 ms of «Верно» (M-R21): the next task never
+  // starts while hidden, the answer is kept, the pause says so on return.
   await session.locator('[data-screen="instruction"] [data-action="primary"]').tap();
   const task = session.locator('[data-screen="taskset"][data-phase="task"]');
+  await expect(task).toBeVisible();
+  await expect(task.locator('[data-action="primary"]')).toBeEnabled();
+  await answerRightThenHide(page);
+  await expect(session.locator('[data-screen="pause"]')).toBeVisible();
+  expect(await page.evaluate(() => window.__taskWhileHidden), 'a task came up while the app was hidden').toBe(false);
+  await show(page);
+  await expect(session.locator('[data-screen="pause"]')).toContainText('Решённые задания сохранены. Дальше — новые.');
+
+  // «Продолжить»: the rest of the set; a task on screen, the app hidden and shown again: the pause, this part starts again.
+  await session.locator('[data-screen="pause"] [data-action="primary"]').tap();
   await expect(task).toBeVisible();
   await expect(task.locator('[data-action="primary"]')).toBeEnabled();
   await hide(page);
@@ -145,11 +206,13 @@ test('a set: Back pauses; the app hidden drops the task, the pause says the set 
   await session.locator('[data-screen="pause"] [data-action="exit"]').tap();
   await expect(page.locator('[data-part="logic"] [data-action="primary"]')).toHaveText(/^Продолжить/);
 
-  // The copy holds the tasks of the first set and not one of the task dropped.
-  const bundle = JSON.parse(await phoneExport(page)) as { logicItems: { family: string }[] };
+  // The copy holds the tasks of the first set and the one right answer of the second, not one of the task dropped.
+  const bundle = JSON.parse(await phoneExport(page)) as { logicItems: { family: string; correct: boolean }[] };
   const owners = bundle.logicItems.map((i) => (isPatternId(i.family) ? patternOwner(i.family) : i.family));
-  expect(owners.length).toBeGreaterThan(0);
-  expect(owners.every((o) => o === 'mental'), `the stored tasks: ${owners.join(', ')}`).toBe(true);
+  expect(owners.filter((o) => o === 'mental').length, `the stored tasks: ${owners.join(', ')}`).toBeGreaterThan(0);
+  const kept = bundle.logicItems.filter((i) => isPatternId(i.family) && patternOwner(i.family) === 'percent');
+  expect(kept.map((i) => i.correct), `the stored tasks: ${owners.join(', ')}`).toEqual([true]);
+  expect(owners.every((o) => o === 'mental' || o === 'percent'), `the stored tasks: ${owners.join(', ')}`).toBe(true);
 
   // The rest of the card, to its end: the day is done (frame a-today-done).
   await page.locator('[data-part="logic"] [data-action="primary"]').tap();
