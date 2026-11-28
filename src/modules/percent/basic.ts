@@ -370,7 +370,7 @@ export const DEFS = {
       title: 'число по его проценту',
       tipName: 'на число по его проценту',
       // L-R42: the tip names the method of the solution lines (through the share).
-      advice: 'Переведи процент в долю: если 2/5 числа — 72, то всё число — 72 : 2 × 5.',
+      advice: 'Переведи процент в долю: если 2/5 числа — 72, то всё число — 72 × 5 : 2.',
       lesson: 'reverse_percent',
       dMin: 1100,
       dMax: 1300,
