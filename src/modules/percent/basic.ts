@@ -67,10 +67,16 @@ function draw(rng: Rng, row: { choices: readonly Choice[] }): { p: Rational; bas
 /** p % of x. */
 const percentOf = (p: Rational, x: Rational): Rational => ratMul(ratDiv(p, HUNDRED), x);
 
+/** A value the table makes a whole number (a part A, a new price Y), as a JS number; RangeError when it is not. */
+export function wholeOf(r: Rational): number {
+  if (r.d !== 1) throw new RangeError(`wholeOf: ${String(r.n)}/${String(r.d)} is not a whole number`);
+  return r.n;
+}
+
 function definition(
   id: PatternDef['id'],
   names: Pick<PatternDef, 'title' | 'tipName' | 'advice' | 'lesson' | 'dMin' | 'dMax'>,
-  build: (rng: Rng, targetD: number) => TaskDraft,
+  build: (rng: Rng, targetD: number) => TaskDraft | null,
 ): PatternDef {
   return { id, exercise: 'percent', ...names, source: 'generator', build };
 }
@@ -146,8 +152,9 @@ const joined = (parts: readonly Part[], text: (part: Part) => string): string =>
 
 /**
  * «10 % — десятая часть: 340 : 10 = 34.», then «{p} % от {N} = {разложение} = {ответ}.» (L-R34: the chain starts
- * with «p % от N», so that it is an equality). A lone 5 % or 1 % shows how it comes from 10 % («34 : 2»); 10 % itself
- * needs no second line.
+ * with «p % от N», so that it is an equality). L-R42: every part the chain uses is named above it — 10 % on the first
+ * line, 5 % or 1 % on a line of its own (stage 4 uses 1 %, a p ending in 5 uses 5 %; never both); a lone 5 % or 1 %
+ * shows how it comes from 10 % in the chain itself («34 : 2»); 10 % needs no second line.
  */
 function decomposition(p: number, N: number, answer: Rational, stage: number): string[] {
   const x = ratDiv(rat(N), rat(10));
@@ -155,26 +162,36 @@ function decomposition(p: number, N: number, answer: Rational, stage: number): s
   if (p === 10) return [first];
   const head = `${String(p)} % от ${show(N)} = `;
   if (p === 5 || p === 1) return [first, `${head}${show(x)} : ${p === 5 ? '2' : '10'} = ${show(answer)}.`];
+  const part =
+    stage === STAGE_ONES
+      ? [`1 % — десятая часть от 10 %: ${show(x)} : 10 = ${show(ratDiv(x, rat(10)))}.`]
+      : p % 10 === 5
+        ? [`5 % — половина от 10 %: ${show(x)} : 2 = ${show(ratDiv(x, rat(2)))}.`]
+        : [];
   const parts = partsOf(p, rat(N), stage);
   const expression = joined(parts, (part) => part.text);
   const values = joined(parts, (part) => show(part.value));
   // A single product, or a sum of bare parts, needs no line of values.
   const middle = parts.length === 1 || values === expression ? '' : ` = ${values}`;
-  return [first, `${head}${expression}${middle} = ${show(answer)}.`];
+  return [first, ...part, `${head}${expression}${middle} = ${show(answer)}.`];
 }
 
-/** Stage 3: «12,5 % — это 1/8 числа: 240 : 8 = 30.», «37,5 % — это 3/8 числа: 240 : 8 × 3 = 90.» */
+/** Stage 3, and 25 %, 50 %, 75 % (L-R42): «50 % — это 1/2 числа: 40 : 2 = 20.», «37,5 % — это 3/8 числа: 240 : 8 × 3 = 90.» */
 function throughShare(p: Rational, N: number, answer: Rational): string {
   const f = ratDiv(p, HUNDRED);
   const by = f.n === 1 ? '' : ` × ${String(f.n)}`;
   return `${show(p)} % — это ${fraction(f)} числа: ${show(N)} : ${String(f.d)}${by} = ${show(answer)}.`;
 }
 
+/** A half, a quarter and three quarters are found as a share, not from 10 % (L-R42). */
+const SHARE_PERCENTS: readonly string[] = ['25', '50', '75'];
+
 function ofBuild(rng: Rng, targetD: number): TaskDraft {
   const row = pickStage(OF_ROWS, targetD, rng);
   const { p, base: N } = draw(rng, row);
   const value = percentOf(p, rat(N));
-  const steps = row.stage === STAGE_SHARE ? [throughShare(p, N, value)] : decomposition(p.n, N, value, row.stage);
+  const share = row.stage === STAGE_SHARE || SHARE_PERCENTS.includes(show(p));
+  const steps = share ? [throughShare(p, N, value)] : decomposition(p.n, N, value, row.stage);
   return draftOf(row, {
     text: `Найди ${show(p)} % от ${show(N)}.`,
     answer: numberAnswer(value),
@@ -194,34 +211,67 @@ const WHOLE_ROWS: readonly ChoiceRow[] = [
 const STAGE_WORDED = 2;
 const PAGE: Noun = { one: 'страница', few: 'страницы', many: 'страниц' };
 
+/** A book of the page wording has at most this many pages (L-R42); a larger whole is a rejected candidate. */
+const MAX_PAGES = 1000;
+
+/** A wording of p_whole: the text, the unit, the thing the share is of, and the whole with its counted unit. */
+interface Wording {
+  text: (p: string, a: number) => string;
+  unit: string | null;
+  /** «числа», «пути», «объёма», «книги»: «40 % — это 2/5 пути.» */
+  of: string;
+  /** «то всё число», «то весь путь» … */
+  whole: string;
+  /** A count of the thing: «72» (a number), «72 км», «72 страницы». */
+  amount: (n: number) => string;
+}
+
 /**
  * The bare question and the three wordings of §2.9 with their units. L-R17: the spec's «{p} % числа равны {A}. Найди
  * число.» and «{p} % пути — это {A} км. …» start with a number, so the question comes first; «Прочитано» agrees with
- * one page («Прочитана 21 страница»).
+ * one page («Прочитана 21 страница»). L-R42: the solution names the thing of the wording.
  */
-const WHOLE_TEXTS: readonly { text: (p: string, a: number) => string; unit: string | null }[] = [
-  { text: (p, a) => `Найди число, ${p} % которого равны ${show(a)}.`, unit: null },
-  { text: (p, a) => `Какова длина всего пути, если ${p} % пути — это ${show(a)} км?`, unit: 'км' },
-  { text: (p, a) => `В бак залили ${show(a)} л — это ${p} % его объёма. Сколько литров вмещает бак?`, unit: 'л' },
+const WHOLE_TEXTS: readonly Wording[] = [
+  { text: (p, a) => `Найди число, ${p} % которого равны ${show(a)}.`, unit: null, of: 'числа', whole: 'всё число', amount: show },
+  {
+    text: (p, a) => `Какова длина всего пути, если ${p} % пути — это ${show(a)} км?`,
+    unit: 'км',
+    of: 'пути',
+    whole: 'весь путь',
+    amount: (n) => `${show(n)} км`,
+  },
+  {
+    text: (p, a) => `В бак залили ${show(a)} л — это ${p} % его объёма. Сколько литров вмещает бак?`,
+    unit: 'л',
+    of: 'объёма',
+    whole: 'весь объём',
+    amount: (n) => `${show(n)} л`,
+  },
   {
     text: (p, a) => `${plural(a, 'Прочитана', 'Прочитано', 'Прочитано')} ${count(a, PAGE)} — это ${p} % книги. Сколько страниц в книге?`,
     unit: null,
+    of: 'книги',
+    whole: 'вся книга',
+    amount: (n) => count(n, PAGE),
   },
 ];
+const BOOK = 3;
 
-function wholeBuild(rng: Rng, targetD: number): TaskDraft {
+function wholeBuild(rng: Rng, targetD: number): TaskDraft | null {
   const row = pickStage(WHOLE_ROWS, targetD, rng);
   const { p, base: W } = draw(rng, row);
   // §2.9: at stage 2 half of the tasks take one of the three wordings.
   const wrap = row.stage === STAGE_WORDED && rng.int(0, 1) === 1 ? rng.int(1, WHOLE_TEXTS.length - 1) : 0;
-  const { text, unit } = WHOLE_TEXTS[wrap] as (typeof WHOLE_TEXTS)[number];
+  if (wrap === BOOK && W > MAX_PAGES) return null;
+  const w = WHOLE_TEXTS[wrap] as Wording;
   const f = ratDiv(p, HUNDRED);
-  const A = percentOf(p, rat(W)).n;
+  const A = wholeOf(percentOf(p, rat(W)));
   const by = f.n === 1 ? '' : ` : ${String(f.n)}`;
+  const share = `${fraction(f)} ${w.of}`;
   return draftOf(row, {
-    text: text(show(p), A),
-    answer: numberAnswer(rat(W), { unitLabel: unit }),
-    steps: [`${show(p)} % — это ${fraction(f)} числа.`, `Если ${fraction(f)} числа — ${show(A)}, то всё число — ${show(A)} × ${String(f.d)}${by} = ${show(W)}.`],
+    text: w.text(show(p), A),
+    answer: numberAnswer(rat(W), { unitLabel: w.unit }),
+    steps: [`${show(p)} % — это ${share}.`, `Если ${share} — ${w.amount(A)}, то ${w.whole} — ${show(A)} × ${String(f.d)}${by} = ${w.amount(W)}.`],
     params: { kind: 'whole', p: show(p), A, wrap },
   });
 }
@@ -239,7 +289,7 @@ const WHAT_ROWS: readonly ChoiceRow[] = [
 function whatBuild(rng: Rng, targetD: number): TaskDraft {
   const row = pickStage(WHAT_ROWS, targetD, rng);
   const { p, base: B } = draw(rng, row);
-  const A = percentOf(p, rat(B)).n;
+  const A = wholeOf(percentOf(p, rat(B)));
   return draftOf(row, {
     text: `Сколько процентов составляет ${show(A)} от ${show(B)}?`,
     answer: numberAnswer(p, { unitLabel: '%' }),
@@ -264,7 +314,7 @@ function price(rng: Rng): Built {
   const X = 20 * rng.int(2, 100);
   const p = rng.pick(PRICE_PERCENTS);
   const up = rng.int(0, 1) === 1;
-  const Y = percentOf(rat(100 + (up ? p : -p)), rat(X)).n;
+  const Y = wholeOf(percentOf(rat(100 + (up ? p : -p)), rat(X)));
   const diff = Math.abs(Y - X);
   const answer = numberAnswer(rat(p), { unitLabel: '%' });
   return {
@@ -279,7 +329,7 @@ function price(rng: Rng): Built {
 function compare(rng: Rng): Built {
   const p = rat(rng.pick(MORE_PERCENTS));
   const B = 20 * rng.int(1, 40);
-  const A = percentOf(ratAdd(HUNDRED, p), rat(B)).n;
+  const A = wholeOf(percentOf(ratAdd(HUNDRED, p), rat(B)));
   const more = rng.int(0, 1) === 0;
   const base = more ? B : A;
   const value = ratMul(ratDiv(ratSub(rat(A), rat(B)), rat(base)), HUNDRED);
@@ -306,7 +356,15 @@ export const DEFS = {
   ),
   p_whole: definition(
     'p_whole',
-    { title: 'число по его проценту', tipName: 'на число по его проценту', advice: 'Сначала найди 1 %, потом умножь на 100.', lesson: 'reverse_percent', dMin: 1100, dMax: 1300 },
+    {
+      title: 'число по его проценту',
+      tipName: 'на число по его проценту',
+      // L-R42: the tip names the method of the solution lines (through the share).
+      advice: 'Переведи процент в долю: если 2/5 числа — 72, то всё число — 72 : 2 × 5.',
+      lesson: 'reverse_percent',
+      dMin: 1100,
+      dMax: 1300,
+    },
     wholeBuild,
   ),
   p_what: definition(
