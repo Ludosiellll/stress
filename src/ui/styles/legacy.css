@@ -223,9 +223,14 @@
   margin-right: 16px;
 }
 
+/*
+ * The result tables keep the 0.3.0 text size: the six columns of the diagnostic results were sized to fit a 1280 px
+ * window at 16 px, each cell on at most two lines (A-R24); the 18 px base of the new screens would wrap them further.
+ */
 :where(.app-chrome) .results {
   border-collapse: collapse;
   margin: 12px 0;
+  font-size: 1rem;
 }
 
 :where(.app-chrome) .results th,
