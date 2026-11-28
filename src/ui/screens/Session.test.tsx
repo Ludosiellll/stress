@@ -11,7 +11,7 @@ import type { BlockTimeline, TrialSpec } from '../../engine/reaction/types';
 import type { DiscardOutcome, SessionStartOptions } from '../../session/controller';
 import { DIAGNOSTIC_RESTART_NOTICE, UNRELIABLE_REPLAY_NOTICE, type LegacyCheckDone, type Step, type StepOf } from '../../session/steps';
 import type { CardDoneView } from '../../session/wording/cardDone';
-import type { MockResultView } from '../../session/wording/mock';
+import { NOT_SAVED_LINE, type MockResultView } from '../../session/wording/mock';
 import type { ResultCardView } from '../../session/wording/result';
 import { frameStamps, manualFrames, mockCanvas, nextTask, settleUntil, stamped, type ManualFrames } from '../../testing/domFakes';
 import { createAudioOut, type AudioOut } from '../../runtime/audio/audioOut';
@@ -533,13 +533,21 @@ describe('Session steps', () => {
       figuresNote: '',
       details: [],
       mistakes: [],
+      notSaved: false,
     };
     const result = await renderSession(fakeDriver({ kind: 'mock_result', view }));
     expect(shownScreen()).toBe('mock-result');
     expect(screen.getByRole('heading', { name: 'Как на тесте · 27 ноября · 27 из 50 · в прошлый раз 24' })).toBeTruthy();
+    expect(screen.queryByText(NOT_SAVED_LINE)).toBeNull();
     expect(actionOf('Закончить на сегодня')).toBe('exit');
     await click('Закончить на сегодня');
     expect(result.onExit).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // A result whose write was given up on says it was not saved (U-R44 c).
+    await renderSession(fakeDriver({ kind: 'mock_result', view: { ...view, notSaved: true } }));
+    expect(shownScreen()).toBe('mock-result');
+    expect(screen.getByText('Результат не сохранён: в «Результатах» его не будет.')).toBeTruthy();
   });
 
   it('renders the view of each step kind', async () => {

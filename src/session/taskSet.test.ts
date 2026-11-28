@@ -22,7 +22,7 @@ import { setActiveBanks } from '../modules/verbal/source';
 import { FIXTURE_BANKS } from '../../tests/fixtures/banks';
 import type { SetItem, TaskAnswer } from './steps';
 import { trainingBlockSeed } from './blocks';
-import { buildSet, reviewInputs, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
+import { buildSet, repairTaskAnswers, reviewInputs, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
 
 // assembleSet as it is, wrapped so that a test can make one place fall back (U-R32 c, the lesson cap).
 vi.mock('../modules/tasks/assemble', async (importOriginal) => {
@@ -451,6 +451,33 @@ describe('setRows (spec §10.3)', () => {
       ['letters', 5, 4, false, 'Д', 'г'],
       ['arith', 9, null, false, '9', null],
     ]);
+  });
+
+  it('the given text is stored trimmed and cut to 32 characters; right or wrong is judged on the full text first (U-R44 a)', () => {
+    const num = setItem(fakeTask('m_mul', 1));
+    const letter = setItem(fakeTask('letters', 2, { answer: 5 }), 30_000);
+    const word = setItem(fakeTask('v_antonym', 3, { spec: { kind: 'choice', key: 2, options: 5 } }));
+    const results = scoreSet([num, letter, word], [answerOf(num, '1'.repeat(33)), answerOf(letter, '   д   '), answerOf(word, `  ${'х'.repeat(40)}`)]);
+    expect(results.map((r) => r.correct)).toEqual([false, true, false]);
+    const rows = setRows('B1', results, t(1));
+    expect(rows.map((r) => r.givenText)).toEqual(['1'.repeat(32), 'д', 'х'.repeat(32)]);
+    expect(() => {
+      assertBlockPayload(contractBlock('B1', 'S1', t(1), { module: 'mental' }), [], rows.slice(0, 1));
+      assertBlockPayload(contractBlock('B1', 'S1', t(1), { module: 'words' }), [], rows.slice(2));
+    }).not.toThrow();
+  });
+
+  it('repairTaskAnswers: a time that is not a finite number or below 0 becomes 0, one above the limit the limit; each repair named', () => {
+    const a = setItem(fakeTask('m_mul', 1), 10_000);
+    const b = setItem(fakeTask('m_div', 2), 8000);
+    const fine = [answerOf(a, '12', 9000), answerOf(b, '7', 8000)];
+    expect(repairTaskAnswers([a, b], fine)).toEqual({ answers: fine, repairs: [] });
+    const { answers, repairs } = repairTaskAnswers([a, b], [answerOf(a, '12', Number.NaN), answerOf(b, '7', 8001)]);
+    expect(answers.map((x) => x.timeMs)).toEqual([0, 8000]);
+    expect(repairs).toEqual([`${a.task.id}: timeMs NaN → 0`, `${b.task.id}: timeMs 8001 → 8000`]);
+    expect(repairTaskAnswers([a], [answerOf(a, '12', -1)]).answers[0]?.timeMs).toBe(0);
+    // An answer with no task of its own is left to scoreSet, which refuses it.
+    expect(repairTaskAnswers([a], [answerOf(a, '12', 5), answerOf(b, '7', Number.NaN)]).answers[1]?.timeMs).toBe(0);
   });
 
   it('every row passes the checks of the repository, ids are unique', () => {

@@ -3,7 +3,7 @@ import { MOCK_E2E_SLOTS, MOCK_GOAL, MOCK_GROUPS, MOCK_SLOTS, mockLevelOf, type M
 import { checkAnswer, encodeGiven } from '../modules/tasks/answer';
 import type { TaskItem } from '../modules/tasks/types';
 import type { MockAnswer } from './steps';
-import { taskRow } from './taskSet';
+import { repairedTime, taskRow } from './taskSet';
 
 /**
  * The numbers of «Как на тесте» (spec §5.4–§5.6): the score, the level, the groups, the tips by number, the mistakes,
@@ -109,10 +109,11 @@ const givenOf = (a: MockAnswer): string | null => (a.given === null || a.given.t
 const withOptions = (t: TaskItem): boolean => t.prompt.kind === 'choice' || t.prompt.kind === 'pick2';
 
 /**
- * The tips (§5.5): rules 1–6 in their order, the first three that hold. Fewer than two: the fallbacks — 7 («Темп
- * хороший») with at most three tasks without an answer, 8 («Считай на бумаге») otherwise; still one tip, the other true
- * one: 8 after 7, and after 8 the rule about the tasks left without an answer, 1 (more than three are left). So there are
- * always two or three, and none says what the numbers deny.
+ * The tips (§5.5, U-R44 b): rules 1–6 in their order, the first three that hold. Fewer than two: the spare tips — 7
+ * («Темп хороший») with at most three tasks without an answer when neither the long task (2) nor the hurry (4) holds,
+ * 8 («Считай на бумаге») otherwise; still one tip, the other true one: 8 after 7, and after 8 the rule about the tasks
+ * left without an answer, 1 (more than three are left: 2 and 4 cannot hold then, or there would be two tips). So there
+ * are always two or three, and no two of them contradict each other.
  */
 function tipsOf(items: readonly MockItemResult[], usedMs: number, limitMs: number): MockTipId[] {
   const answered = items.filter((r) => r.given !== null);
@@ -128,9 +129,25 @@ function tipsOf(items: readonly MockItemResult[], usedMs: number, limitMs: numbe
     [6, limitMs - usedMs >= EARLY_LEFT_MS && wrong >= EARLY_WRONG],
   ];
   const tips = rules.filter(([, holds]) => holds).map(([id]) => id).slice(0, MAX_TIPS);
-  const paceOk = blank.length <= PACE_OK_BLANK;
+  const paceOk = blank.length <= PACE_OK_BLANK && !tips.includes(2) && !tips.includes(4);
   for (const fallback of paceOk ? ([7, 8] as const) : ([8, 1] as const)) if (tips.length < MIN_TIPS) tips.push(fallback);
   return tips;
+}
+
+/**
+ * The answers of a test with what a screen cannot have measured repaired (U-R44 a): a time by repairedTime against the
+ * common limit, `visits` that are not a finite number ≥ 0 as 0; and a line per repair: «{task}: {field} {was} → {now}».
+ */
+export function repairMockAnswers(answers: readonly MockAnswer[], limitMs: number): { answers: MockAnswer[]; repairs: string[] } {
+  const repairs: string[] = [];
+  const fixed = answers.map((a): MockAnswer => {
+    const timeMs = repairedTime(a.timeMs, limitMs);
+    const visits = Number.isFinite(a.visits) && a.visits >= 0 ? null : 0;
+    if (timeMs !== null) repairs.push(`${a.itemId}: timeMs ${String(a.timeMs)} → ${String(timeMs)}`);
+    if (visits !== null) repairs.push(`${a.itemId}: visits ${String(a.visits)} → 0`);
+    return timeMs === null && visits === null ? a : { ...a, timeMs: timeMs ?? a.timeMs, visits: visits ?? a.visits };
+  });
+  return { answers: fixed, repairs };
 }
 
 /** The group of each task, counted. */

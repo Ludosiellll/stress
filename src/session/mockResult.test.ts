@@ -8,7 +8,7 @@ import type { TaskItem } from '../modules/tasks/types';
 import { setActiveBanks } from '../modules/verbal/source';
 import { mockAnswers as answersOf, wrongGiven, type MockKind as Kind } from '../testing/sessionPlayers';
 import { FIXTURE_BANKS } from '../../tests/fixtures/banks';
-import { mockParams, mockResult, mockRows, mockSlotsOf, mockSummary, previousMock, type MockResultModel } from './mockResult';
+import { mockParams, mockResult, mockRows, mockSlotsOf, mockSummary, previousMock, repairMockAnswers, type MockResultModel } from './mockResult';
 import type { MockAnswer } from './steps';
 
 /** The fifty tasks of the first test and the twelve of the e2e scale (banks of the fixtures). */
@@ -124,6 +124,31 @@ describe('mockResult: the score and the level (spec §5.4)', () => {
   });
 });
 
+describe('repairMockAnswers (U-R44 a)', () => {
+  it('a time that is not a finite number or below 0 becomes 0, one above the limit the limit, visits that are not a number ≥ 0 become 0', () => {
+    const fine = answersOf(TASKS, () => 'right', () => 5000);
+    expect(repairMockAnswers(fine, LIMIT)).toEqual({ answers: fine, repairs: [] });
+    const bad = fine.map((a, i) => (i === 0 ? { ...a, timeMs: Number.NaN } : i === 1 ? { ...a, timeMs: -1 } : i === 2 ? { ...a, timeMs: LIMIT + 1 } : i === 3 ? { ...a, visits: Number.POSITIVE_INFINITY } : i === 4 ? { ...a, visits: -2 } : a));
+    const { answers, repairs } = repairMockAnswers(bad, LIMIT);
+    expect(answers.slice(0, 6).map((a) => [a.timeMs, a.visits])).toEqual([
+      [0, 1],
+      [0, 1],
+      [LIMIT, 1],
+      [5000, 0],
+      [5000, 0],
+      [5000, 1],
+    ]);
+    expect(answers.slice(5)).toEqual(fine.slice(5));
+    expect(repairs).toEqual([
+      `${TASKS[0]?.id ?? ''}: timeMs NaN → 0`,
+      `${TASKS[1]?.id ?? ''}: timeMs -1 → 0`,
+      `${TASKS[2]?.id ?? ''}: timeMs 900001 → 900000`,
+      `${TASKS[3]?.id ?? ''}: visits Infinity → 0`,
+      `${TASKS[4]?.id ?? ''}: visits -2 → 0`,
+    ]);
+  });
+});
+
 describe('mockResult: the groups (spec §5.5, «Строки по видам»)', () => {
   it('counts each group in the order of «Итого»: right, tasks, answered', () => {
     const m = result(byGroup({ problems: 9, words: 13, proverbs: 2 }, { problems: 3, proverbs: 1 }));
@@ -187,7 +212,8 @@ describe('mockResult: the tips (spec §5.5, «Советы по темпу»)', 
   });
 
   it('2: more than 90 s on one task', () => {
-    expect(tips(() => 'right', {}, (i) => (i === 5 ? 90_001 : 5000))).toEqual([2, 7]);
+    // «Темп хороший» never stands next to the long task (U-R44 b): the other spare tip.
+    expect(tips(() => 'right', {}, (i) => (i === 5 ? 90_001 : 5000))).toEqual([2, 8]);
     expect(tips(() => 'right', {}, (i) => (i === 5 ? 90_000 : 5000))).toEqual([7, 8]);
   });
 
@@ -199,7 +225,10 @@ describe('mockResult: the tips (spec §5.5, «Советы по темпу»)', 
 
   it('4: wrong answers 30 % and more of those answered, and less than 12 s on an answered task on average', () => {
     const hasty = (i: number): Kind => (i % 10 < 3 ? 'wrong' : 'right');
-    expect(tips(hasty, { usedMs: 890_000 }, () => 11_999)).toEqual([4, 7]);
+    // «Темп хороший» never stands next to «Ты торопишься» (U-R44 b): the other spare tip.
+    expect(tips(hasty, { usedMs: 890_000 }, () => 11_999)).toEqual([4, 8]);
+    // Every answer wrong at 10 s: «Низкий», and no «Темп хороший».
+    expect(tips(() => 'wrong', { usedMs: 890_000 }, () => 10_000)).toEqual([4, 8]);
     expect(tips(hasty, { usedMs: 890_000 }, () => 12_000)).toEqual([7, 8]);
     expect(tips((i) => (i % 10 < 2 ? 'wrong' : 'right'), { usedMs: 890_000 }, () => 5000)).toEqual([7, 8]);
     // Nothing answered: no rule 4.
@@ -226,7 +255,7 @@ describe('mockResult: the tips (spec §5.5, «Советы по темпу»)', 
     expect(m).toEqual([1, 2, 3]);
   });
 
-  it('fewer than two: the fallbacks — «Темп хороший» with at most three left without an answer, «Считай на бумаге» otherwise and as the second', () => {
+  it('fewer than two: the spare tips — «Темп хороший» with at most three left without an answer and neither the hurry nor the long task, «Считай на бумаге» otherwise and as the second', () => {
     expect(tips(() => 'right')).toEqual([7, 8]);
     // Three numbers left: still «Темп хороший».
     expect(tips((i) => ([9, 11, 14].includes(i) ? 'none' : 'right'))).toEqual([7, 8]);
@@ -234,6 +263,17 @@ describe('mockResult: the tips (spec §5.5, «Советы по темпу»)', 
     expect(tips((i) => ([9, 11, 14, 17].includes(i) ? 'none' : 'right'), {}, (i) => (i === 0 ? 95_000 : 5000))).toEqual([2, 8]);
     // No rule and four numbers left: «Считай на бумаге», then 1 «Не задерживайся» (the one true tip left).
     expect(tips((i) => ([9, 11, 14, 17].includes(i) ? 'none' : 'right'))).toEqual([8, 1]);
+  });
+
+  it('«Темп хороший» never next to the hurry tip (4) or the long-task tip (2) (U-R44 b)', () => {
+    for (let k = 0; k < 300; k++) {
+      const t = tips(
+        (i) => (((i * 7 + k * 3) % 10) < (k % 6) ? 'wrong' : ((i + k) * 11) % 13 < 1 ? 'none' : 'right'),
+        { usedMs: 200_000 + ((k * 53_000) % 700_000) },
+        (i) => (i === k % 50 && k % 4 === 0 ? 91_000 : 4000 + ((i * k) % 13) * 1000),
+      );
+      if (t.includes(2) || t.includes(4)) expect(t, String(k)).not.toContain(7);
+    }
   });
 
   it('always two or three', () => {

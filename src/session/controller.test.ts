@@ -65,7 +65,7 @@ import type { InstructionView } from './instructionView';
 import { mockParams, mockResult, mockSummary } from './mockResult';
 import { appendPast } from './pastBlocks';
 import { buildResultHistory, exerciseOutcome, restPart, sessionOutcomes } from './resultModel';
-import { MEMORY_SPAN_INSTRUCTION, rdoSpeedNote, type LegacyCheckDone, type SetItem, type Step, type StepOf, type TaskAnswer } from './steps';
+import { MEMORY_SPAN_INSTRUCTION, rdoSpeedNote, type LegacyCheckDone, type MockAnswer, type SetItem, type Step, type StepOf, type TaskAnswer } from './steps';
 import { buildSet, reviewInputs, setBlockSeed, setDeriveItems, type SetContext } from './taskSet';
 import { mockResultView } from './wording/mock';
 import { restLine } from './wording/rest';
@@ -5236,6 +5236,53 @@ describe('SessionController — sets of «Счёт и логика» (§11.4, ta
     });
   });
 
+  it('a long answer is stored cut to 32 characters, judged wrong on its full text; the set is written at the first try (U-R44 a)', async () => {
+    const repo = new SetRepo();
+    const h = await begin(logicPlan(['mental', 'words']), { repo });
+    h.c.ackInstruction();
+    await playSet(h, (items) => rightAnswers(items).map((a, k) => (k === 0 ? { ...a, given: '1'.repeat(33) } : a)));
+    expect(label(h.c.step)).toBe('result:mental');
+    await h.c.continueAfterResult();
+    h.c.ackInstruction();
+    await playSet(h, (items) => rightAnswers(items).map((a, k) => (k === 1 ? { ...a, given: ` ${'х'.repeat(40)} ` } : a)));
+    expect(label(h.c.step)).toBe('result:words');
+    expect(repo.calls).toEqual(['addBlock', 'saveExerciseStates', 'addBlock', 'saveExerciseStates']);
+    const [mental, words] = await storedSets(h);
+    expect([mental?.items[0]?.givenText, mental?.items[0]?.correct]).toEqual(['1'.repeat(32), false]);
+    expect([words?.items[1]?.givenText, words?.items[1]?.correct]).toEqual(['х'.repeat(32), false]);
+    expect(mental?.row.score).toBe(19 / 20);
+  });
+
+  it('times a screen cannot have measured are repaired, with one line in the error log per answer list (U-R44 a)', async () => {
+    const repo = new SetRepo();
+    const h = await begin(logicPlan(['mental']), { repo });
+    h.c.ackInstruction();
+    const s = await playSet(h, (items) =>
+      rightAnswers(items).map((a, k) => {
+        const limit = (items[k] as SetItem).timeLimitMs;
+        return k === 0 ? { ...a, timeMs: Number.NaN } : k === 1 ? { ...a, timeMs: -5 } : k === 2 ? { ...a, timeMs: Number.NEGATIVE_INFINITY } : k === 3 ? { ...a, timeMs: limit + 500 } : a;
+      }),
+    );
+    expect(repo.calls).toEqual(['addBlock', 'saveExerciseStates']);
+    const [set] = await storedSets(h);
+    expect(set?.items.slice(0, 5).map((r) => r.timeMs)).toEqual([0, 0, 0, (s.items[3] as SetItem).timeLimitMs, 4000]);
+    const log = (await repo.listLog(10)).filter((l) => l.message === 'session: answers repaired');
+    expect(log).toHaveLength(1);
+    expect(log[0]?.detail).toContain((s.items[0] as SetItem).task.id);
+  });
+
+  it('Esc with answers: their times are repaired the same way before they are stored (U-R44 a)', async () => {
+    const repo = new SetRepo();
+    const h = await begin(logicPlan(['mental']), { repo });
+    h.c.ackInstruction();
+    const first = expectStep(h.c, 'task_set');
+    const solved = rightAnswers(first.items.slice(0, 2)).map((a, k) => (k === 0 ? { ...a, timeMs: Number.NaN } : a));
+    expect(await h.c.discardBlock('user', 0.1, solved)).toMatchObject({ kind: 'set_saved', solved: 2 });
+    const [set] = await storedSets(h);
+    expect(set?.items.map((r) => r.timeMs)).toEqual([0, 4000]);
+    expect((await repo.listLog(10)).filter((l) => l.message === 'session: answers repaired')).toHaveLength(1);
+  });
+
   it('a set of no exercise of «Счёт и логика» and a logic session with no set are refused; «Как на тесте» only in its own session', async () => {
     const repo = new MemoryRepository();
     await expect(begin({ kind: 'logic', seed: 1, segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0 }] }, { repo })).rejects.toThrow(RangeError);
@@ -5437,26 +5484,99 @@ describe('SessionController — «Как на тесте» (§5.2–§5.6, §11.
     for (const t of blank) expect(chains.some((c) => c.pattern === t.pattern && c.seed === t.seed)).toBe(false);
   });
 
-  it('a failed write: save_error until it is stored, then the result; given up on, no result and the session ends', async () => {
+  it('a failed write: save_error until it is stored, then the result (saved)', async () => {
     const repo = new MockLog();
     repo.failAdd = 3;
     const h = await begin(planMock(0), { repo });
     await playMock(h);
     expect(expectStep(h.c, 'save_error')).toMatchObject({ canAbandon: true, what: 'block' });
     await h.c.retrySave();
-    expect(expectStep(h.c, 'mock_result').view.score).toBe(27);
+    expect(expectStep(h.c, 'mock_result').view).toMatchObject({ score: 27, notSaved: false });
     expect(await repo.listBlocks()).toHaveLength(1);
+  });
 
-    const lost = new MockLog();
-    lost.failAdd = 3;
-    const g = await begin(planMock(0), { repo: lost });
-    await playMock(g);
+  it('given up on («Пропустить»): the result from memory with notSaved; nothing is stored, the next test reads as if this one was not taken (U-R44 c)', async () => {
+    const repo = new MockLog();
+    await repo.addSessions([session('m0', '2026-10-07T09:00:00', { kind: 'mock', phase: 'none' })]);
+    await repo.addBlock(block('p0', 'm0', '2026-10-07T09:00:30', { module: 'mock', lBefore: 0, lAfter: 0, score: 0.48, summaryJson: JSON.stringify({ score: 24, total: 50 }) }), [], []);
+    repo.failAdd = 3;
+    const clock = new Clock();
+    const g = await begin(planMock(1), { repo, clock });
+    const shownAt = clock.now().toISOString();
+    const step = await playMock(g);
     expectStep(g.c, 'save_error');
     await g.c.abandonPending();
+    const { view } = expectStep(g.c, 'mock_result');
+    const model = mockResult({ items: step.items, answers: mockAnswers(step.items, KINDS), usedMs: 12 * MIN, limitMs: 900_000, previous: { score: 24, at: '2026-10-07T09:00:30' }, at: shownAt });
+    expect(view).toEqual({ ...mockResultView(model), notSaved: true });
+    expect(view).toMatchObject({ score: 27, previous: 24, notSaved: true });
+    // Nothing of the test is stored: only the earlier test and its row.
+    expect((await repo.listBlocks()).map((b) => b.id)).toEqual(['p0']);
+    expect(await repo.listLogicItems()).toEqual([]);
+    await g.c.continueAfterMockResult();
     expect(expectStep(g.c, 'done').view).toEqual({ kind: 'none' });
-    expect(await lost.listBlocks()).toEqual([]);
-    expect(await lost.listLogicItems()).toEqual([]);
-    expect((await lost.listSessions())[0]?.endedAt).not.toBeNull();
+    expect((await repo.listSessions()).find((x) => x.id === g.c.sessionId)?.endedAt).not.toBeNull();
+    // The next test: «в прошлый раз» is still the earlier one, and its result is saved.
+    clock.advance(DAY);
+    const next = await begin(planMock(2), { repo, clock });
+    await playMock(next, () => 'right');
+    expect(expectStep(next.c, 'mock_result').view).toMatchObject({ score: 50, previous: 24, notSaved: false });
+  });
+
+  it('a long answer is stored cut to 32 characters, judged wrong on its full text; the test is written at the first try (U-R44 a)', async () => {
+    const repo = new MockLog();
+    const h = await begin(planMock(0), { repo });
+    const s = expectStep(h.c, 'mock_block');
+    const answers = mockAnswers(s.items, () => 'right');
+    // Place 10 asks a number, place 2 an option: 33 characters each, the option padded with spaces around it.
+    answers[9] = { ...(answers[9] as MockAnswer), given: '1'.repeat(33) };
+    answers[1] = { ...(answers[1] as MockAnswer), given: `  ${'х'.repeat(33)}  ` };
+    await h.c.submitMock(answers, 10 * MIN);
+    expect(expectStep(h.c, 'mock_result').view.score).toBe(48);
+    expect(repo.writes).toEqual(['createSession', 'addBlock']);
+    const rows = await repo.listLogicItems();
+    expect([rows[9]?.givenText, rows[9]?.correct]).toEqual(['1'.repeat(32), false]);
+    expect([rows[1]?.givenText, rows[1]?.correct]).toEqual(['х'.repeat(32), false]);
+  });
+
+  it('times and visits a screen cannot have measured are repaired, with one line in the error log (U-R44 a)', async () => {
+    const repo = new MockLog();
+    const h = await begin(planMock(0), { repo });
+    const s = expectStep(h.c, 'mock_block');
+    const answers = mockAnswers(s.items, () => 'right', () => 4000);
+    const fix = (i: number, a: Partial<MockAnswer>): void => {
+      answers[i] = { ...(answers[i] as MockAnswer), ...a };
+    };
+    fix(0, { timeMs: Number.NaN });
+    fix(1, { timeMs: -5 });
+    fix(2, { timeMs: Number.POSITIVE_INFINITY });
+    fix(3, { timeMs: 950_000 });
+    fix(4, { visits: Number.NaN });
+    fix(5, { visits: -1 });
+    await h.c.submitMock(answers, 10 * MIN);
+    expectStep(h.c, 'mock_result');
+    expect(repo.writes).toEqual(['createSession', 'appendLog', 'addBlock']);
+    const rows = await repo.listLogicItems();
+    expect(rows.slice(0, 5).map((r) => r.timeMs)).toEqual([0, 0, 0, 900_000, 4000]);
+    const [row] = await repo.listBlocks();
+    const items = (JSON.parse(row?.summaryJson ?? '{}') as { items: { timeMs: number; visits: number }[] }).items;
+    expect(items.slice(0, 7).map((x) => [x.timeMs, x.visits])).toEqual([
+      [0, 1],
+      [0, 1],
+      [0, 1],
+      [900_000, 1],
+      [4000, 0],
+      [4000, 0],
+      [4000, 1],
+    ]);
+    const log = (await repo.listLog(10)).filter((l) => l.message === 'session: answers repaired');
+    expect(log).toHaveLength(1);
+    expect(log[0]?.detail).toContain(s.items[0]?.id);
+    // Answers the screen measured well write no log line.
+    const clean = new MockLog();
+    const ok = await begin(planMock(0), { repo: clean });
+    await playMock(ok);
+    expect(clean.writes).toEqual(['createSession', 'addBlock']);
   });
 
   it('answers that are not those of the tasks are a RangeError before anything is written; the test stays on screen', async () => {

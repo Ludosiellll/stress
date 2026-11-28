@@ -13,5 +13,11 @@ describe('StepPending', () => {
     expect(document.activeElement).toBe(exit);
     fireEvent.click(exit);
     expect(onExit).toHaveBeenCalledTimes(1);
+    expect(container.querySelectorAll('p')).toHaveLength(1);
+  });
+
+  it('shows the lines it is given above the way out', () => {
+    render(<StepPending screen="mock-result" title="Как на тесте · 27 ноября · 27 из 50" lines={['Результат не сохранён: в «Результатах» его не будет.']} onExit={vi.fn()} />);
+    expect(screen.getByText('Результат не сохранён: в «Результатах» его не будет.')).toBeTruthy();
   });
 });

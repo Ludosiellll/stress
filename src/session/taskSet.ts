@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import { GIVEN_TEXT_MAX } from '../data/repository';
 import type { LogicItemRow } from '../data/rows';
 import { isCountedSession } from '../engine/derive';
 import { patternStats, type ExerciseState, type LogicDeriveItem } from '../engine/deriveLogic';
@@ -275,9 +276,16 @@ function seriesAnswerNumber(spec: AnswerSpec): number {
 }
 
 /**
+ * The given text as stored (U-R44 a): trimmed and cut to GIVEN_TEXT_MAX characters, so no answer a screen can send makes
+ * the block unsavable. Right or wrong was judged on the full text before (a text that long is never right).
+ */
+const storedGiven = (text: string | null): string | null => (text === null ? null : text.trim().slice(0, GIVEN_TEXT_MAX));
+
+/**
  * The logic_items row of one answered task (§10.3), at `at`: family — the kind; answer — the number of a series family, 0
  * for every other kind; given — the series' answer as a number (null without one or for the other kinds); answerText —
- * encodeAnswer, givenText — encodeGiven; the limit, D_eff and the review number as `o` gives them. A new UUID v4 id.
+ * encodeAnswer, givenText — encodeGiven, trimmed and cut to 32 characters; the limit, D_eff and the review number as `o`
+ * gives them. A new UUID v4 id.
  */
 export function taskRow(
   blockId: string,
@@ -301,10 +309,35 @@ export function taskRow(
     timeLimitMs: o.timeLimitMs,
     at,
     answerText: encodeAnswer(task.answer),
-    givenText: encodeGiven(task.answer, answer.given),
+    givenText: storedGiven(encodeGiven(task.answer, answer.given)),
     dEff: o.dEff,
     reviewStage: o.reviewStage,
   };
+}
+
+/**
+ * A time a screen reported, made one that can be stored (U-R44 a): not a finite number or below 0 → 0, above `limitMs` →
+ * the limit; null when it was fine.
+ */
+export function repairedTime(timeMs: number, limitMs: number): number | null {
+  if (!Number.isFinite(timeMs) || timeMs < 0) return 0;
+  return timeMs > limitMs ? limitMs : null;
+}
+
+/**
+ * The answers of a set with every time a screen cannot have measured repaired by repairedTime against the limit of its
+ * task (an answer without a task of its own is left to scoreSet), and a line per repair: «{task}: timeMs {was} → {now}».
+ */
+export function repairTaskAnswers(items: readonly SetItem[], answers: readonly TaskAnswer[]): { answers: TaskAnswer[]; repairs: string[] } {
+  const repairs: string[] = [];
+  const fixed = answers.map((a, i): TaskAnswer => {
+    const limit = items[i]?.timeLimitMs ?? Number.POSITIVE_INFINITY;
+    const timeMs = repairedTime(a.timeMs, limit);
+    if (timeMs === null) return a;
+    repairs.push(`${a.itemId}: timeMs ${String(a.timeMs)} → ${String(timeMs)}`);
+    return { ...a, timeMs };
+  });
+  return { answers: fixed, repairs };
 }
 
 /** The logic_items rows of a scored set (§10.3), all at `at`, in the order of the tasks: taskRow with the limit, D_eff and review number of each. */

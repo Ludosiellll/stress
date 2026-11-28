@@ -5,7 +5,7 @@ import type { SessionPlan } from '../../engine/planner';
 import type { Platform } from '../../platform';
 import { isBlockStep, SessionController, type SessionStartOptions } from '../../session/controller';
 import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type DiscardOutcome, type SeriesAnswer, type Step } from '../../session/steps';
-import { mockHeader, scoreLine } from '../../session/wording/mock';
+import { mockHeader, NOT_SAVED_LINE, scoreLine } from '../../session/wording/mock';
 import { setPauseLine } from '../../session/wording/service';
 import { taskHeader } from '../../session/wording/task';
 import { e2eHooks } from '../../testing/e2eHooks';
@@ -533,7 +533,14 @@ function SessionFlow({
       // No screen of «Как на тесте» yet (task I5b): nothing in the interface leads here before it.
       return <StepPending screen="mock" title={mockHeader(step.items.length)} onExit={exit} />;
     case 'mock_result':
-      return <StepPending screen="mock-result" title={`${step.view.title} · ${scoreLine(step.view)}`} onExit={exit} />;
+      return (
+        <StepPending
+          screen="mock-result"
+          title={`${step.view.title} · ${scoreLine(step.view)}`}
+          lines={step.view.notSaved ? [NOT_SAVED_LINE] : []}
+          onExit={exit}
+        />
+      );
     case 'lesson':
       return (
         <Lesson

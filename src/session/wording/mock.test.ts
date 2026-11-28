@@ -16,6 +16,7 @@ import {
   LEVEL_SCALE,
   LEVEL_WORDS,
   MOCK_TIPS,
+  NOT_SAVED_LINE,
   levelScaleName,
   mockHeader,
   mockResultView,
@@ -109,6 +110,15 @@ describe('mockResultView: the head of the result (spec §5.5)', () => {
     expect(view(firsts(24)).goalLine).toBe('До цели не хватает 1.');
     expect(view(firsts(25)).goalLine).toBeNull();
     expect(view(firsts(40)).goalLine).toBeNull();
+  });
+});
+
+describe('mockResultView: a result that was not saved (U-R44 c)', () => {
+  it('notSaved is false unless the write was given up on; the line the screen shows then', () => {
+    expect(view(firsts(27)).notSaved).toBe(false);
+    expect(mockResultView(model(firsts(27)), { notSaved: true })).toEqual({ ...view(firsts(27)), notSaved: true });
+    expect(NOT_SAVED_LINE).toBe('Результат не сохранён: в «Результатах» его не будет.');
+    expect(findForbidden(NOT_SAVED_LINE, { mock: true })).toEqual([]);
   });
 });
 
@@ -234,8 +244,16 @@ describe('mockResultView: next to the button, the figures, «Подробнее�
 });
 
 describe('mockResultView: one list of tasks, one score (Review Focus 2, spec §7.12 rule 11; §12.4)', () => {
-  const kindArb = fc.array(fc.constantFrom<MockKind>('right', 'right', 'wrong', 'none'), { minLength: 50, maxLength: 50 });
-  const timeArb = fc.array(fc.integer({ min: 0, max: 100_000 }), { minLength: 50, maxLength: 50 });
+  const kindsOf = (...kinds: MockKind[]) => fc.array(fc.constantFrom<MockKind>(...kinds), { minLength: 50, maxLength: 50 });
+  // Mixed tests, and the tests that need a spare tip: (nearly) all answered, mostly right or one wrong in three.
+  const kindArb = fc.oneof(kindsOf('right', 'right', 'wrong', 'none'), kindsOf('right', 'right', 'right', 'right', 'right', 'wrong'), kindsOf('right', 'right', 'wrong'));
+  const timesOf = (max: number) => fc.array(fc.integer({ min: 0, max }), { minLength: 50, maxLength: 50 });
+  // Any times; quick ones (the hurry); quick ones with one long task.
+  const timeArb = fc.oneof(
+    timesOf(100_000),
+    timesOf(11_000),
+    fc.tuple(timesOf(11_000), fc.nat(49)).map(([t, k]) => t.map((x, i) => (i === k ? 95_000 : x))),
+  );
   const prevArb = fc.option(fc.integer({ min: 0, max: 50 }), { nil: null });
 
   it('the level is a function of the score; the score, the lines, the counts and the tips come from the same tasks; no forbidden word', () => {
@@ -277,6 +295,8 @@ describe('mockResultView: one list of tasks, one score (Review Focus 2, spec §7
         }
         expect(v.tips.length).toBeGreaterThanOrEqual(2);
         expect(v.tips.length).toBeLessThanOrEqual(3);
+        // Two tips never contradict each other (U-R44 b): «Темп хороший» stands next to neither the hurry nor the long task.
+        if (v.tips.includes(MOCK_TIPS[2]) || v.tips.includes(MOCK_TIPS[4])) expect(v.tips).not.toContain(MOCK_TIPS[7]);
         for (const s of strings(v)) expect(findForbidden(s, { mock: true }), s).toEqual([]);
       }),
       { numRuns: 1000 },

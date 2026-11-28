@@ -63,7 +63,7 @@ import {
 } from './blocks';
 import { cardDone, warmupToday, type CardWarmup } from './cardDone';
 import { instructionView } from './instructionView';
-import { mockParams, mockResult, mockRows, mockSummary, previousMock } from './mockResult';
+import { mockParams, mockResult, mockRows, mockSummary, previousMock, repairMockAnswers } from './mockResult';
 import {
   appendPast,
   hasPlayedMode,
@@ -98,7 +98,7 @@ import {
   type StepOf,
   type TaskAnswer,
 } from './steps';
-import { buildSet, lastShownOf, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
+import { buildSet, lastShownOf, repairTaskAnswers, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
 import { cardDoneView } from './wording/cardDone';
 import { mockResultView } from './wording/mock';
 import { restLine } from './wording/rest';
@@ -504,8 +504,10 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  *   ratings — never a module state nor a check row. Esc in a set (discardSet, §8.7) keeps the solved tasks as a block and
  *   plays the rest of the segment as a new one; the segment plays blocks until its tasks are stored.
  * - «Как на тесте» (a `mock` session of one `mock` segment, §5, §11.4): the test (`mock_block`), its result once its one
- *   block with its tasks is stored (`mock_result`), then `done` without a card. Nothing else is written: no check row,
- *   no exercise_state, no ratings, no module_state.
+ *   block with its tasks is stored (`mock_result`; given up on, the result from memory marked notSaved), then `done`
+ *   without a card. Nothing else is written: no check row, no exercise_state, no ratings, no module_state.
+ * - Nothing a screen can send loses the work (U-R44 a): times and visits it cannot have measured are repaired before a
+ *   set or a test is scored (one error-log line), and a given text is stored trimmed and cut to 32 characters.
  */
 export class SessionController {
   readonly sessionId = uuidv4();
@@ -816,19 +818,38 @@ export class SessionController {
    */
   async submitTaskSet(answers: readonly TaskAnswer[]): Promise<void> {
     const step = this.take('task_set');
-    const results = scoreSet(step.items, answers);
+    const results = this.scoreSetRepaired(step.items, answers);
     await this.exclusive(() => this.storeSet(results));
   }
 
   /**
+   * scoreSet of answers whose times a screen cannot have measured are repaired first (repairTaskAnswers, U-R44 a): no
+   * answer list can make the block unsavable. The repairs, if any, go to the error log as one line.
+   */
+  private scoreSetRepaired(items: readonly SetItem[], answers: readonly TaskAnswer[]): SetItemResult[] {
+    const { answers: fixed, repairs } = repairTaskAnswers(items, answers);
+    const results = scoreSet(items, fixed);
+    this.logRepairs(repairs);
+    return results;
+  }
+
+  /** One error-log line for the repairs of one answer list (U-R44 a), so a screen defect stays visible; none without them. */
+  private logRepairs(repairs: readonly string[]): void {
+    if (repairs.length > 0) this.logLater('session: answers repaired', { sessionId: this.sessionId, repairs });
+  }
+
+  /**
    * The answers of the test on screen (§5.3, §5.4: one per task, in order) and the time it took (RangeError before
-   * anything changes for answers that are not those of its tasks, or a time that is not a number ≥ 0): its result is
+   * anything changes for answers that are not those of its tasks, or a time that is not a number ≥ 0): the per-task times
+   * and visits a screen cannot have measured are repaired (repairMockAnswers, one error-log line, U-R44 a), its result is
    * scored, the test is stored as one block with its tasks (storeMock), then its result.
    */
   async submitMock(answers: readonly MockAnswer[], usedMs: number): Promise<void> {
     const step = this.take('mock_block');
     const run = this.mockRun();
-    const result = mockResult({ items: step.items, answers, usedMs, limitMs: step.limitMs, previous: this.previousMock, at: run.startedAt });
+    const { answers: fixed, repairs } = repairMockAnswers(answers, step.limitMs);
+    const result = mockResult({ items: step.items, answers: fixed, usedMs, limitMs: step.limitMs, previous: this.previousMock, at: run.startedAt });
+    this.logRepairs(repairs);
     await this.exclusive(() => this.storeMock(run, result));
   }
 
@@ -1516,7 +1537,7 @@ export class SessionController {
     const run = this.setRun();
     const solved = answered.length;
     if (solved > step.items.length) throw new RangeError(`discardBlock: ${String(solved)} answers for a set of ${String(step.items.length)} tasks`);
-    const results = scoreSet(step.items.slice(0, solved), answered);
+    const results = this.scoreSetRepaired(step.items.slice(0, solved), answered);
     const onScreen = step.items[solved];
     if (onScreen !== undefined) {
       const { pattern, seed, targetD } = onScreen.task;
@@ -1678,7 +1699,8 @@ export class SessionController {
    * The block of the test (§5.6): module `mock`, both levels 0, score = right / tasks, no flags, paramsJson and summaryJson
    * of mockParams and mockSummary, one logic_items row per task (mockRows: no limit, no D_eff, no review number). One
    * write, addBlock with its tasks — no cache, no check row. Once it is stored, the result (mockResultView); a block given
-   * up on leaves no trace, and no result: the session ends.
+   * up on («Пропустить») leaves no trace — the next test reads as if this one was not taken — and still shows its result,
+   * from memory, marked notSaved (U-R44 c).
    */
   private async storeMock(run: MockRun, result: ReturnType<typeof mockResult>): Promise<void> {
     const id = uuidv4();
@@ -1705,7 +1727,9 @@ export class SessionController {
           this.ownBlocks.set(id, this.plan.kind);
           this.current = { kind: 'mock_result', view: mockResultView(result) };
         },
-        onAbandon: () => this.enterSegment(run.index + 1),
+        onAbandon: () => {
+          this.current = { kind: 'mock_result', view: mockResultView(result, { notSaved: true }) };
+        },
       },
       writes,
     );

@@ -30,6 +30,8 @@ export interface MockResultView {
   figuresNote: string;
   details: ReadonlyArray<{ label: string; value: string }>;
   mistakes: readonly MistakeView[];
+  /** The write was given up on («Пропустить»): the result is shown from memory and is not stored (U-R44 c). */
+  notSaved: boolean;
 }
 
 /** The names of the groups, as the table of §5.1 has them, in the order of «Итого». */
@@ -74,6 +76,9 @@ export const MOCK_TIPS: Readonly<Record<MockTipId, string>> = {
 };
 
 const EVEN_LINE = 'Результат ровный по всем видам заданий.';
+
+/** Above the button of a result that was not saved (U-R44 c). */
+export const NOT_SAVED_LINE = 'Результат не сохранён: в «Результатах» его не будет.';
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const names = (groups: readonly MockGroup[]): string => groups.map((g) => GROUP_NAMES[g]).join(' и ');
@@ -139,8 +144,8 @@ function details(m: MockResultModel): MockResultView['details'] {
   ];
 }
 
-/** The result screen of a test (§5.5) from its model. */
-export function mockResultView(m: MockResultModel): MockResultView {
+/** The result screen of a test (§5.5) from its model; `notSaved` — its write was given up on (U-R44 c). */
+export function mockResultView(m: MockResultModel, o: { notSaved?: boolean } = {}): MockResultView {
   return {
     title: `${EXERCISES.mock.title} · ${dayMonth(new Date(m.at))}`,
     score: m.score,
@@ -155,5 +160,6 @@ export function mockResultView(m: MockResultModel): MockResultView {
     figuresNote: FIGURES_NOTE,
     details: details(m),
     mistakes: m.mistakes.map((r) => mistakeView({ task: r.task, given: r.given, reason: r.given === null ? 'skipped' : 'wrong' })),
+    notSaved: o.notSaved ?? false,
   };
 }
