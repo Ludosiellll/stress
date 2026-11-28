@@ -80,24 +80,31 @@ const variants = (ps: readonly Rational[], step: number, m: readonly [number, nu
 
 type Gender = 'm' | 'f' | 'n';
 
-/** A thing for the home in the nominative and the genitive, with its gender. */
+/** A thing for the home in the nominative and the genitive, with its gender and the prices it is believable at. */
 interface Good {
   nom: string;
   gen: string;
   gender: Gender;
+  /** The lowest and the highest believable price, руб. */
+  band: readonly [number, number];
 }
 
-/** Cheap things for the home (§2.9: at least five), three of each gender. */
+/**
+ * Cheap things for the home (§2.9: at least five; L-R44: each with its prices). Every price of the table, 80…5000 руб.,
+ * has goods of all three genders.
+ */
 const GOODS: readonly Good[] = [
-  { nom: 'чайник', gen: 'чайника', gender: 'm' },
-  { nom: 'лампа', gen: 'лампы', gender: 'f' },
-  { nom: 'рюкзак', gen: 'рюкзака', gender: 'm' },
-  { nom: 'кресло', gen: 'кресла', gender: 'n' },
-  { nom: 'куртка', gen: 'куртки', gender: 'f' },
-  { nom: 'утюг', gen: 'утюга', gender: 'm' },
-  { nom: 'сковорода', gen: 'сковороды', gender: 'f' },
-  { nom: 'одеяло', gen: 'одеяла', gender: 'n' },
-  { nom: 'зеркало', gen: 'зеркала', gender: 'n' },
+  { nom: 'кружка', gen: 'кружки', gender: 'f', band: [80, 800] },
+  { nom: 'полотенце', gen: 'полотенца', gender: 'n', band: [80, 1500] },
+  { nom: 'фонарик', gen: 'фонарика', gender: 'm', band: [80, 1500] },
+  { nom: 'лампа', gen: 'лампы', gender: 'f', band: [300, 4000] },
+  { nom: 'зеркало', gen: 'зеркала', gender: 'n', band: [300, 5000] },
+  { nom: 'сковорода', gen: 'сковороды', gender: 'f', band: [400, 4000] },
+  { nom: 'чайник', gen: 'чайника', gender: 'm', band: [600, 5000] },
+  { nom: 'утюг', gen: 'утюга', gender: 'm', band: [800, 5000] },
+  { nom: 'одеяло', gen: 'одеяла', gender: 'n', band: [800, 5000] },
+  { nom: 'рюкзак', gen: 'рюкзака', gender: 'm', band: [800, 5000] },
+  { nom: 'куртка', gen: 'куртки', gender: 'f', band: [2000, 5000] },
 ];
 
 /** The words that follow the gender: «он стоил», «она стоила», «оно стоило»; «его», «её». */
@@ -139,13 +146,20 @@ const DISCOUNT_ROWS: readonly DiscountRow[] = [
 ];
 
 /**
- * The part of the price through its share, so that the line says how it is found: «25 % — это 1/4 цены: 1840 : 4 =
- * 460.», «15 % — это 3/20 цены: 520 : 20 × 3 = 78.», «12,5 % — это 1/8 цены: 1840 : 8 = 230.»
+ * How the part d of the price is found, with the parts a person uses (L-R44). 5 % and 15 % through 10 % and its half:
+ * «10 % — десятая часть: 520 : 10 = 52; 5 % — половина от 10 %: 52 : 2 = 26.», for 15 % then «15 % от 520 = 52 + 26 =
+ * 78.»; every other percent through its share: «25 % — это 1/4 цены: 1840 : 4 = 460.», «12,5 % — это 1/8 цены: …».
  */
-function partLine(p: Rational, X: number, d: Rational): string {
+function partSteps(p: Rational, X: number, d: Rational): string[] {
+  if (ratEq(p, rat(5)) || ratEq(p, rat(15))) {
+    const tenth = ratDiv(rat(X), rat(10));
+    const half = ratDiv(tenth, rat(2));
+    const through = `10 % — десятая часть: ${show(X)} : 10 = ${show(tenth)}; 5 % — половина от 10 %: ${show(tenth)} : 2 = ${show(half)}.`;
+    return ratEq(p, rat(5)) ? [through] : [through, `15 % от ${show(X)} = ${show(tenth)} + ${show(half)} = ${show(d)}.`];
+  }
   const share = shareOf(p);
   const times = share.n === 1 ? '' : ` × ${show(share.n)}`;
-  return `${show(p)} % — это ${fraction(share)} цены: ${show(X)} : ${show(share.d)}${times} = ${show(d)}.`;
+  return [`${show(p)} % — это ${fraction(share)} цены: ${show(X)} : ${show(share.d)}${times} = ${show(d)}.`];
 }
 
 function discountBuild(rng: Rng, targetD: number): TaskDraft {
@@ -154,11 +168,12 @@ function discountBuild(rng: Rng, targetD: number): TaskDraft {
   const X = step * rng.int(...m);
   const down = coin(rng);
   const wrap = rng.int(0, DISCOUNT_WRAPS.length - 1);
-  const good = rng.pick(GOODS);
+  // The good is drawn after the price, among those believable at it (L-R44): a draw, not a repair.
+  const good = rng.pick(GOODS.filter(({ band }) => band[0] <= X && X <= band[1]));
   const d = ratMul(rat(X), shareOf(p));
   const price = down ? ratSub(rat(X), d) : ratAdd(rat(X), d);
   const text = (DISCOUNT_WRAPS[wrap] as (typeof DISCOUNT_WRAPS)[number])(good, show(X), show(p), down);
-  const steps = [partLine(p, X, d), `${show(X)} ${down ? MINUS : '+'} ${show(d)} = ${show(price)}.`];
+  const steps = [...partSteps(p, X, d), `${show(X)} ${down ? MINUS : '+'} ${show(d)} = ${show(price)}.`];
   return draftOf(row, { text, answer: rubles(price), steps, params: { kind: down ? 'discount' : 'markup', wrap, good: good.nom, X, p: show(p) } });
 }
 
@@ -179,22 +194,31 @@ const REVERSE_ROWS: readonly ReverseRow[] = [
 ];
 
 /**
- * «После скидки 25 % осталось 75 % цены.», «75 % — это 1350, значит 1 % — 18, а вся цена — 1800.» and the same for a
- * rise; a fractional p through the share: «осталось 7/8 цены», «цена — это 4/3 прежней».
+ * «После скидки 20 % осталось 80 % цены.», then through a convenient part of the old price, so that every number is
+ * whole (L-R44): 10 % for p of 10, 20, 50 and 25 % for p of 25, 75 — «80 % — это 1152, значит 10 % — 1152 : 8 = 144, а
+ * вся цена — 144 × 10 = 1440.»; a discount of 75 % leaves that part itself («25 % — это 505, а вся цена — 505 × 4 =
+ * 2020.»), a rise of 100 % doubles the price («200 % — это 5800, а прежняя цена — 5800 : 2 = 2900.»). A fractional p
+ * through the share: «7/8 цены — это 763, значит 1/8 — 763 : 7 = 109, а вся цена — 109 × 8 = 872.»
  */
 function reverseSteps(p: Rational, down: boolean, Y: Rational, X: number): string[] {
+  const whole = down ? 'а вся цена' : 'а прежняя цена';
   if (p.d === 1) {
     const left = down ? ratSub(HUNDRED, p) : ratAdd(HUNDRED, p);
-    const one = `${show(left)} % — это ${show(Y)}, значит 1 % — ${show(ratDiv(Y, left))}`;
-    return down
-      ? [`После скидки ${show(p)} % осталось ${show(left)} % цены.`, `${one}, а вся цена — ${show(X)}.`]
-      : [`После повышения на ${show(p)} % цена — это ${show(left)} % прежней.`, `${one}, а прежняя цена — ${show(X)}.`];
+    const first = down ? `После скидки ${show(p)} % осталось ${show(left)} % цены.` : `После повышения на ${show(p)} % цена — это ${show(left)} % прежней.`;
+    const s = p.n % 50 === 25 ? 25 : 10;
+    const times = ratDiv(HUNDRED, rat(s));
+    if (left.n === s) return [first, `${show(left)} % — это ${show(Y)}, ${whole} — ${show(Y)} × ${show(times)} = ${show(X)}.`];
+    if (left.n === 200) return [first, `${show(left)} % — это ${show(Y)}, ${whole} — ${show(Y)} : 2 = ${show(X)}.`];
+    const k = ratDiv(left, rat(s));
+    const part = ratDiv(Y, k);
+    return [first, `${show(left)} % — это ${show(Y)}, значит ${show(s)} % — ${show(Y)} : ${show(k)} = ${show(part)}, ${whole} — ${show(part)} × ${show(times)} = ${show(X)}.`];
   }
   const part = down ? ratSub(ONE, shareOf(p)) : ratAdd(ONE, shareOf(p));
-  const one = `значит 1/${show(part.d)} — ${show(ratDiv(Y, rat(part.n)))}`;
+  const one = ratDiv(Y, rat(part.n));
+  const rest = `значит 1/${show(part.d)} — ${show(Y)} : ${show(part.n)} = ${show(one)}, ${whole} — ${show(one)} × ${show(part.d)} = ${show(X)}.`;
   return down
-    ? [`После скидки ${show(p)} % осталось ${fraction(part)} цены.`, `${fraction(part)} цены — это ${show(Y)}, ${one}, а вся цена — ${show(X)}.`]
-    : [`После повышения на ${show(p)} % цена — это ${fraction(part)} прежней.`, `${fraction(part)} прежней цены — это ${show(Y)}, ${one}, а прежняя цена — ${show(X)}.`];
+    ? [`После скидки ${show(p)} % осталось ${fraction(part)} цены.`, `${fraction(part)} цены — это ${show(Y)}, ${rest}`]
+    : [`После повышения на ${show(p)} % цена — это ${fraction(part)} прежней.`, `${fraction(part)} прежней цены — это ${show(Y)}, ${rest}`];
 }
 
 function reverseBuild(rng: Rng, targetD: number): TaskDraft {
@@ -266,7 +290,9 @@ function twiceBuild(rng: Rng, targetD: number): TaskDraft {
   const X = 400 * rng.int(1, 25);
   const price = ratMul(rat(X), shareOf(total));
   const text = `Товар стоил ${show(X)} руб. Цену ${order}. Сколько он стоит теперь?`;
-  return draftOf(row, { text, answer: rubles(price), steps: [...steps, `${show(total)} % от ${show(X)} — это ${show(price)} руб.`], params: { kind: 'rubles', ...params, X } });
+  const onePercent = ratDiv(rat(X), HUNDRED);
+  const last = `1 % от ${show(X)} — ${show(onePercent)}, а ${show(total)} % — ${show(onePercent)} × ${show(total)} = ${show(price)} руб.`;
+  return draftOf(row, { text, answer: rubles(price), steps: [...steps, last], params: { kind: 'rubles', ...params, X } });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -296,7 +322,11 @@ function restBuild(rng: Rng, targetD: number): TaskDraft | null {
   const answer = numberAnswer(ratMul(ratSub(ONE, used), HUNDRED), { unitLabel: '%' });
   const { text, done } = REST_WRAPS[wrap] as (typeof REST_WRAPS)[number];
   const converted = `${fraction(second)} = ${show(y)} %.`;
-  const steps = [percentFirst ? converted : `${fraction(first)} = ${show(x)} %, ${converted}`, `${done} ${show(ratAdd(x, y))} %, осталось ${show(ratSub(HUNDRED, ratAdd(x, y)))} %.`];
+  const sum = ratAdd(x, y);
+  const steps = [
+    percentFirst ? converted : `${fraction(first)} = ${show(x)} %, ${converted}`,
+    `${done} ${show(x)} + ${show(y)} = ${show(sum)} %, осталось 100 − ${show(sum)} = ${show(ratSub(HUNDRED, sum))} %.`,
+  ];
   const shares = percentFirst ? { kind: 'percent', p: toNumber(x) } : { kind: 'fractions', a: first.n, b: first.d };
   return draftOf(row, { text: text(percentFirst ? `${show(x)} %` : fraction(first), fraction(second)), answer, steps, params: { ...shares, wrap, c: second.n, d: second.d } });
 }
