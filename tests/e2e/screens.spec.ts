@@ -320,6 +320,9 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
   await startDiagnostic(page);
   await untilInstruction(page, 'ПЗМР');
   await shot(page, 'instruction');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await shot(page, 'instruction-720');
+  await page.setViewportSize({ width: 1280, height: 800 });
   // A long press delay keeps the first circle on screen for the shot (window 1000 ms at level 0).
   await setPressDelay(page, 800);
   await begin(page);
@@ -756,6 +759,179 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   const discards = section('Прерванные блоки по неделям');
   await discards.screenshot({ path: 'test-results/screens/progress-discards.png' });
   await shot(page, 'progress-0.3.0-full', true);
+});
+
+/** Computed style properties read from an element; `background` is the colour that shows (see `computedStyles`). */
+type Styles = Record<string, string>;
+
+/**
+ * The computed `props` of the first element matching `selector`, and `background`: its background colour or, while that
+ * is transparent, the nearest ancestor's, the colour the element is seen on.
+ */
+async function computedStyles(page: Page, selector: string, props: readonly string[]): Promise<Styles> {
+  const element = page.locator(selector).first();
+  await expect(element).toBeVisible();
+  return element.evaluate((el, names) => {
+    const css = getComputedStyle(el);
+    const out: Record<string, string> = {};
+    for (const name of names) out[name] = css.getPropertyValue(name);
+    let node: Element | null = el;
+    let background = 'rgba(0, 0, 0, 0)';
+    while (node !== null && background === 'rgba(0, 0, 0, 0)') {
+      background = getComputedStyle(node).backgroundColor;
+      node = node.parentElement;
+    }
+    out['background'] = background;
+    return out;
+  }, props);
+}
+
+/** The font of 0.3.0, the stack `--font-stimulus` keeps for the signal screens (spec §9.4, §9.6). */
+const STIMULUS_FONT = '"Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif';
+
+/** What the root of every signal screen had from `body` in 0.3.0 (spec §9.6), and the colour it is seen on. */
+const ROOT_PROPS = ['font-family', 'font-size', 'line-height', 'font-weight', 'color'] as const;
+const root = (background: string): Styles => ({
+  'font-family': STIMULUS_FONT,
+  'font-size': '16px',
+  'line-height': '24px',
+  'font-weight': '400',
+  color: 'rgb(232, 232, 232)',
+  background,
+});
+
+/** The cells of the tables and of the memory grid, buttons with the button rule of 0.3.0 under their own (spec §9.6). */
+const CELL_PROPS = ['font-family', 'font-size', 'min-height', 'border-radius', 'font-weight', 'color', 'background-color', 'border-color', 'padding', 'cursor'] as const;
+
+/**
+ * The computed styles of the signal screens as 0.3.0 drew them, written down on the 0.3.0 stylesheet before it was
+ * split (U2a): the new tokens, fonts and the 18 px base of the new screens must not reach them (spec §9.6, §13.1).
+ */
+test('stimulus screens keep their computed styles', async ({ page }) => {
+  test.setTimeout(300_000);
+  // Scale 0.3: a 90 s memory budget reaches the third block (digits → positions → card).
+  await openApp(page, '/?e2e=1&scale=0.3');
+  expect(await computedStyles(page, 'html', ['font-size', 'line-height'])).toMatchObject({ 'font-size': '16px', 'line-height': '24px' });
+
+  // A reaction screen with its key legend: free «Струп».
+  await startExercise(page, 'stroop');
+  await playSession(page, { stopAt: 'instruction' });
+  await setPressDelay(page, 800);
+  await begin(page);
+  expect(await computedStyles(page, '[data-screen="reaction"]', ROOT_PROPS)).toEqual(root('rgb(43, 43, 43)'));
+  expect(await computedStyles(page, '.reaction-legend', ['font-family', 'font-size', 'line-height', 'color', 'text-align', 'bottom'])).toEqual({
+    'font-family': STIMULUS_FONT,
+    'font-size': '20px',
+    'line-height': '30px',
+    color: 'rgb(154, 154, 154)',
+    'text-align': 'center',
+    bottom: '32px',
+    background: 'rgb(43, 43, 43)',
+  });
+  await cancelPendingPresses(page);
+  await setPressDelay(page, 280);
+  await endSession(page);
+
+  // Both tables: the red-black one and Шульте.
+  // The grid is min(92vh, 92vw) = 736 px square at 1280×800; the digits are 0.42 of a cell (7×7 and 5×5).
+  for (const [module, fontSize] of [['gorbov', '44.16px'], ['schulte', '61.824px']] as const) {
+    await startExercise(page, module);
+    await playSession(page, { stopAt: 'table' });
+    expect(await computedStyles(page, '[data-screen="table"]', ROOT_PROPS), module).toEqual(root('rgb(31, 31, 31)'));
+    const ink = { black: 'rgb(17, 17, 17)', red: 'rgb(214, 69, 69)' };
+    for (const [color, rgb] of Object.entries(ink)) {
+      const cell = page.locator(`.table-cell[data-color="${color}"]`);
+      if ((await cell.count()) === 0) continue;
+      expect(await computedStyles(page, `.table-cell[data-color="${color}"]`, CELL_PROPS), `${module} ${color}`).toEqual({
+        'font-family': STIMULUS_FONT,
+        'font-size': fontSize,
+        'min-height': '0px',
+        'border-radius': '0px',
+        'font-weight': '700',
+        color: rgb,
+        'background-color': 'rgb(232, 232, 232)',
+        // `border: none` leaves the border colour at the text colour.
+        'border-color': rgb,
+        padding: '0px',
+        cursor: 'pointer',
+        background: 'rgb(232, 232, 232)',
+      });
+    }
+    await endSession(page);
+  }
+
+  // The number series.
+  await startExercise(page, 'numseries');
+  await playSession(page, { stopAt: 'series' });
+  expect(await computedStyles(page, '[data-screen="series"]', ROOT_PROPS)).toEqual(root('rgb(31, 31, 31)'));
+  expect(await computedStyles(page, '.series-text', ['font-family', 'font-size', 'font-weight', 'line-height', 'color'])).toEqual({
+    'font-family': STIMULUS_FONT,
+    'font-size': '41.6px',
+    'font-weight': '600',
+    'line-height': '62.4px',
+    color: 'rgb(232, 232, 232)',
+    background: 'rgb(31, 31, 31)',
+  });
+  expect(await computedStyles(page, '.series-input', ['font-family', 'font-size', 'color', 'background-color', 'border-color', 'outline'])).toEqual({
+    'font-family': STIMULUS_FONT,
+    'font-size': '28.8px',
+    color: 'rgb(232, 232, 232)',
+    'background-color': 'rgb(42, 42, 42)',
+    'border-color': 'rgb(58, 58, 58)',
+    outline: 'rgb(214, 69, 69) solid 2px',
+    background: 'rgb(42, 42, 42)',
+  });
+  await endSession(page);
+
+  // Memory: the typed answer of digits, the grid of cells, the 3×3 card.
+  await startExercise(page, 'memory');
+  await playSession(page, { stopAt: 'instruction' });
+  await begin(page);
+  const response = page.locator('.memory-response[data-e2e-answer]');
+  await expect(response).toBeVisible({ timeout: 30_000 });
+  expect(await computedStyles(page, '[data-screen="memory"]', ROOT_PROPS)).toEqual(root('rgb(43, 43, 43)'));
+  expect(await computedStyles(page, '.memory-typed', ['font-family', 'font-size', 'font-weight', 'line-height', 'color'])).toEqual({
+    'font-family': STIMULUS_FONT,
+    'font-size': '41.6px',
+    'font-weight': '600',
+    'line-height': '62.4px',
+    color: 'rgb(232, 232, 232)',
+    background: 'rgb(43, 43, 43)',
+  });
+  expect(await computedStyles(page, '.memory-response .muted', ['font-size', 'color'])).toMatchObject({ 'font-size': '16px', color: 'rgb(154, 154, 154)' });
+  await untilInstruction(page, 'Память', 'Клетки загораются');
+  await begin(page);
+  await expect(page.locator('.memory-cell').first()).toBeVisible({ timeout: 30_000 });
+  const cell = await computedStyles(page, '.memory-cell', CELL_PROPS);
+  expect({ ...cell, 'font-size': '' }).toEqual({
+    'font-family': STIMULUS_FONT,
+    'font-size': '',
+    'min-height': '48px',
+    'border-radius': '0px',
+    'font-weight': '700',
+    color: 'rgb(31, 31, 31)',
+    'background-color': 'rgba(0, 0, 0, 0)',
+    'border-color': 'rgb(122, 122, 122)',
+    padding: '0px',
+    cursor: 'pointer',
+    background: 'rgb(43, 43, 43)',
+  });
+  expect(await computedStyles(page, '.memory-response button.primary', ['font-family', 'font-size', 'font-weight', 'min-height', 'color', 'background-color', 'border-color'])).toEqual({
+    'font-family': STIMULUS_FONT,
+    'font-size': '18.4px',
+    'font-weight': '700',
+    'min-height': '40px',
+    color: 'rgb(255, 255, 255)',
+    'background-color': 'rgb(201, 60, 60)',
+    'border-color': 'rgb(201, 60, 60)',
+    background: 'rgb(201, 60, 60)',
+  });
+  await untilInstruction(page, 'Память', 'На карточке');
+  await begin(page);
+  await expect(page.locator('.memory-response[data-mode="card3x3"]')).toBeVisible({ timeout: 30_000 });
+  expect(await computedStyles(page, '[data-screen="memory"]', ROOT_PROPS)).toEqual(root('rgb(43, 43, 43)'));
+  expect(await computedStyles(page, '.memory-typed', ['font-family', 'font-size'])).toMatchObject({ 'font-family': STIMULUS_FONT, 'font-size': '41.6px' });
+  await endSession(page);
 });
 
 test('screens: the overload phase on Home; memory grid, card and grid answer', async ({ page }) => {

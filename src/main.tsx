@@ -2,7 +2,12 @@ import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { installE2eHooks } from './testing/e2eHooks';
 import App from './ui/App';
-import './ui/theme.css';
+import './ui/fonts';
+import './ui/styles/tokens.css';
+import './ui/styles/paper.css';
+import './ui/styles/device.css';
+import './ui/styles/legacy.css';
+import './ui/styles/stimulus.css';
 
 // Only with ?e2e=1 in the address; otherwise nothing is exposed.
 const hooks = installE2eHooks(window);

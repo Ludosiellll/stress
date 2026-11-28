@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { MemoryRepository } from '../data/memoryRepository';
 import { block, item, session } from '../data/repository.contract';
 import { deriveRatings } from '../engine/derive';
@@ -86,6 +86,64 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(await screen.findByRole('button', { name: 'Начать тренировку' })).toBeTruthy();
     expect(calls).toBe(2);
+  });
+});
+
+describe('the world on display (spec §9.1, §9.2)', () => {
+  const world = (): [string | undefined, string | undefined] => [document.documentElement.dataset.world, document.documentElement.dataset.theme];
+  const inSession = (): boolean => screen.queryByRole('region', { name: 'Сессия' }) !== null;
+
+  beforeEach(() => {
+    delete document.documentElement.dataset.world;
+    delete document.documentElement.dataset.theme;
+  });
+
+  /** Escape on the pre-session check goes back home (its key listener is attached a task after it mounts). */
+  async function leaveSession(): Promise<void> {
+    await settleUntil(() => {
+      if (inSession()) fireEvent.keyDown(document.body, { key: 'Escape' });
+      return !inSession() && screen.queryByRole('button', { name: 'Начать тренировку' }) !== null;
+    }, 'back home');
+  }
+
+  it('Home and the other sections are paper, light; the new screens sit in .app-chrome', async () => {
+    await renderApp();
+    expect(world()).toEqual(['paper', 'light']);
+    expect(document.querySelector('main')?.classList.contains('app-chrome')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Настройки' }));
+    await screen.findByRole('heading', { name: 'Настройки' });
+    expect(world()).toEqual(['paper', 'light']);
+  });
+
+  it('a training session is the device; leaving it is paper again', async () => {
+    await renderApp();
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    await screen.findByRole('region', { name: 'Сессия' });
+    expect(world()).toEqual(['device', 'light']);
+    // The session window holds its own .app-chrome, so the page around it has none: no new rule reaches a signal screen.
+    expect(document.querySelector('main')?.classList.contains('app-chrome')).toBe(false);
+    await leaveSession();
+    expect(world()).toEqual(['paper', 'light']);
+    expect(document.querySelector('main')?.classList.contains('app-chrome')).toBe(true);
+  });
+
+  it('the control diagnostic is the device', async () => {
+    await renderApp();
+    fireEvent.click(screen.getByRole('button', { name: 'Контрольная диагностика' }));
+    await screen.findByRole('region', { name: 'Сессия' });
+    expect(world()).toEqual(['device', 'light']);
+    await leaveSession();
+    expect(world()).toEqual(['paper', 'light']);
+  });
+
+  it('a free exercise is the device', async () => {
+    await renderApp();
+    fireEvent.click(screen.getByRole('button', { name: 'Свободная тренировка' }));
+    fireEvent.click(await screen.findByRole('button', { name: moduleTitles.memory }));
+    await screen.findByRole('region', { name: 'Сессия' });
+    expect(world()).toEqual(['device', 'light']);
+    await leaveSession();
+    expect(world()).toEqual(['paper', 'light']);
   });
 });
 

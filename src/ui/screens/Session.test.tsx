@@ -441,6 +441,33 @@ describe('Session steps', () => {
     }
   });
 
+  it('the text screens sit in .app-chrome, a signal screen never does: no new rule reaches it (spec §9.6)', async () => {
+    const chrome = (): boolean | undefined => document.querySelector('section.session')?.classList.contains('app-chrome');
+    const cases: Array<[Step, boolean]> = [
+      [INSTRUCTION, true],
+      [REACTION, false],
+      [TABLE, false],
+      [SERIES, false],
+      [MEMORY, false],
+      [{ kind: 'summary', view: SUMMARY }, true],
+      [{ kind: 'history_error' }, true],
+      [{ kind: 'done', sessionId: 's', diagnostic: null, seriesTotal: null, indexDeferred: false, comparison: null, layout: 'keyboard' }, true],
+    ];
+    for (const [step, inChrome] of cases) {
+      await renderSession(fakeDriver(step));
+      expect(chrome(), step.kind).toBe(inChrome);
+      cleanup();
+    }
+    // The pause over a stopped block is a text screen again.
+    const c = fakeDriver(REACTION);
+    await renderSession(c);
+    expect(chrome()).toBe(false);
+    frames.run(1000);
+    await press('Escape');
+    expect(shownScreen()).toBe('pause');
+    expect(chrome()).toBe(true);
+  });
+
   it('walks instruction → summary → fatigue → wellbeing → done and back home', async () => {
     const c = fakeDriver(INSTRUCTION);
     c.ackInstruction.mockImplementation(() => {
@@ -1191,6 +1218,30 @@ describe('Session save errors and failures', () => {
     expect(actionOf('На главную')).toBe('primary');
     await click('На главную');
     expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a render error over a signal screen: the fallback is a text screen, back in .app-chrome (spec §9.6)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let broken = false;
+    const c = fakeDriver(REACTION);
+    Object.defineProperty(c, 'step', {
+      get: (): Step => {
+        if (broken) throw new Error('нет такого шага');
+        return REACTION;
+      },
+    });
+    c.discardBlock.mockImplementation(() => {
+      broken = true;
+      return Promise.resolve(RESTARTED);
+    });
+    await renderSession(c);
+    const chrome = (): boolean | undefined => document.querySelector('section.session')?.classList.contains('app-chrome');
+    expect(chrome()).toBe(false);
+    frames.run(1000);
+    await press('Escape');
+    expect(await screen.findByText('Что-то пошло не так. Данные пройденных блоков сохранены.')).toBeTruthy();
+    expect(shownScreen()).toBe('crash');
+    expect(chrome()).toBe(true);
   });
 
   it('a controller call that throws ends in the same fallback', async () => {

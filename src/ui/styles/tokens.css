@@ -1,0 +1,109 @@
+/*
+ * Design tokens of the two worlds (spec §9.3, §9.4): «тетрадь» (paper) outside the reaction sessions and «прибор»
+ * (device) inside them. App sets data-world and data-theme on <html> (§9.2); components read the tokens and never ask
+ * which world they are in. The signal screens read none of them (stimulus.css, §9.6).
+ */
+
+:root {
+  /* Steps and the notebook cell (§9.5). */
+  --s1: 8px;
+  --s2: 16px;
+  --s3: 24px;
+  --s4: 40px;
+  --cell: 24px;
+  /* Cards, buttons, sheets and panels; fields and keys. */
+  --radius: 6px;
+  --radius-small: 4px;
+  --font-ui: 'Golos Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', ui-monospace, monospace;
+  --font-hand: 'Caveat', 'Segoe Script', 'Bradley Hand', cursive;
+  /* The 0.3.0 stack: the signal screens keep it (§9.6). */
+  --font-stimulus: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+}
+
+/* Paper, light: cold white paper, ink, a blue and a red pen. */
+:root[data-world='paper'] {
+  color-scheme: light;
+  --bg: #f7f9fc;
+  --surface: #ffffff;
+  --border: #d5deea;
+  --grid: #dde6f1;
+  --text: #18243c;
+  --text-soft: #5b6b86;
+  --accent: #2449c7;
+  --accent-text: #ffffff;
+  --pen: #2449c7;
+  --correction: #c8372d;
+  --margin-line: color-mix(in srgb, #c8372d 50%, transparent);
+  --focus: #2449c7;
+  --shade: rgba(24, 36, 60, 0.09);
+  --series-1: #2449c7;
+  --series-2: #b5541c;
+  --series-3: #1b7f5c;
+}
+
+/* Paper, dark: the device's colours, the grid and both pens lightened for the dark page; a light main button. */
+:root[data-world='paper'][data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #1f1f1f;
+  --surface: #2b2b2b;
+  --border: #3a3a3a;
+  --grid: #383838;
+  --text: #e8e8e8;
+  --text-soft: #9a9a9a;
+  --accent: #e8e8e8;
+  --accent-text: #1f1f1f;
+  --pen: #9db3fa;
+  --correction: #f0897e;
+  --margin-line: color-mix(in srgb, #f0897e 50%, transparent);
+  --focus: #e8e8e8;
+  --shade: rgba(24, 36, 60, 0.09);
+  --series-1: #9db3fa;
+  --series-2: #d95926;
+  --series-3: #199e70;
+}
+
+/* Device: neutral dark, no colour at all, nothing competes with the coloured signals. The theme setting does not apply. */
+:root[data-world='device'] {
+  color-scheme: dark;
+  --bg: #1f1f1f;
+  --surface: #2b2b2b;
+  --border: #3a3a3a;
+  --grid: #3a3a3a;
+  --text: #e8e8e8;
+  --text-soft: #9a9a9a;
+  --accent: #e8e8e8;
+  --accent-text: #1f1f1f;
+  --pen: #e8e8e8;
+  --correction: #e8e8e8;
+  --focus: #e8e8e8;
+  --stage: #2b2b2b;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+}
+
+/* ---------- the document root: 16 px, as in 0.3.0 (§9.2), so the rem sizes of the signal screens stay the same ---------- */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+/* The session fills the window, nothing but the exercise (the signal screens lay out inside it). */
+.session {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: auto;
+  background: var(--bg);
+}

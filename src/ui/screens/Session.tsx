@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode, type RefObject } from 'react';
+import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode, type RefObject } from 'react';
 import type { Repository } from '../../data/repository';
 import type { SessionPlan } from '../../engine/planner';
 import { moduleTitles } from '../../modules/registry';
@@ -170,6 +170,18 @@ function SessionFlow({
     if (active !== null && active !== document.body && root.contains(active)) return;
     root.querySelector<HTMLElement>('h2[tabindex="-1"]')?.focus();
   });
+
+  // The new screens' rules apply inside .app-chrome only: the session window carries the class on its text screens (it
+  // opens on one, the check) and drops it, before the paint, while a signal screen is on display, so none of them
+  // reaches that screen (spec §9.6). When the flow goes (a render error), the fallback screen is a text screen again.
+  const signal = step !== null && isBlockStep(step) && notice === null && pause === null && (discarding === null || step === discarding);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    root?.classList.toggle('app-chrome', !signal);
+    return () => {
+      root?.classList.add('app-chrome');
+    };
+  }, [signal, rootRef]);
 
   const exit = (): void => {
     fullscreen(false);
@@ -575,7 +587,7 @@ export default function Session(props: SessionProps) {
   const { platform, repo } = useApp();
   const root = useRef<HTMLElement>(null);
   return (
-    <section className="session" aria-label="Сессия" ref={root}>
+    <section className="session app-chrome" aria-label="Сессия" ref={root}>
       <SessionBoundary repo={repo} platform={platform} onExit={props.onExit}>
         <SessionFlow {...props} rootRef={root} />
       </SessionBoundary>

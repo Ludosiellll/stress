@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { Repository } from '../data/repository';
 import type { SessionPlan } from '../engine/planner';
 import { getPlatform, type Platform } from '../platform';
@@ -19,6 +19,23 @@ type Route =
   | { screen: 'free' }
   | { screen: 'progress' }
   | { screen: 'settings' };
+
+/** The two looks of the app (spec §9.1): «тетрадь» and «прибор». */
+type World = 'paper' | 'device';
+
+/** Paper outside a session; in a session, the world of its kind (spec §9.2): reaction and memory on the device. */
+function worldOf(route: Route): World {
+  if (route.screen !== 'session') return 'paper';
+  switch (route.plan.kind) {
+    case 'training':
+    case 'diagnostic':
+    case 'free':
+      return 'device';
+    case 'logic':
+    case 'mock':
+      return 'paper';
+  }
+}
 
 type Boot = { status: 'loading' } | { status: 'ready'; repo: Repository } | { status: 'failed'; message: string };
 
@@ -72,13 +89,23 @@ export default function App({ platform: given }: AppProps) {
     };
   }, [platform, attempt]);
 
+  // Before the screen is painted: a session never shows a frame in the wrong world. The theme setting comes with U9.
+  const world = worldOf(route);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.world = world;
+    root.dataset.theme = 'light';
+  }, [world]);
+
   const retry = (): void => {
     setBoot({ status: 'loading' });
     setAttempt((n) => n + 1);
   };
 
+  // The new screens' rules apply inside .app-chrome only (spec §9.6). A session window carries the class itself, on its
+  // text screens and never on a signal screen, so the page around it has none.
   return (
-    <main>
+    <main className={route.screen === 'session' ? undefined : 'app-chrome'}>
       <h1>Тренажёр отбора</h1>
       {boot.status === 'loading' && <p {...dataScreen('loading')}>Загрузка…</p>}
       {boot.status === 'failed' && (

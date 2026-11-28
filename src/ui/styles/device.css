@@ -1,0 +1,7 @@
+/*
+ * The device world's own screens: the rule, rest, result panel, pause and the end of a card in a training or a
+ * diagnostic session (spec §9.1, §9.5). They are built on the base of paper.css, whose rules read the tokens and so
+ * already take the device's colours; what only the device draws (key caps, the result panel, the verdict in the
+ * interface font) comes with those screens (task U5a). Like paper.css, every selector starts with :where(.app-chrome);
+ * the signal screens are drawn by stimulus.css alone.
+ */

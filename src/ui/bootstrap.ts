@@ -13,8 +13,27 @@ async function logBackup(repo: Repository, platform: Platform): Promise<void> {
   }
 }
 
+/** The longest wait for the bundled fonts at start (spec §13.1): the first screens draw in their own fonts, not a fallback. */
+export const FONTS_WAIT_MS = 1000;
+
+/**
+ * Resolves once the fonts in use have loaded, or after `ms`, whichever comes first; a font that failed to load does not
+ * hold the start up, nor does a document without the Font Loading API.
+ */
+export function fontsLoaded(doc: Pick<Document, 'fonts'>, ms = FONTS_WAIT_MS): Promise<void> {
+  if (!('fonts' in doc)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    doc.fonts.ready.then(done, done);
+  });
+}
+
 async function start(platform: Platform): Promise<Repository> {
-  const repo = await platform.openRepository();
+  const [repo] = await Promise.all([platform.openRepository(), fontsLoaded(document)]);
   // Kept for the life of the window: nothing needs to remove these listeners.
   installErrorLog(repo, window);
   try {

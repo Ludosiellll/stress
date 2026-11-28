@@ -1,0 +1,412 @@
+/*
+ * The 0.3.0 screens outside the signal screens (Home, Settings, free training, Progress and the session's text
+ * screens), with their 0.3.0 rules as they were, now under :where(.app-chrome) and in the colours of the new tokens
+ * (0.3.0 --muted is --text-soft; its red --accent is --accent on the main button, --correction on a warning, --pen on
+ * the banner and the restore bar; the focus ring is the one of paper.css). Temporary: each task that rebuilds a screen
+ * removes its rules, and task I6b removes the file.
+ */
+
+:where(.app-chrome):is(main) {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 24px 48px;
+}
+
+:where(.app-chrome) h1 {
+  margin: 0 0 16px;
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+
+:where(.app-chrome) h2 {
+  margin: 24px 0 8px;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+:where(.app-chrome) h3 {
+  margin: 20px 0 8px;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+:where(.app-chrome) p {
+  margin: 8px 0;
+}
+
+:where(.app-chrome) ol,
+:where(.app-chrome) ul {
+  margin: 8px 0;
+  padding-left: 24px;
+}
+
+:where(.app-chrome) .muted {
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .warning {
+  border-left: 4px solid var(--correction);
+  padding: 4px 12px;
+}
+
+:where(.app-chrome) button {
+  min-height: 40px;
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+:where(.app-chrome) button:hover:not(:disabled) {
+  border-color: var(--text-soft);
+}
+
+:where(.app-chrome) button:disabled {
+  color: var(--text-soft);
+  cursor: default;
+}
+
+:where(.app-chrome) button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+/* More specific than the generic hover rule above: the accent border stays on hover. */
+:where(.app-chrome) button.primary:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+/* More specific than button.primary: a disabled primary button loses its fill (no hover change: see above). */
+:where(.app-chrome) button.primary:disabled {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+  cursor: default;
+}
+
+:where(.app-chrome) input[type='date'] {
+  margin-left: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+:where(.app-chrome) fieldset {
+  margin: 16px 0;
+  padding: 8px 16px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+:where(.app-chrome) legend {
+  padding: 0 8px;
+}
+
+:where(.app-chrome) .choice {
+  display: block;
+  padding: 4px 0;
+}
+
+:where(.app-chrome) .row,
+:where(.app-chrome) .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 12px 0;
+}
+
+:where(.app-chrome) .banner {
+  margin: 8px 0 16px;
+  padding: 8px 16px;
+  border: 1px solid var(--pen);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+:where(.app-chrome) .plan li {
+  padding: 2px 0;
+}
+
+:where(.app-chrome) .readiness {
+  margin: 8px 0;
+}
+
+:where(.app-chrome) .readiness div {
+  display: flex;
+  gap: 16px;
+  max-width: 360px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+:where(.app-chrome) .readiness dt {
+  flex: 1;
+}
+
+:where(.app-chrome) .readiness dd {
+  margin: 0;
+  min-width: 7em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.app-chrome) .screen-center {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 10vh 24px 48px;
+}
+
+/*
+ * The diagnostic results take six columns with the comparison and «Перезапуск» (F11): wider than the other session
+ * screens, and still inside a 1280 px window.
+ */
+:where(.app-chrome) .screen-center.done:has(.results) {
+  max-width: 1080px;
+}
+
+:where(.app-chrome) .screen-center .hint {
+  margin-top: 24px;
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .instruction-text,
+:where(.app-chrome) .notice,
+:where(.app-chrome) .lesson-points {
+  font-size: 1.35rem;
+}
+
+:where(.app-chrome) .lesson-points li + li {
+  margin-top: 0.6em;
+}
+
+:where(.app-chrome) .summary-level {
+  font-size: 1.35rem;
+  font-weight: 600;
+}
+
+:where(.app-chrome) .wellbeing .field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: auto;
+  min-width: 0;
+  margin: 12px 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+}
+
+:where(.app-chrome) .wellbeing input[type='number'] {
+  width: 6em;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+:where(.app-chrome) .choice-inline {
+  margin-right: 16px;
+}
+
+:where(.app-chrome) .results {
+  border-collapse: collapse;
+  margin: 12px 0;
+}
+
+:where(.app-chrome) .results th,
+:where(.app-chrome) .results td {
+  padding: 4px 16px 4px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+/* Number columns only: text columns («Изменение», «Ориентир») stay left-aligned (A-R12). */
+:where(.app-chrome) .results .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Short cells read at a glance: «без изменений», «ещё не тренировался» are never broken over two lines. */
+:where(.app-chrome) .results .nowrap {
+  white-space: nowrap;
+}
+
+:where(.app-chrome) .module-list {
+  padding: 0;
+  list-style: none;
+}
+
+:where(.app-chrome) .module-list li {
+  margin: 8px 0;
+}
+
+:where(.app-chrome) .module-list button {
+  min-width: 320px;
+  text-align: left;
+}
+
+/* ---------- progress (Task 16): charts ---------- */
+
+:where(.app-chrome) .chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  gap: 16px;
+  margin: 12px 0;
+}
+
+:where(.app-chrome) .chart-card {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+:where(.app-chrome) .chart-card figcaption {
+  display: flex;
+  flex-direction: column;
+}
+
+:where(.app-chrome) .chart-card figcaption .muted {
+  font-size: 0.9rem;
+}
+
+:where(.app-chrome) .chart-card h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+:where(.app-chrome) .chart svg {
+  display: block;
+  max-width: 560px;
+  height: auto;
+  margin-top: 8px;
+  overflow: visible;
+}
+
+/* viewBox units (CHART_VIEWBOX_WIDTH 420): 15 renders at ≥ 12 px in the narrowest card (theme.test.ts). */
+:where(.app-chrome) .chart text {
+  fill: var(--text-soft);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.app-chrome) .chart .grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+:where(.app-chrome) .chart .chart-ref,
+:where(.app-chrome) .chart .chart-marker {
+  stroke: var(--text-soft);
+  stroke-width: 1.5;
+}
+
+:where(.app-chrome) .chart .ref-label,
+:where(.app-chrome) .chart .marker-label {
+  fill: var(--text);
+}
+
+:where(.app-chrome) .chart .chart-line {
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+:where(.app-chrome) .chart .chart-point {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+:where(.app-chrome) .chart .chart-point.dense {
+  stroke-width: 1;
+}
+
+:where(.app-chrome) .chart .s1 .chart-line { stroke: var(--series-1); }
+:where(.app-chrome) .chart .s1 .chart-point { fill: var(--series-1); }
+:where(.app-chrome) .chart .s2 .chart-line { stroke: var(--series-2); }
+:where(.app-chrome) .chart .s2 .chart-point { fill: var(--series-2); }
+:where(.app-chrome) .chart .s3 .chart-line { stroke: var(--series-3); }
+:where(.app-chrome) .chart .s3 .chart-point { fill: var(--series-3); }
+
+/* The noise band of a series (F7): its colour, faint, under the lines. */
+:where(.app-chrome) .chart .chart-band {
+  fill-opacity: 0.18;
+  stroke: none;
+}
+
+:where(.app-chrome) .chart .s1 .chart-band { fill: var(--series-1); }
+:where(.app-chrome) .chart .s2 .chart-band { fill: var(--series-2); }
+:where(.app-chrome) .chart .s3 .chart-band { fill: var(--series-3); }
+
+:where(.app-chrome) .chart-legend,
+:where(.app-chrome) .chart-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.app-chrome) .chart-summary {
+  margin: 4px 0 0;
+  color: var(--text-soft);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.app-chrome) .chart .swatch {
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  margin-right: 6px;
+  border-top: 2px solid;
+  vertical-align: middle;
+}
+
+:where(.app-chrome) .chart .swatch.s1 { border-color: var(--series-1); }
+:where(.app-chrome) .chart .swatch.s2 { border-color: var(--series-2); }
+:where(.app-chrome) .chart .swatch.s3 { border-color: var(--series-3); }
+
+:where(.app-chrome) .chart-note {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+}
+
+:where(.app-chrome) .chart-empty {
+  margin: 12px 0 4px;
+}
+
+:where(.app-chrome) .sessions {
+  min-width: 480px;
+}
+
+:where(.app-chrome) .sessions td:last-child,
+:where(.app-chrome) .sessions th:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- restore from an export file (Task 14) ---------- */
+:where(.app-chrome) .restore progress {
+  width: 100%;
+  max-width: 420px;
+  accent-color: var(--pen);
+}

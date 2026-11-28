@@ -1,0 +1,218 @@
+/*
+ * The base of every new screen, in both worlds (spec §9.2, §9.5, §9.7; the «Система» block of the mockup): the
+ * .app-chrome container, buttons, the key badge, the answer field, the switch, the card, «Подробнее», links, focus.
+ * Colours come from the tokens only, sizes are in px (the root stays at 16 px for the signal screens), and every
+ * selector starts with :where(.app-chrome), so none of these rules can reach a signal screen (§9.6).
+ */
+
+:where(.app-chrome) {
+  color: var(--text);
+  font: 400 18px/1.55 var(--font-ui);
+}
+
+:where(.app-chrome) *::before,
+:where(.app-chrome) *::after {
+  box-sizing: border-box;
+}
+
+/* ---------- buttons: one main action per screen (Enter), a quiet second one ---------- */
+
+:where(.app-chrome) .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  height: 52px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: 600 18px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:where(.app-chrome) .btn-primary {
+  padding-right: 14px;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+:where(.app-chrome) .btn-quiet {
+  color: var(--text);
+  box-shadow: inset 0 0 0 1.5px var(--border);
+}
+
+:where(.app-chrome) .btn-small {
+  height: 40px;
+  padding: 0 16px;
+}
+
+/* The key after the label of the main button: «Начать Enter». */
+:where(.app-chrome) .btn kbd {
+  padding: 6px 9px;
+  border-radius: var(--radius-small);
+  box-shadow: inset 0 0 0 1px currentColor;
+  font: 500 13px/1 var(--font-mono);
+  opacity: 0.82;
+}
+
+/* A key in a hint: «Пробел — пропустить». */
+:where(.app-chrome) .key {
+  display: inline-block;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--text);
+  font: 500 13px/1 var(--font-mono);
+}
+
+/* ---------- the answer field ---------- */
+
+:where(.app-chrome) .field {
+  display: inline-flex;
+  align-items: center;
+  height: 48px;
+  min-width: 168px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--pen);
+  color: var(--pen);
+  font: 500 24px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.app-chrome) .field.is-text {
+  min-width: 0;
+  box-shadow: inset 0 0 0 1.5px var(--border);
+  color: var(--text);
+  font: 500 18px/1 var(--font-ui);
+}
+
+/* ---------- the switch of two or three positions ---------- */
+
+:where(.app-chrome) .seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+:where(.app-chrome) .seg > * {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--text-soft);
+  font: 500 16px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+
+:where(.app-chrome) .seg > [aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1.5px var(--pen);
+  color: var(--text);
+}
+
+/* ---------- the card ---------- */
+
+:where(.app-chrome) .card {
+  padding: 28px 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* ---------- «Подробнее»: a <details> with «label — value» rows ---------- */
+
+:where(.app-chrome) .more {
+  border-top: 1px solid var(--border);
+}
+
+:where(.app-chrome) .more > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+
+:where(.app-chrome) .more > summary::-webkit-details-marker {
+  display: none;
+}
+
+:where(.app-chrome) .more > summary::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  margin: 0 2px 0 3px;
+  border-right: 2px solid var(--text-soft);
+  border-bottom: 2px solid var(--text-soft);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+
+:where(.app-chrome) .more[open] > summary::before {
+  transform: rotate(45deg) translate(-2px, -2px);
+}
+
+/* What is inside, in a few words. */
+:where(.app-chrome) .more > summary span {
+  color: var(--text-soft);
+  font-size: 15px;
+  font-weight: 400;
+}
+
+:where(.app-chrome) .kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+}
+
+:where(.app-chrome) .kv b {
+  font: 500 17px/1.6 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  word-spacing: -0.18em;
+}
+
+:where(.app-chrome) .kv:last-child {
+  padding-bottom: 16px;
+}
+
+/* ---------- the third action: a link in the blue pen ---------- */
+
+:where(.app-chrome) .link {
+  color: var(--pen);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* ---------- focus and motion (§9.7, p. 1 and 4) ---------- */
+
+:where(.app-chrome) :focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+/* A heading focused by the screen itself (for screen readers) shows no ring. */
+:where(.app-chrome) [tabindex="-1"]:focus {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.app-chrome) *,
+  :where(.app-chrome) *::before,
+  :where(.app-chrome) *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

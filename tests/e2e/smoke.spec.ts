@@ -29,3 +29,20 @@ guarded('the bot never meets a screen without data-screen', async ({ page }) => 
   await page.locator('.session [data-screen="instruction"]').evaluate((el) => { el.removeAttribute('data-screen'); });
   await expect(playSession(page, { timeoutMs: 10_000 })).rejects.toThrow(/unexpected unknown screen/);
 });
+
+/** The bundled fonts and their licence texts are part of the build (spec §9.4, decision 34): no network is needed. */
+guarded('the build ships the three fonts and their OFL licence texts', async ({ page, request }) => {
+  for (const file of ['golos-text-OFL.txt', 'ibm-plex-mono-OFL.txt', 'caveat-OFL.txt']) {
+    const response = await request.get(`/licenses/${file}`);
+    expect(response.status(), file).toBe(200);
+    expect(await response.text(), file).toMatch(/SIL Open Font License, Version 1\.1/i);
+  }
+  // Home is drawn in the interface font, loaded from the app's own files.
+  await openApp(page, E2E_URL);
+  const golos = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts].filter((f) => f.family.replace(/["']/g, '') === 'Golos Text' && f.status === 'loaded').length;
+  });
+  expect(golos).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.fonts.check('400 18px "Golos Text"', 'Сегодня'))).toBe(true);
+});
