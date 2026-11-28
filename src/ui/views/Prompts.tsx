@@ -1,6 +1,8 @@
 import type { SaveErrorWhat } from '../../session/steps';
 import { noBreakUnits } from '../format';
+import { PAUSE_LABELS } from '../../session/wording/phone';
 import { fromControl, isEnter, useKeyDown } from '../keys';
+import { useProfile } from '../profile';
 import { dataAction, dataScreen, type NoticeReason } from '../screenIds';
 
 /** Small session screens: fatigue question, save error, interruption notice, lesson, pause menu. */
@@ -174,19 +176,23 @@ export interface PauseMenuProps {
   onExit: () => void;
 }
 
-/** Escape does nothing here: going on takes Enter on the focused button or a click. */
+/**
+ * Escape does nothing here: going on takes Enter on the focused button or a click. On the phone (phone spec §4.10;
+ * mockup a-pause) the buttons stand at the bottom, «Продолжить» over «Закончить на сегодня».
+ */
 export function PauseMenu({ text, restartBlock, onResume, onExit }: PauseMenuProps) {
+  const phone = useProfile() === 'mobile';
   return (
-    <div className="screen-center" {...dataScreen('pause')}>
-      <h2 tabIndex={-1}>Пауза</h2>
+    <div className={phone ? 'screen-center is-phone' : 'screen-center'} {...dataScreen('pause')}>
+      <h2 tabIndex={-1}>{phone ? PAUSE_LABELS.title : 'Пауза'}</h2>
       {text !== '' && <p>{noBreakUnits(text)}</p>}
       <p>Сохранённые результаты не пропадут.</p>
       <div className="actions">
         <button type="button" className="primary" {...dataAction('primary')} autoFocus onClick={onResume}>
-          {restartBlock ? 'Продолжить блок заново' : 'Продолжить'}
+          {restartBlock ? 'Продолжить блок заново' : phone ? PAUSE_LABELS.resume : 'Продолжить'}
         </button>
         <button type="button" {...dataAction('exit')} onClick={onExit}>
-          Завершить сессию
+          {phone ? PAUSE_LABELS.exit : 'Завершить сессию'}
         </button>
       </div>
     </div>

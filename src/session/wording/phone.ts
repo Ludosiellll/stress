@@ -1,5 +1,7 @@
+import type { LogicExerciseId } from '../../engine/types';
 import { MOCK_GOAL_LINE } from './mock';
 import { chartDay, difficultyWord } from './results';
+import { timeLeftLine } from './task';
 
 /**
  * The strings only the phone shows (phone spec §4.3–§4.5): its sections say the same as the laptop's in fewer words, and
@@ -30,4 +32,82 @@ export function dayWord(iso: string, today: Date): string {
   if (days === 0) return 'сегодня';
   if (days === 1) return 'вчера';
   return chartDay(iso, today);
+}
+
+// ---------- a set by touch (phone spec §4.6–§4.12) ----------
+
+/** The rule of a set, under the keys (§4.6, §4.12): on the phone «Пропустить» is a button, not the space bar. */
+export const SKIP_NOTE = '„Пропустить“ засчитывается как ошибка.';
+
+/** Under a task answered by a letter (§4.12), instead of the laptop's line about the keyboard's language. */
+export const LETTER_HINT_PHONE = 'Ответ — русская буква. Алфавит без Ё.';
+
+/** A key of the keypad that a rule names, and what it writes (§4.6). */
+export interface RuleKey {
+  key: ',' | '/' | ' ';
+  meaning: string;
+}
+
+const COMMA_KEY: RuleKey = { key: ',', meaning: 'запятая: 2,5' };
+const FRACTION_KEYS: readonly RuleKey[] = [COMMA_KEY, { key: '/', meaning: 'дробь: 2/5' }, { key: ' ', meaning: 'смешанное число: 1 3/4' }];
+
+/**
+ * The keys of the keypad each rule names instead of the laptop's keys (§4.6): the comma for every number answer but the
+ * row «0…N» of «Внимание к деталям»; the slash and the space where the rule speaks of fractions and mixed numbers (since
+ * U-R52 the rule of «Счёт на бумаге» does too); none for the options.
+ */
+export const RULE_KEYS: Readonly<Record<LogicExerciseId, readonly RuleKey[]>> = {
+  mental: [COMMA_KEY],
+  written: FRACTION_KEYS,
+  percent: FRACTION_KEYS,
+  problems: FRACTION_KEYS,
+  numseries: FRACTION_KEYS,
+  words: [],
+  proverbs: [],
+  inference: [],
+  details: [],
+};
+
+/** The pause of a set (§4.10): its heading and its two buttons (the laptop's still say «Завершить сессию», U-R38). */
+export const PAUSE_LABELS = { title: 'Пауза', resume: 'Продолжить', exit: 'Закончить на сегодня' } as const;
+
+/** The buttons of a set (§4.7, §4.9): «Пауза» at the top, the others at the bottom. */
+export const SET_BUTTONS = { pause: 'Пауза', skip: 'Пропустить', answer: 'Ответить', next: 'Дальше' } as const;
+
+/** The keys of the keypad (src/ui/keypad.ts names the same ones): the signs, «Стереть» and its long press. */
+type PhoneKey = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | ',' | '-' | '/' | ' ' | 'erase' | 'clear';
+
+/** What a key of the keypad shows (§4.8): the space and «Стереть» in words, the minus as «−». */
+export const KEY_CAPS: Readonly<Record<PhoneKey, string>> = {
+  '0': '0',
+  '1': '1',
+  '2': '2',
+  '3': '3',
+  '4': '4',
+  '5': '5',
+  '6': '6',
+  '7': '7',
+  '8': '8',
+  '9': '9',
+  ',': ',',
+  '-': '−',
+  '/': '/',
+  ' ': 'пробел',
+  erase: 'Стереть',
+  clear: 'Стереть всё',
+};
+
+/** The names a screen reader says for the keys that are signs. */
+export const KEY_NAMES: Readonly<Partial<Record<PhoneKey, string>>> = { ',': 'запятая', '-': 'минус', '/': 'дробь' };
+
+/** «3 из 8»: the place of the task in its set, in the row of the time (M-R17). */
+export function taskCount(i: number, n: number): string {
+  return `${String(i)} из ${String(n)}`;
+}
+
+/** «Осталось: 48 с» in two parts: a low screen shows only «48 с» next to the bar (mockup a-task-long-640). */
+export function timeLeftParts(leftMs: number): { word: string; value: string } {
+  const line = timeLeftLine(leftMs);
+  const at = line.indexOf(' ');
+  return { word: line.slice(0, at), value: line.slice(at + 1) };
 }

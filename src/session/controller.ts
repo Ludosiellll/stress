@@ -1581,6 +1581,7 @@ export class SessionController {
       today: localDayNumber(now),
       blockSeed: setBlockSeed(this.plan.seed, this.sessionId, run.index, run.blocksDone, run.attempt),
       shown: [...run.shown],
+      profile: this.plan.profile ?? 'desktop',
     };
     const { items, structTarget } = buildSet(ctx);
     run.current = { ctx, items, structTarget };

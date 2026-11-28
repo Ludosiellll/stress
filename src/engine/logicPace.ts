@@ -81,6 +81,18 @@ export function taskLimitMs(baseLimitMs: number, pace: number): number {
   return Math.max(MIN_TASK_LIMIT_MS, round100(baseLimitMs * 2 ** (-pace / STEPS_PER_HALVING)));
 }
 
+/**
+ * The phone (phone spec §6, M-R7): a task answered on a keyboard — the app's keypad or the system one for a letter —
+ * gets a quarter more time than on the laptop; a choice, the row «0…N» and «Как на тесте» do not.
+ */
+export const PHONE_TYPED_LIMIT_FACTOR = 1.25;
+
+/** round100(limitMs · 1.25): the limit of a typed answer on the phone; RangeError for a limit that is not finite and positive. */
+export function phoneLimitMs(limitMs: number): number {
+  checkPositive('phoneLimitMs', limitMs);
+  return round100(limitMs * PHONE_TYPED_LIMIT_FACTOR);
+}
+
 /** difficulty + 200·log2(baseLimitMs / limitMs): half the time, plus 200, as in number series. */
 export function taskEffectiveDifficulty(difficulty: number, baseLimitMs: number, limitMs: number): number {
   checkPositive('taskEffectiveDifficulty', baseLimitMs, limitMs);

@@ -23,6 +23,7 @@ import { instructionView, type InstructionOptions } from '../session/instruction
 import { mockResult } from '../session/mockResult';
 import { buildResultHistory, exerciseOutcome, type ExerciseOutcome, type WarmupToday } from '../session/resultModel';
 import { mockResultView, type MockResultView } from '../session/wording/mock';
+import { setPauseLine } from '../session/wording/service';
 import { cardDoneView } from '../session/wording/cardDone';
 import type { SetItem, SetItemResult, StepOf, TaskAnswer } from '../session/steps';
 import { flagKey, scoreSet, setSummary } from '../session/taskSet';
@@ -32,6 +33,7 @@ import Instruction from '../ui/views/Instruction';
 import Mistakes from '../ui/views/Mistakes';
 import MockResult from '../ui/views/MockResult';
 import MockView from '../ui/views/MockView';
+import { PauseMenu } from '../ui/views/Prompts';
 import ResultCard from '../ui/views/ResultCard';
 import TaskSetView from '../ui/views/TaskSetView';
 import { ProfileContext } from '../ui/profile';
@@ -560,6 +562,33 @@ export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
   'mock-result-first': paper(() => mockResultPage(mockView(MOCK_FIRST, 900_000, null))),
   'mock-result-details': paper(() => mockResultPage(mockView(MOCK_USUAL, 880_000, { score: 24, at: new Date(TODAY.getTime() - 7 * DAY_MS).toISOString() }))),
   'mock-test': paper(() => <MockView step={{ kind: 'mock_block', items: mockTasks(), limitMs: 900_000 }} exposeAnswer busy={false} onSubmit={nothing} onAbort={nothing} />),
+  // The phone (task A3): the pause of a set after an Esc with solved tasks (the real line of setPauseLine), the result
+  // of a set with its mistakes, and the end of the card; drawn as on the phone with `profile=mobile` in the address.
+  // The pause is the phone's whatever the address (its words are the phone's, phone spec §4.10).
+  'phone-pause': paper(() => (
+    <ProfileContext.Provider value="mobile">
+      <PauseMenu text={setPauseLine({ kind: 'set_saved', solved: 3, left: 5 })} restartBlock={false} onResume={nothing} onExit={nothing} />
+    </ProfileContext.Provider>
+  )),
+  'phone-result': paper(() => result(PAPER_BETTER, nothing)),
+  'phone-result-dark': { world: 'paper', theme: 'dark', render: () => result(PAPER_BETTER, nothing) },
+  'phone-mistakes': paper(() => <MistakesDemo title={EXERCISES.percent.title} items={PERCENT_MISTAKES} />),
+  'phone-mistakes-column': paper(() => <MistakesDemo title={EXERCISES.written.title} items={COLUMN_MISTAKES} />),
+  'phone-card-done': paper(() => (
+    <CardDone
+      view={cardDoneView(
+        cardDone({
+          part: 'logic',
+          outcomes: [PAPER_FIRST, PAPER_BETTER, PAPER_DETAILS],
+          warmup: null,
+          startedAt: '2026-11-27T09:00:00',
+          endedAt: '2026-11-27T09:21:00',
+          otherCard: null,
+        }),
+      )}
+      onHome={nothing}
+    />
+  )),
   'card-done-device': device(() => (
     <CardDone
       view={cardDoneView(

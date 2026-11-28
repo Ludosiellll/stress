@@ -4,12 +4,12 @@ import type { LogicItemRow } from '../data/rows';
 import { isCountedSession } from '../engine/derive';
 import { patternStats, type ExerciseState, type LogicDeriveItem } from '../engine/deriveLogic';
 import { targetDifficulty, type Rating } from '../engine/elo';
-import { EXERCISE_D_RANGE, structTargetFor, taskEffectiveDifficulty, taskLimitMs } from '../engine/logicPace';
+import { EXERCISE_D_RANGE, phoneLimitMs, structTargetFor, taskEffectiveDifficulty, taskLimitMs } from '../engine/logicPace';
 import { composeSet, type PatternMeta, type SetSlot } from '../engine/logicSet';
 import { dueReviews, reviewChains, type ReviewChain, type ReviewInput } from '../engine/review';
 import { createRng, deriveSeed } from '../engine/rng';
 import { localDayNumber } from '../engine/dates';
-import { patternOwner, type FlaggedItem, type LessonId, type LogicExerciseId, type PatternId, type SeriesRatingKey, type SessionKind } from '../engine/types';
+import { patternOwner, type FlaggedItem, type LessonId, type LogicExerciseId, type PatternId, type Profile, type SeriesRatingKey, type SessionKind } from '../engine/types';
 import { letterPosition } from '../modules/numseries/letters';
 import { composeSeriesSet, TRAINING_SERIES_PATTERNS } from '../modules/numseries/tasks';
 import { checkAnswer, encodeAnswer, encodeGiven, parseNumber } from '../modules/tasks/answer';
@@ -50,6 +50,8 @@ export interface SetContext {
    * no answer, so neither their review chains nor the statistics of their kinds change.
    */
   shown?: readonly Pick<FlaggedItem, 'pattern' | 'seed' | 'targetD' | 'at'>[];
+  /** The device the set is played on (the plan's, phone spec §6): on the phone a typed answer gets more time; none — the laptop. */
+  profile?: Profile;
 }
 
 /** paramsJson of a set block (§10.3). */
@@ -213,6 +215,31 @@ function lessonsOf(items: readonly SetItem[], seen: ReadonlySet<LessonId>): Less
 }
 
 /**
+ * How a task is answered on the phone (phone spec §4.7, §4.8): its options are tapped; the pairs of «Внимание к деталям»
+ * on the row of buttons «0…N»; a letter on the system keyboard; any other number on the app's keypad. The one rule for
+ * the time of a task (buildSet) and for the input on the screen.
+ */
+export function phoneInput(task: TaskItem): 'keypad' | 'letter' | 'count' | 'options' {
+  if (task.answer.kind === 'choice' || task.answer.kind === 'pick2') return 'options';
+  if (task.pattern === 'd_numbers' || task.pattern === 'd_names') return 'count';
+  return task.answer.kind === 'letter' ? 'letter' : 'keypad';
+}
+
+/**
+ * The set as the phone plays it (phone spec §6, M-R7): a task answered on a keyboard — the keypad or a letter — gets
+ * phoneLimitMs of its limit, once, after every other rule gave it; the options and the row «0…N» keep theirs. The
+ * laptop's set is returned as it is.
+ */
+function onDevice<T extends { items: SetItem[] }>(ctx: SetContext, set: T): T {
+  if (ctx.profile !== 'mobile') return set;
+  const items = set.items.map((item): SetItem => {
+    const input = phoneInput(item.task);
+    return input === 'keypad' || input === 'letter' ? { ...item, timeLimitMs: phoneLimitMs(item.timeLimitMs) } : item;
+  });
+  return { ...set, items };
+}
+
+/**
  * The set of ctx.exercise (§4.4, §4.6). The places: composeSet with the size, structTargetFor(rating, pace) within
  * EXERCISE_D_RANGE, the kinds of patternsOf as PatternMeta, patternStats of the counted history of the exercise, the due
  * reviews of the open chains whose bank records still exist and lessonsSeen; rng = createRng(deriveSeed(blockSeed, 'set')).
@@ -220,7 +247,8 @@ function lessonsOf(items: readonly SetItem[], seen: ReadonlySet<LessonId>): Less
  * tasks with ctx.shown left out; each with taskLimitMs(baseLimitMs, pace) and the review number of its place (U-R32 c). Number series: composeSeriesSet as it is,
  * with the same rng, the ratings, the pace and the due reviews of TRAINING_SERIES_PATTERNS; its structTarget is
  * targetDifficulty of the exercise's rating (the series have no range: each kind asks for the target of its own rating).
- * `lessons`: lessonsOf the tasks. The same context gives the same set.
+ * `lessons`: lessonsOf the tasks. On the phone the typed tasks get a quarter more time (onDevice). The same context gives
+ * the same set.
  */
 export function buildSet(ctx: SetContext): { items: SetItem[]; structTarget: number; lessons: LessonId[] } {
   const rng = createRng(deriveSeed(ctx.blockSeed, 'set'));
@@ -228,7 +256,7 @@ export function buildSet(ctx: SetContext): { items: SetItem[]; structTarget: num
   if (ctx.exercise === 'numseries') {
     const due = dueReviews(chains, TRAINING_SERIES_PATTERNS, ctx.today);
     const items: SetItem[] = composeSeriesSet({ size: ctx.size, rng, ratings: ctx.ratings, pace: ctx.state.pace, due });
-    return { items, structTarget: targetDifficulty(ctx.state.rating), lessons: lessonsOf(items, ctx.lessonsSeen) };
+    return onDevice(ctx, { items, structTarget: targetDifficulty(ctx.state.rating), lessons: lessonsOf(items, ctx.lessonsSeen) });
   }
   const structTarget = structTargetFor(ctx.state.rating, ctx.state.pace, EXERCISE_D_RANGE[ctx.exercise]);
   const defs = patternsOf(ctx.exercise);
@@ -245,7 +273,7 @@ export function buildSet(ctx: SetContext): { items: SetItem[]; structTarget: num
   const dropped = (ctx.shown ?? []).map((t): FlaggedItem => ({ ...t, given: null, appVersion: '' }));
   const tasks = assembleSet(slots, { blockSeed: ctx.blockSeed, lastShown: lastShownOf(ctx.history, ctx.shown), flagged: [...ctx.flagged, ...dropped] });
   const items = tasks.map((task, i): SetItem => ({ task, timeLimitMs: taskLimitMs(task.baseLimitMs, ctx.state.pace), review: reviewOf(slots[i], task) }));
-  return { items, structTarget, lessons: lessonsOf(items, ctx.lessonsSeen) };
+  return onDevice(ctx, { items, structTarget, lessons: lessonsOf(items, ctx.lessonsSeen) });
 }
 
 /**

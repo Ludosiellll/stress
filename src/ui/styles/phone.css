@@ -591,3 +591,926 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* ========== a set by touch (phone spec §4.6–§4.11, §8; frames a-rule, a-task-*, a-feedback-*, a-pause, a-result, a-mistakes) ========== */
+
+/* The session in the phone's sizes: the body text 17 px, as the sections. */
+:root[data-profile="mobile"] .session.app-chrome {
+  font-size: 17px;
+  line-height: 1.5;
+  /* A control reached from the keyboard is scrolled above the buttons fixed at the bottom. */
+  scroll-padding-bottom: 96px;
+}
+
+/* ---------- the set: the header, the sheet, the panel at the bottom; nothing moves while a task is on screen ---------- */
+
+:root[data-profile="mobile"] .taskset.is-phone {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+/* The header: the name and «Пауза» at the right; under them «3 из 8», the bar and «Осталось: N с» (M-R17). */
+:root[data-profile="mobile"] .taskset.is-phone .ph-head {
+  display: grid;
+  flex: none;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: 44px 20px;
+  grid-template-areas:
+    'title title pause'
+    'count bar left';
+  align-items: center;
+  gap: 0 12px;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 16px 10px;
+  background: var(--bg);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .ph-head h2 {
+  display: contents;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .ph-head h2 b {
+  grid-area: title;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font: 600 17px/24px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .ph-head .ph-count {
+  grid-area: count;
+  color: var(--text);
+  font: 500 15px/20px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  word-spacing: -0.18em;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .ph-head .time-bar {
+  grid-area: bar;
+  margin: 0;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .ph-head .time-left {
+  grid-area: left;
+  justify-self: end;
+  font: 500 15px/20px var(--font-mono);
+  white-space: nowrap;
+}
+
+/* «Пауза»: a quiet button at the top right, away from the thumb (M-R17). */
+:root[data-profile="mobile"] .ph-pause {
+  display: inline-flex;
+  grid-area: pause;
+  align-items: center;
+  justify-self: end;
+  gap: 8px;
+  height: 44px;
+  min-width: 44px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--border);
+  color: var(--text);
+  font: 500 15px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+:root[data-profile="mobile"] .ph-pause-mark {
+  width: 14px;
+  height: 14px;
+}
+
+:root[data-profile="mobile"] .ph-pause:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* After a mistake: «Задачи · 3 из 8» and «Пауза» on one line, no time (frame a-feedback-wrong). */
+:root[data-profile="mobile"] .taskset.is-review .ph-head {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 44px;
+  grid-template-areas: 'title pause';
+  padding-bottom: 10px;
+}
+
+:root[data-profile="mobile"] .taskset.is-review .ph-head h2 {
+  display: block;
+  grid-area: title;
+  min-width: 0;
+  overflow: hidden;
+  font: 600 17px/24px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-profile="mobile"] .taskset.is-review .ph-head h2 b {
+  display: inline;
+}
+
+:root[data-profile="mobile"] .taskset.is-review .ph-head .ph-count {
+  color: var(--text-soft);
+  font: 400 17px/24px var(--font-ui);
+  word-spacing: normal;
+}
+
+/* The page between the header and the panel: a task stands still, its feedback scrolls. */
+:root[data-profile="mobile"] .taskset.is-phone .ph-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+:root[data-profile="mobile"] .taskset.is-review .ph-body {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The squared sheet the width of the screen: 15 cells of 24 px at 360 px (§8); a long task scrolls inside it. */
+:root[data-profile="mobile"] .taskset.is-phone .sheet {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 23px 24px 24px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background-attachment: local;
+  overscroll-behavior: contain;
+}
+
+:root[data-profile="mobile"] .taskset.is-review .sheet {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+
+/* A long task in 20 / 28 (§8 «Шрифт»; frame a-task-long-640). */
+:root[data-profile="mobile"] .taskset.is-phone .sheet.is-long .task,
+:root[data-profile="mobile"] .taskset.is-phone .sheet.is-long .task p {
+  font-size: 20px;
+  line-height: 28px;
+}
+
+/* The numbered options: rows of 48 px or more the width of the sheet, the number in a circle (frame a-task-choice). */
+:root[data-profile="mobile"] .taskset.is-phone .choices {
+  margin-top: 24px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* While more of the task lies below, a soft edge says so: over the options, or at the bottom of the sheet (frame a-task-long-640). */
+:root[data-profile="mobile"] .taskset.is-phone:not(.is-review) .sheet {
+  container-type: scroll-state;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone:not(.is-review):not(.in-options) .sheet-main::after {
+  display: block;
+  position: sticky;
+  bottom: -24px;
+  height: 40px;
+  margin-top: -40px;
+  background: linear-gradient(to bottom, transparent, var(--surface));
+  content: '';
+  opacity: 0;
+  pointer-events: none;
+}
+
+@container scroll-state(scrollable: bottom) {
+  :root[data-profile="mobile"] .taskset.is-phone:not(.is-review):not(.in-options) .sheet-main::after {
+    opacity: 1;
+  }
+
+  :root[data-profile="mobile"] .taskset.is-phone:not(.is-review) .choices {
+    box-shadow: 0 -28px 20px -8px var(--surface);
+  }
+}
+
+/* A long condition scrolls inside the sheet, the options stay in sight at its bottom edge (§8 «Вмещается»). */
+:root[data-profile="mobile"] .taskset.is-phone:not(.is-review) .choices {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .choices li {
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 12px 14px;
+  font: 400 20px/24px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .choices li + li {
+  box-shadow: inset 0 1px 0 var(--border);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .choices kbd {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--text-soft);
+  color: var(--text-soft);
+  font: 500 14px/1 var(--font-mono);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .choices li.is-chosen {
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 2px var(--pen);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .choices li.is-chosen kbd {
+  background: var(--pen);
+  box-shadow: none;
+  color: var(--surface);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .choices li.is-chosen .opt {
+  color: var(--text);
+  outline: 0;
+}
+
+/* Two of five: phrases in 18 px, the number in a square, a marked one ticked (frame a-task-pick2). */
+:root[data-profile="mobile"] .taskset.is-phone .choices[role='group'] li {
+  align-items: flex-start;
+  font-size: 18px;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .choices[role='group'] kbd {
+  margin-top: -1px;
+  border-radius: var(--radius-small);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .choices[role='group'] li.is-chosen kbd {
+  font-size: 0;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .choices[role='group'] li.is-chosen kbd::after {
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  content: '';
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 13.2 9.6 19 20.5 5.5' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* Pairs of numbers: two columns of one row each, the number of the pair at the left (frame a-task-pairs). */
+:root[data-profile="mobile"] .taskset.is-phone .pairs {
+  margin-top: 24px;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .pairs li {
+  grid-template-columns: 24px max-content max-content;
+  align-items: end;
+  column-gap: 16px;
+  height: 48px;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .pairs li::before {
+  justify-self: end;
+  color: var(--text-soft);
+  content: counter(pair);
+  font: 500 14px/24px var(--font-mono);
+}
+
+/* Pairs of names: a pair on two lines, one under the other, an empty line between pairs (M-R17; frame a-task-pairs-names). */
+:root[data-profile="mobile"] .taskset.is-phone .sheet.is-names .pairs li {
+  grid-template-columns: 24px max-content;
+  grid-template-rows: 24px 24px;
+  align-items: start;
+  height: auto;
+  white-space: pre;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .sheet.is-names .pairs li::before {
+  grid-row: 1 / 3;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .sheet.is-names .pairs li + li {
+  margin-top: 24px;
+}
+
+/* Eight pairs of names: no empty line, a rule between pairs, so the sheet holds them on a phone of 844 px (§8 «Вмещается»). */
+:root[data-profile="mobile"] .taskset.is-phone .sheet.is-names .pairs:has(> li:nth-child(7)) li + li {
+  margin-top: 0;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-soft) 35%, transparent);
+}
+
+/* The feedback after a mistake: one column, the answers under the task, the written work under them. */
+:root[data-profile="mobile"] .taskset.is-phone .ans-pair {
+  flex-direction: column;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .sheet.has-side {
+  display: block;
+}
+
+/* The written work in its own frame: wider than the sheet, it scrolls sideways there, the page never does (§4.9). */
+:root[data-profile="mobile"] .taskset.is-phone .sheet-side {
+  margin-top: 24px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .sheet-side .ask {
+  padding-bottom: 0;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .sheet-side .column-work {
+  width: max-content;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .note {
+  flex: 1 0 auto;
+  padding: 16px 24px 24px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .note h3 {
+  font: 600 15px/22px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .steps li {
+  padding-left: 28px;
+  font-size: 17px;
+  line-height: 25px;
+}
+
+/* Read out, not shown: «Верно» of a typed answer stands in the panel, in place of «Ответ». */
+:root[data-profile="mobile"] .taskset.is-phone .fb-live.is-sr,
+:root[data-profile="mobile"] .taskset.is-phone .answer .ask.is-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- the panel at the bottom: the field, the keypad or the row «0…N», «Пропустить» and «Ответить» ---------- */
+
+:root[data-profile="mobile"] .taskset.is-phone .ph-dock {
+  position: relative;
+  flex: none;
+  padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+:root[data-profile="mobile"] .taskset.is-review .ph-dock {
+  padding-top: 12px;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .answer {
+  gap: 12px;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .answer .ask {
+  width: auto;
+  color: var(--text-soft);
+  font: 400 16px/24px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .answer .field {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  padding: 0 14px;
+  caret-color: var(--pen);
+  font-size: 24px;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .answer .field:read-only {
+  caret-color: transparent;
+}
+
+/* The field always has the focus on the phone (the keypad writes into it): its pen frame is enough, no ring. */
+:root[data-profile="mobile"] .taskset.is-phone .answer .field:focus-visible {
+  outline: 0;
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .answer .unit {
+  flex: none;
+  min-width: 24px;
+  font: 500 20px/1 var(--font-mono);
+}
+
+/* «Верно» in place of «Ответ» for the 600 ms before the next task (frame a-feedback-correct). */
+:root[data-profile="mobile"] .taskset.is-phone .fb-inline {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font: 600 18px/1 var(--font-ui);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .fb-inline .mark {
+  color: var(--pen);
+}
+
+/* The hint stands on the bottom edge of the sheet, over it: the panel and its keys never move. */
+:root[data-profile="mobile"] .taskset.is-phone .ph-dock .sheet-hint {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0 16px;
+  font: 400 15px/22px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .taskset.is-phone .ph-dock .sheet-hint:not(:empty) {
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+/* The keys: 48 px (44 on a low screen), four in a row, «Стереть» two wide (§4.8, §8; frame a-task-number). */
+:root[data-profile="mobile"] .keypad {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+:root[data-profile="mobile"] .keypad-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+:root[data-profile="mobile"] .kp-key {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 48px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: 500 24px/1 var(--font-mono);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+:root[data-profile="mobile"] .kp-key.is-word {
+  font: 500 15px/1 var(--font-ui);
+}
+
+:root[data-profile="mobile"] .kp-key.is-wide {
+  grid-column: span 2;
+}
+
+:root[data-profile="mobile"] .kp-key:active:not(:disabled) {
+  border-bottom-width: 1px;
+  background: var(--grid);
+  transform: translateY(1px);
+}
+
+:root[data-profile="mobile"] .kp-key:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+:root[data-profile="mobile"] .keypad-erase {
+  width: 22px;
+  height: 16px;
+}
+
+/* The row «0…N»: one row while every button keeps 44 px, else two even rows (§4.7, D10; frame a-task-pairs). */
+:root[data-profile="mobile"] .count-wrap {
+  margin-top: 2px;
+  container-type: inline-size;
+}
+
+:root[data-profile="mobile"] .count-row {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, var(--n)), minmax(0, 1fr));
+  gap: 3px;
+}
+
+:root[data-profile="mobile"] .count-row .kp-key[aria-pressed='true'] {
+  border-color: var(--pen);
+  box-shadow: inset 0 0 0 1px var(--pen);
+  color: var(--pen);
+}
+
+@container (max-width: 231.98px) {
+  :root[data-profile="mobile"] .count-row[data-n='5'] {
+    --cols: 3;
+  }
+}
+
+@container (max-width: 278.98px) {
+  :root[data-profile="mobile"] .count-row[data-n='6'] {
+    --cols: 3;
+  }
+}
+
+@container (max-width: 325.98px) {
+  :root[data-profile="mobile"] .count-row[data-n='7'] {
+    --cols: 4;
+  }
+}
+
+@container (max-width: 372.98px) {
+  :root[data-profile="mobile"] .count-row[data-n='8'] {
+    --cols: 4;
+  }
+}
+
+@container (max-width: 419.98px) {
+  :root[data-profile="mobile"] .count-row[data-n='9'] {
+    --cols: 5;
+  }
+}
+
+@container (max-width: 466.98px) {
+  :root[data-profile="mobile"] .count-row[data-n='10'] {
+    --cols: 5;
+  }
+}
+
+/* «Пропустить» and «Ответить» side by side, 52 px, the main one wider (frame a-task-number). */
+:root[data-profile="mobile"] .taskset.is-phone .ph-dock .btn-row {
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+:root[data-profile="mobile"] .taskset.in-options .ph-dock .btn-row {
+  margin-top: 2px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .is-phone .btn,
+:root[data-profile="mobile"] .session.app-chrome .page .btn {
+  justify-content: center;
+  height: 52px;
+  padding: 0 12px;
+  font: 600 17px/1 var(--font-ui);
+}
+
+:root[data-profile="mobile"] .session.app-chrome .is-phone .btn-row > .btn,
+:root[data-profile="mobile"] .session.app-chrome .page .btn-row > .btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .is-phone .btn-row > .btn-primary,
+:root[data-profile="mobile"] .session.app-chrome .page .btn-row > .btn-primary {
+  flex-grow: 1.35;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .btn-quiet {
+  background: var(--surface);
+}
+
+:root[data-profile="mobile"] .session.app-chrome .btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .btn-block {
+  width: 100%;
+}
+
+/* A low screen (360 × 640): the header on one line, «84 с» by the bar, keys of 44 px (frame a-task-long-640). */
+@media (max-height: 700px) {
+  :root[data-profile="mobile"] .taskset.is-phone:not(.is-review) .ph-head {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: 44px;
+    grid-template-areas: 'count bar left pause';
+    padding: 2px 16px;
+  }
+
+  :root[data-profile="mobile"] .taskset.is-phone:not(.is-review) .ph-head h2 b,
+  :root[data-profile="mobile"] .taskset.is-phone:not(.is-review) .ph-head .time-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  :root[data-profile="mobile"] .kp-key {
+    height: 44px;
+  }
+
+  /* Options and pairs must stay in the window: the question in 20 / 28, the rows of the options closer. */
+  :root[data-profile="mobile"] .taskset.in-options .sheet .task,
+  :root[data-profile="mobile"] .taskset.in-options .sheet .task p,
+  :root[data-profile="mobile"] .taskset.in-count .sheet .task {
+    font-size: 20px;
+    line-height: 28px;
+  }
+
+  :root[data-profile="mobile"] .taskset.is-phone .choices {
+    margin-top: 16px;
+  }
+
+  :root[data-profile="mobile"] .taskset.is-phone .choices li {
+    padding-top: 8px;
+    padding-bottom: 8px;
+    font-size: 18px;
+  }
+
+  :root[data-profile="mobile"] .taskset.is-phone .choices[role='group'] li {
+    font-size: 16px;
+    line-height: 22px;
+  }
+}
+
+/* ---------- the rule of a set (§4.6; frame a-rule): the lines, the keys of the keypad, «Начать» at the bottom ---------- */
+
+:root[data-profile="mobile"] .dev.instruction.is-phone {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  min-height: 100%;
+  margin: 0;
+  padding: 20px 16px 0;
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .dev-title {
+  margin-bottom: 8px;
+  color: var(--text-soft);
+  font: 400 16px/24px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .rule-lines li {
+  position: relative;
+  margin-top: 12px;
+  padding-left: 22px;
+  font: 400 20px/29px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .rule-lines li::before {
+  position: absolute;
+  top: 14px;
+  left: 0;
+  width: 12px;
+  height: 2px;
+  background: var(--text-soft);
+  content: '';
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .rule-keys {
+  margin-top: 22px;
+  border-top: 1px solid var(--border);
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .rule-keys li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  line-height: 24px;
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .rule-keys .kp-key {
+  flex: none;
+  width: 76px;
+  height: 44px;
+  cursor: default;
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .rule-keys .num {
+  font: 500 17px/24px var(--font-mono);
+  white-space: nowrap;
+  word-spacing: -0.18em;
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .rule-skip {
+  margin-top: 14px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .badges {
+  margin: 12px 0 0;
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .dev-alias {
+  margin-top: 8px;
+}
+
+:root[data-profile="mobile"] .instruction.is-phone .btn-row {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  padding: 16px 0 calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--bg);
+}
+
+/* ---------- the pause (§4.10; frame a-pause): the heading, the line of the case, two buttons at the bottom ---------- */
+
+:root[data-profile="mobile"] .screen-center.is-phone {
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  min-height: 100%;
+  margin: 0;
+  padding: 96px 16px 0;
+}
+
+:root[data-profile="mobile"] .screen-center.is-phone h2 {
+  margin: 0;
+  font: 600 30px/36px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .screen-center.is-phone p {
+  margin: 12px 0 0;
+  line-height: 26px;
+}
+
+:root[data-profile="mobile"] .screen-center.is-phone h2 ~ p:last-of-type {
+  margin-top: 8px;
+  color: var(--text-soft);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+:root[data-profile="mobile"] .screen-center.is-phone .actions {
+  position: sticky;
+  bottom: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin: auto 0 0;
+  padding: 16px 0 calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--bg);
+}
+
+:root[data-profile="mobile"] .screen-center.is-phone .actions button {
+  height: 52px;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--border);
+  color: var(--text);
+  font: 600 17px/1 var(--font-ui);
+}
+
+:root[data-profile="mobile"] .screen-center.is-phone .actions button.primary {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-text);
+}
+
+/* ---------- the result, the mistakes, the end of the card on the page of the notebook (§4.11; frames a-result, a-mistakes) ---------- */
+
+:root[data-profile="mobile"] .session.app-chrome .page {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  min-height: 100%;
+  margin: 0;
+  padding: 20px 16px 0 56px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page::before {
+  left: 39px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page .who {
+  font: 500 17px/24px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page .verdict {
+  align-self: flex-start;
+  margin: 8px 0 10px;
+  font-size: 46px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page .keyline {
+  font: 500 19px/28px var(--font-mono);
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page .tip {
+  margin-top: 12px;
+  line-height: 26px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page .next {
+  margin-top: 8px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page .more {
+  margin-top: 20px;
+}
+
+/* The buttons of a result at the bottom, side by side: «Ошибки (N)» at the left, the main one at the right (frame a-result). */
+:root[data-profile="mobile"] .session.app-chrome .page.result-card .btn-row {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex-direction: row-reverse;
+  flex-wrap: nowrap;
+  gap: 8px;
+  order: 10;
+  margin: auto 0 0;
+  padding: 16px 0 calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+}
+
+/* «Назад» of the mistakes and «На главную» of the end of the card: the width of the page, at the bottom. */
+:root[data-profile="mobile"] .session.app-chrome .page.mistakes > .btn,
+:root[data-profile="mobile"] .session.app-chrome .page.card-done > .btn {
+  position: sticky;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 1;
+  flex: none;
+  order: 10;
+  width: 100%;
+  margin: auto 0 12px;
+  box-shadow: 0 0 0 12px var(--surface);
+}
+
+/* The end of the card: the name and the verdict one under the other, so a long verdict never sticks out (§4.11). */
+:root[data-profile="mobile"] .session.app-chrome .page.card-done .day-rows li {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.card-done .day-verdict {
+  font-size: 26px;
+  line-height: 30px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.card-done > .card-done-other {
+  margin: 16px 0;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .mistakes .t-title {
+  margin: 6px 0 4px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .err {
+  padding: 12px 0 8px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .err + .err {
+  border-top: 1px solid var(--border);
+}
+
+:root[data-profile="mobile"] .session.app-chrome .err > .mark {
+  top: 13px;
+  left: -46px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .task-s {
+  padding: 11px 15px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .err-ans {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  font-size: 17px;
+  line-height: 28px;
+}
+
+/* «Задание с ошибкой?»: a small link with a place to touch of 44 px (§4.11). */
+:root[data-profile="mobile"] .session.app-chrome .err-ans .flag {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-end;
+  min-height: 44px;
+  margin: 0;
+  font-size: 15px;
+}

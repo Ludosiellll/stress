@@ -21,7 +21,11 @@ import {
   solutionSteps,
   taskHeader,
 } from '../../session/wording/task';
+import { phoneInput } from '../../session/taskSet';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
+import { applyKey } from '../keypad';
+import { pressEscape } from '../phone/escape';
+import { useProfile } from '../profile';
 import { dataAction, dataScreen } from '../screenIds';
 import AnswerField from './AnswerField';
 import ColumnWork from './ColumnWork';
@@ -30,6 +34,7 @@ import OptionList from './OptionList';
 import Sheet from './Sheet';
 import SolutionSteps from './SolutionSteps';
 import TaskPrompt from './TaskPrompt';
+import TaskSetPhone from './TaskSetPhone';
 import TimeBar from './TimeBar';
 
 export interface TaskSetViewProps {
@@ -58,6 +63,11 @@ interface Feedback {
 /** «Верно»: the next task comes by itself after this long (spec §4.5). */
 const NEXT_AFTER_MS = 600;
 const TICK_MS = 250;
+/**
+ * The phone: a tap on «Дальше» this soon after the feedback of a mistake came up is the second tap of a double tap on
+ * «Ответить», which stood in the same place: it does not skip the feedback (plan Review Focus 4).
+ */
+const NEXT_GUARD_MS = 400;
 
 const optionsOf = (prompt: Prompt): Options | null => (prompt.kind === 'choice' || prompt.kind === 'pick2' ? prompt : null);
 
@@ -107,12 +117,20 @@ export default function TaskSetView({ step, exposeAnswer, busy, onProgress, onSu
   const finished = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  // The phone (phone spec §4.7, §4.8): the text of the field is the screen's (its keypad writes it), so is the number of
+  // the row «0…N»; both belong to the task on screen.
+  const phone = useProfile() === 'mobile';
+  const [typedText, setTypedText] = useState<{ index: number; text: string }>({ index: 0, text: '' });
+  const [counted, setCounted] = useState<{ index: number; n: number | null }>({ index: 0, n: null });
+  const reviewSince = useRef(0);
 
   const item = items[index];
   const task = item?.task;
   const limitMs = item?.timeLimitMs ?? 0;
   const options = task === undefined ? null : optionsOf(task.prompt);
   const phase = feedback === null ? 'task' : 'feedback';
+  const phoneText = typedText.index === index ? typedText.text : '';
+  const phoneCount = counted.index === index ? counted.n : null;
 
   /** Stores the answer to the task on screen and shows its feedback. */
   const record = (answer: Omit<TaskAnswer, 'itemId' | 'timeMs'>, outcome: Outcome, shownChoice: readonly number[] = []): void => {
@@ -171,6 +189,11 @@ export default function TaskSetView({ step, exposeAnswer, busy, onProgress, onSu
     };
   }, [feedback]);
 
+  // The phone: when the feedback of a mistake came up (the guard of «Дальше»).
+  useEffect(() => {
+    if (feedback !== null && feedback.outcome !== 'correct') reviewSince.current = performance.now();
+  }, [feedback]);
+
   // Options have no field: the heading takes the focus, so the keys go to the window, not to a button.
   useEffect(() => {
     if (phase === 'task' && options !== null) heading.current?.focus();
@@ -201,9 +224,21 @@ export default function TaskSetView({ step, exposeAnswer, busy, onProgress, onSu
     record({ given }, correct ? 'correct' : 'wrong', chosen);
   };
 
+  /** The phone: «Ответить» takes the screen's own field, the number of the row «0…N» or the options. */
+  const answerPhone = (): void => {
+    if (task === undefined) return;
+    const input = phoneInput(task);
+    if (input === 'options') submitChoice();
+    else if (input !== 'count') submitTyped(phoneText);
+    else if (busy) return;
+    else if (phoneCount === null) setHint(CHOOSE_OPTION_HINT);
+    else submitTyped(String(phoneCount));
+  };
+
   const fieldText = (): string => root.current?.querySelector<HTMLInputElement>('input.field')?.value ?? '';
   const answerNow = (): void => {
-    if (options === null) submitTyped(fieldText());
+    if (phone) answerPhone();
+    else if (options === null) submitTyped(fieldText());
     else submitChoice();
   };
 
@@ -221,6 +256,8 @@ export default function TaskSetView({ step, exposeAnswer, busy, onProgress, onSu
       return;
     }
     if (space) {
+      // The phone: a letter is typed on the system keyboard, whose space never skips.
+      if (phone && task.answer.kind === 'letter' && e.target instanceof HTMLInputElement) return;
       // A space inside a typed number belongs to it («1 3/4», «12 500»): only an empty field skips.
       const typing = task.answer.kind === 'number' && e.target instanceof HTMLInputElement && e.target.value.trim() !== '';
       if (typing) return;
@@ -242,6 +279,58 @@ export default function TaskSetView({ step, exposeAnswer, busy, onProgress, onSu
   const steps = wrongWay ? solutionSteps(task) : [];
   const letters = task.answer.kind === 'letter';
   const sheetClass = [phase === 'task' ? 'is-task' : null, steps.length > 0 ? 'has-note' : null, side ? 'has-side' : null].filter((c) => c !== null).join(' ');
+
+  if (phone) {
+    return (
+      <TaskSetPhone
+        rootRef={root}
+        headingRef={heading}
+        step={step}
+        index={index}
+        task={task}
+        exposed={exposeAnswer ? { kind: task.answer.kind, answer: e2eAnswer(task) } : null}
+        busy={busy}
+        feedback={feedback}
+        hint={hint}
+        options={options}
+        chosen={chosen}
+        marks={feedback === null || options === null ? undefined : marksOf(options, task.answer, feedback.chosen)}
+        leftMs={leftMs}
+        limitMs={limitMs}
+        text={phoneText}
+        count={phoneCount}
+        onKey={(key) => {
+          if (busy || feedback !== null) return;
+          setTypedText({ index, text: applyKey(phoneText, key) });
+        }}
+        onType={(text) => {
+          if (busy || feedback !== null) return;
+          setTypedText({ index, text });
+        }}
+        onCount={(n) => {
+          if (busy || feedback !== null) return;
+          setHint(null);
+          setCounted({ index, n: phoneCount === n ? null : n });
+        }}
+        onToggle={(place) => {
+          if (busy || options === null) return;
+          setHint(null);
+          if (chosen.includes(place)) setChosen(chosen.filter((c) => c !== place));
+          else setChosen(options.kind === 'pick2' ? [...chosen, place] : [place]);
+        }}
+        onAnswer={answerNow}
+        onSkip={() => {
+          if (busy) return;
+          record({ given: null, reason: 'skipped' }, 'skipped');
+        }}
+        onNext={() => {
+          if (performance.now() - reviewSince.current < NEXT_GUARD_MS) return;
+          advance();
+        }}
+        onPause={pressEscape}
+      />
+    );
+  }
 
   return (
     <div
