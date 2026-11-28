@@ -30,15 +30,15 @@ const PAD_BOTTOM = 34;
 
 /**
  * The rating after each set (spec §7.11): a line with a dot per set and the days of its two ends, without an axis or a
- * number — a rating is never shown as one (U-R37). The lowest point sits at the bottom of the plot, the highest at the
- * top; a flat line runs through its middle. The caption under it says what the height means.
+ * number — a rating is never shown as one (U-R37). The plot runs from the chart's `lo` to its `hi`, which span 200 rating
+ * points at least (ratingAxis, U-R47 c): a small change stays a small slope. The caption under it says what the height
+ * means.
  */
-function RatingLine({ chart }: { chart: RatingChart }) {
-  const lo = Math.min(...chart.points);
-  const hi = Math.max(...chart.points);
+export function RatingLine({ chart }: { chart: RatingChart }) {
+  const { lo, hi } = chart;
   const plotH = RH - PAD_TOP - PAD_BOTTOM;
   const x = (i: number): number => PAD_X + (i * (RW - 2 * PAD_X)) / (chart.points.length - 1);
-  const y = (v: number): number => (hi === lo ? PAD_TOP + plotH / 2 : PAD_TOP + ((hi - v) / (hi - lo)) * plotH);
+  const y = (v: number): number => PAD_TOP + ((hi - v) / (hi - lo)) * plotH;
   const dots = chart.points.map((v, i) => ({ cx: x(i), cy: y(v) }));
   return (
     <figure className="rating-chart">

@@ -1475,12 +1475,14 @@ export class SessionController {
   /**
    * A set segment (§6.2, §11.4): its rule (instructionView of the set, «20 заданий»), then the set. No lesson comes before
    * it yet (task I4b). The size is segment.items, SET_SIZE of the exercise without it, scaledCount of it under the e2e
-   * scale.
+   * scale but never more than it.
    */
   private enterSet(index: number, segment: Segment): void {
     const exercise = segment.module;
     if (!isLogicExerciseId(exercise)) throw new RangeError(`SessionController: ${exercise} has no sets`);
-    const size = scaledCount(segment.items ?? SET_SIZE[exercise], this.scale);
+    const items = segment.items ?? SET_SIZE[exercise];
+    // Never more tasks than the segment holds: the rest of a set left by Esc is exactly that rest (U-R47 b).
+    const size = Math.min(items, scaledCount(items, this.scale));
     this.set = { index, exercise, size, done: 0, blocksDone: 0, attempt: 0, rows: [], results: [], shown: [], current: null };
     const plan: BlockPlan = { kind: 'taskset', exercise, size };
     this.current = { kind: 'instruction', view: instructionView(plan, this.layout, { dayLayout: null, part: null, parts: 1, minutes: null }) };

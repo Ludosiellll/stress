@@ -436,16 +436,17 @@ const setsOf = (p: DayPart): string[] => p.plan.segments.map((s) => `${s.module}
 /** A set block stored today: `items` tasks of `module` in session `sessionId`. */
 const setBlock = (sessionId: string, module: LogicExerciseId, items: number): DayBlock => ({ sessionId, module, flags: [], items });
 
-describe('logicPriority (spec §6.2): staleness up to 8 days plus weakness', () => {
-  it('min(days since the last set, 8)/2 + clamp((1400 − R)/400, 0, 1); no set yet counts as 8 days', () => {
+describe('logicPriority (spec §6.2, ruling U-R47): staleness without a cap plus weakness', () => {
+  it('days since the last set / 2 + clamp((1400 − R)/400, 0, 1); no set yet counts as `untrainedDays` days, 8 when not given', () => {
     expect(LOGIC_GOAL_RATING).toBe(1400);
     const p = (s: Partial<ExerciseState>): number => logicPriority({ ...defaultExerciseState('percent'), ...s }, TODAY);
     expect(p({})).toBe(4 + 1);
+    expect(logicPriority(defaultExerciseState('percent'), TODAY, 12)).toBe(6 + 1);
     expect(p({ lastTrainedAt: daysAgo(3), rating: 1200 })).toBe(1.5 + 0.5);
     expect(p({ lastTrainedAt: daysAgo(2), rating: 1300 })).toBe(1 + 0.25);
-    // The staleness stops at 8 days; the weakness at 0 and 1.
-    expect(p({ lastTrainedAt: daysAgo(20), rating: 1400 })).toBe(4);
-    expect(p({ lastTrainedAt: daysAgo(10), rating: 1900 })).toBe(4);
+    // No cap on the staleness: twenty days count as twenty; the weakness stops at 0 and 1.
+    expect(p({ lastTrainedAt: daysAgo(20), rating: 1400 })).toBe(10);
+    expect(p({ lastTrainedAt: daysAgo(10), rating: 1900 })).toBe(5);
     expect(p({ lastTrainedAt: daysAgo(0), rating: 600 })).toBe(1);
     // Calendar days: late yesterday is one day.
     expect(p({ lastTrainedAt: `${shift(1)}T23:50:00`, rating: 1400 })).toBe(0.5);
@@ -480,13 +481,33 @@ describe('planLogic and the card «Счёт и логика» on a usual day (sp
     expect(VERBAL_EXERCISES).toEqual(['words', 'proverbs', 'inference', 'details']);
   });
 
-  it('a tie: the one not trained longer (days without the cap; never trained is the longest), then the order of the list', () => {
-    const strong = (n: number | null): Partial<ExerciseState> => ({ lastTrainedAt: n === null ? null : daysAgo(n), rating: 1400 });
-    // All three at priority 4: twelve days, ten days, nine days.
-    const capped = exercises({ written: strong(10), percent: strong(12), problems: strong(9), numseries: { lastTrainedAt: daysAgo(1) } });
-    expect(planDay(input({ logic: { states: capped, setDurationsMs: {} } })).logic.exercises).toEqual(['mental', 'percent', 'words', 'written']);
-    const never = exercises({ written: strong(30), percent: strong(30), problems: strong(null), numseries: strong(1) });
+  it('a tie: the one not trained longer (never trained is the longest), then the order of the list', () => {
+    // Priority 3 both: six days and strong, four days and weak.
+    const equal = exercises({ written: { lastTrainedAt: daysAgo(4) }, percent: { lastTrainedAt: daysAgo(6), rating: 1400 }, problems: { lastTrainedAt: daysAgo(1) }, numseries: { lastTrainedAt: daysAgo(1) } });
+    expect(planDay(input({ logic: { states: equal, setDurationsMs: {} } })).logic.exercises).toEqual(['mental', 'percent', 'words', 'written']);
+    // Never trained against the stalest one of the group with sets, both weak: ten days each; the one never trained first.
+    const never = exercises({ written: { lastTrainedAt: daysAgo(10) }, percent: { lastTrainedAt: daysAgo(2) }, numseries: { lastTrainedAt: daysAgo(1) } });
     expect(planDay(input({ logic: { states: never, setDurationsMs: {} } })).logic.exercises).toEqual(['mental', 'problems', 'words', 'written']);
+  });
+
+  it('no set yet counts as the larger of 8 days and the stalest exercise of its group that has sets (ruling U-R47)', () => {
+    // «Слова» 12 days without a set, weak: «Внимание к деталям», never trained, counts as 12 days too and comes first.
+    const twelve = exercises({ words: { lastTrainedAt: daysAgo(12) }, proverbs: { lastTrainedAt: daysAgo(1) }, inference: { lastTrainedAt: daysAgo(1) } });
+    expect(planDay(input({ logic: { states: twelve, setDurationsMs: {} } })).logic.exercises[2]).toBe('details');
+    // Under 8 days the stalest one does not raise it: 8 days, still first against five.
+    const five = exercises({ words: { lastTrainedAt: daysAgo(5) }, proverbs: { lastTrainedAt: daysAgo(1) }, inference: { lastTrainedAt: daysAgo(1) } });
+    expect(planDay(input({ logic: { states: five, setDurationsMs: {} } })).logic.exercises[2]).toBe('details');
+  });
+
+  it('a stronger exercise long without a set comes back: its staleness is not capped (ruling U-R47)', () => {
+    // A learner who comes back after weeks: «Слова» strong, 30 days; the weak ones 27, 24 and 21 days.
+    const states = exercises({
+      words: { lastTrainedAt: daysAgo(30), rating: 1400 },
+      proverbs: { lastTrainedAt: daysAgo(27) },
+      inference: { lastTrainedAt: daysAgo(24) },
+      details: { lastTrainedAt: daysAgo(21) },
+    });
+    expect(planDay(input({ logic: { states, setDurationsMs: {} } })).logic.exercises[2]).toBe('words');
   });
 
   it('weakness moves an exercise forward by two days at most: a strong one two days staler wins the tie', () => {

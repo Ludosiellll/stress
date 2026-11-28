@@ -22,6 +22,8 @@ import { Rand } from './models/learner';
  *   on it;
  * - «Проверка» on the 1st day and then every 14;
  * - the plan read again after part of the sets is the rest of the first one.
+ * Then card 1 every 3rd and every 7th day (ruling U-R47), the sparse rhythms of a learner who trains twice a week or
+ * once: each exercise comes round within a bound in sessions that follows from the priority (see there).
  */
 
 const DAYS = 60;
@@ -30,7 +32,7 @@ const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 type Ratings = (e: LogicExerciseId, sets: number) => number;
 interface Model {
   name: string;
-  /** The rating of each exercise after its `sets` sets, for one seed. */
+  /** The rating of each exercise after its `sets` sets (one or more), for one seed; before its first set it is R0. */
   ratings: (rand: Rand, seed: number) => Ratings;
 }
 
@@ -86,16 +88,26 @@ function exerciseOf(s: Segment): LogicExerciseId {
   return e;
 }
 
+/** How a run trains: the day of the test (null — no date), a session every `every` days, how many, «Как на тесте» or not. */
+interface Rhythm {
+  testDay: number | null;
+  every?: number;
+  sessions?: number;
+  mock?: boolean;
+}
+
 /**
- * Plays 60 days. `testDay`: the day of the test (null — no date). Card 1: when it plans sets, the first `k` of them and
- * `p` tasks of the next are stored, the day is read again (its plan must be the rest), then the rest is stored and the
- * session finishes; the test is taken on its day. Card 2: a check on the day it is due, else a training (no state of the
- * card changes: only its schedule is checked here).
+ * Plays both cards on day 1 and then every `every` days (default: 60 days in a row). Card 1: when it plans sets, the
+ * first `k` of them and `p` tasks of the next are stored, the day is read again (its plan must be the rest), then the
+ * rest is stored and the session finishes; the test is taken on its day (`mock: false` — no input for it, as Home until
+ * task I5b). Card 2: a check on the day it is due, else a training (no state of the card changes: only its schedule is
+ * checked here). An exercise without a set has the rating R0, as the cache gives it.
  */
-function simulate(model: Model, seed: number, testDay: number | null): DaySeen[] {
+function simulate(model: Model, seed: number, rhythm: Rhythm): DaySeen[] {
+  const { testDay, every = 1, sessions = DAYS, mock: withMock = true } = rhythm;
   const rand = new Rand(seed);
   const rating = model.ratings(rand, seed);
-  const states = Object.fromEntries(LOGIC_EXERCISE_IDS.map((e) => [e, { ...defaultExerciseState(e), rating: rating(e, 0) }])) as Record<LogicExerciseId, ExerciseState>;
+  const states = Object.fromEntries(LOGIC_EXERCISE_IDS.map((e) => [e, defaultExerciseState(e)])) as Record<LogicExerciseId, ExerciseState>;
   const durations: Partial<Record<LogicExerciseId, number[]>> = {};
   const mock: MockDayInput = { lastMockAt: null, logicDays: 0, postponedOn: null, startedMocks: 0 };
   const diagnosticDates: string[] = [];
@@ -103,7 +115,8 @@ function simulate(model: Model, seed: number, testDay: number | null): DaySeen[]
   let sessionsBefore = 0;
   const seen: DaySeen[] = [];
 
-  for (let day = 1; day <= DAYS; day++) {
+  for (let t = 0; t < sessions; t++) {
+    const day = 1 + t * every;
     const today = dayIso(day);
     const phase = currentPhase({ firstSessionAt: timeOf(1, 9), today, testDate, states: FRESH_MODULES });
     const input = (todaySessions: DaySession[], todayBlocks: DayBlock[]): DayInput => ({
@@ -120,7 +133,7 @@ function simulate(model: Model, seed: number, testDay: number | null): DaySeen[]
       layout: { primary: 'keyboard', rotation: false, trainingDay: 1 },
       testFormatRuns: [],
       logic: { states: { ...states }, setDurationsMs: { ...durations } },
-      mock: { ...mock },
+      mock: withMock ? { ...mock } : null,
     });
     const plan = planDay(input([], []));
     const sets: LogicExerciseId[] = [];
@@ -164,8 +177,9 @@ function simulate(model: Model, seed: number, testDay: number | null): DaySeen[]
 }
 
 /**
- * The longest run of days with a usual card 1 without `exercise`, against what is allowed: `every` days in a row must
- * hold it at least once (a run of `every` − 1 days at most), `taperEvery` when the run reaches into the taper.
+ * The longest run of sessions with a usual card 1 (days, when it is played every day) without `exercise`, against what is
+ * allowed: `every` such sessions in a row must hold it at least once (a run of `every` − 1 at most), `taperEvery` when
+ * the run reaches into the taper.
  */
 function gapsOver(seen: readonly DaySeen[], exercise: LogicExerciseId, every: number, taperEvery: number): string[] {
   const usual = seen.filter((d) => d.plan.logic.mode === 'sets' && !d.testDay);
@@ -173,7 +187,7 @@ function gapsOver(seen: readonly DaySeen[], exercise: LogicExerciseId, every: nu
   let run: DaySeen[] = [];
   const close = (): void => {
     const allowed = (run.some((d) => d.taper) ? taperEvery : every) - 1;
-    if (run.length > allowed) over.push(`${exercise}: ${String(run.length)} usual days without it, days ${run.map((d) => d.day).join(', ')}`);
+    if (run.length > allowed) over.push(`${exercise}: ${String(run.length)} usual sessions without it, on days ${run.map((d) => d.day).join(', ')}`);
     run = [];
   };
   for (const d of usual) {
@@ -188,7 +202,7 @@ describe('the plan of the day over 60 days (spec §6.7)', () => {
   for (const model of MODELS) {
     it(`${model.name}: «Устный счёт» every usual day, every exercise in time, the test and the check on their days, the rest after part of the sets`, () => {
       for (const seed of SEEDS) {
-        const seen = simulate(model, seed, null);
+        const seen = simulate(model, seed, { testDay: null });
         const usual = seen.filter((d) => d.plan.logic.mode === 'sets');
         for (const d of usual) {
           expect(d.sets[0], `seed ${String(seed)}, day ${String(d.day)}`).toBe('mental');
@@ -202,12 +216,18 @@ describe('the plan of the day over 60 days (spec §6.7)', () => {
         for (const d of mockDays) expect(d.sets).toEqual([]);
         // «Проверка» on the 1st day and then every 14.
         expect(seen.filter((d) => d.plan.reaction.mode === 'check').map((d) => d.day)).toEqual([1, 15, 29, 43, 57]);
+        // Day by day no exercise goes 8 days without a set: the 8-day cap of the earlier formula never applied, so the
+        // uncapped one of ruling U-R47 plans these days as it did.
+        for (const e of LOGIC_EXERCISE_IDS) {
+          const days = seen.filter((d) => d.sets.includes(e)).map((d) => d.day);
+          for (const [i, day] of days.entries()) expect(day - (days[i - 1] ?? day), `${e}, seed ${String(seed)}`).toBeLessThan(8);
+        }
       }
     });
 
     it(`${model.name}, a test on day 60: the taper is shorter, the test day has «Устный счёт» only, no test the day before`, () => {
       for (const seed of SEEDS) {
-        const seen = simulate(model, seed, DAYS);
+        const seen = simulate(model, seed, { testDay: DAYS });
         for (const d of seen.filter((x) => x.plan.logic.mode === 'sets')) {
           const expected = d.testDay ? 1 : d.taper ? 3 : 4;
           expect(d.sets[0], `seed ${String(seed)}, day ${String(d.day)}`).toBe('mental');
@@ -221,5 +241,28 @@ describe('the plan of the day over 60 days (spec §6.7)', () => {
         expect(mockDays).toEqual([3, 10, 17, 24, 31, 38, 45, 52]);
       }
     });
+  }
+
+  /**
+   * Card 1 every 3rd and every 7th day, no test date, no «Как на тесте» (ruling U-R47). A session is 3 days or more and the
+   * weakness is worth 2 days of staleness at most (1 point against days/2), so of two exercises the one that has waited
+   * more sessions always ranks higher, and each day takes those that waited longest. Numeric: two of four each session,
+   * so each waits 1 session at most. Verbal: one of four, so each waits 3 sessions at most. With the old 8-day cap every
+   * exercise past 8 days was equally stale, the weakness decided, and a stronger exercise never came again.
+   */
+  for (const model of MODELS) {
+    for (const every of [3, 7]) {
+      it(`${model.name}, card 1 every ${String(every)} days: a numeric exercise waits 1 session at most, a verbal one 3`, () => {
+        for (const seed of SEEDS) {
+          const seen = simulate(model, seed, { testDay: null, every, sessions: 40, mock: false });
+          for (const d of seen) {
+            expect(d.sets[0], `seed ${String(seed)}, day ${String(d.day)}`).toBe('mental');
+            expect(d.sets).toHaveLength(4);
+          }
+          const over = [...NUMERIC_EXERCISES.flatMap((e) => gapsOver(seen, e, 2, 2)), ...VERBAL_EXERCISES.flatMap((e) => gapsOver(seen, e, 4, 4))];
+          expect(over, `seed ${String(seed)}`).toEqual([]);
+        }
+      });
+    }
   }
 });

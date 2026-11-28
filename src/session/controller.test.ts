@@ -5151,6 +5151,39 @@ describe('SessionController — sets of «Счёт и логика» (§11.4, ta
   });
 });
 
+describe('SessionController — a set resumed after Esc plays exactly its rest (ruling U-R47 b)', () => {
+  beforeEach(() => {
+    setActiveBanks(FIXTURE_BANKS);
+  });
+  afterEach(() => {
+    setActiveBanks(null);
+  });
+
+  for (const left of [1, 2]) {
+    it(`${String(left)} of the tasks of «Счёт на бумаге» left: the rule names them, the set holds them, and only they are stored`, async () => {
+      // «Сегодня» plans the rest of a set left by Esc as a segment of the tasks left (§6.6).
+      const h = await begin({ kind: 'logic', seed: 3, segments: [{ module: 'written', purpose: 'logic', budgetMs: 0, items: left }] });
+      expect(expectStep(h.c, 'instruction').view.partsLine).toBe(left === 1 ? '1 задание' : '2 задания');
+      h.c.ackInstruction();
+      const set = expectStep(h.c, 'task_set');
+      expect(set).toMatchObject({ exercise: 'written', from: 1, of: left });
+      expect(set.items).toHaveLength(left);
+      h.clock.advance(MIN);
+      await h.c.submitTaskSet(rightAnswers(set.items));
+      expect((await storedSets(h)).map((s) => s.items.length)).toEqual([left]);
+    });
+  }
+
+  it('under the e2e scale a rest of 2 is still 2, and a full set keeps the floor of 3', async () => {
+    const rest = await begin({ kind: 'logic', seed: 3, segments: [{ module: 'written', purpose: 'logic', budgetMs: 0, items: 2 }] }, { scale: 0.02 });
+    rest.c.ackInstruction();
+    expect(expectStep(rest.c, 'task_set').items).toHaveLength(2);
+    const full = await begin(logicPlan(['written']), { scale: 0.02 });
+    full.c.ackInstruction();
+    expect(expectStep(full.c, 'task_set').items).toHaveLength(3);
+  });
+});
+
 describe('SessionController — «Как на тесте» (§5.2–§5.6, §11.4, task I5a)', () => {
   beforeEach(() => {
     setActiveBanks(FIXTURE_BANKS);

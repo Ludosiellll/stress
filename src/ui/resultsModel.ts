@@ -106,6 +106,9 @@ export interface PageChart {
 export interface RatingChart {
   /** The rating after each set, in time order. */
   points: readonly number[];
+  /** The bottom and the top of the plot (ratingAxis). */
+  lo: number;
+  hi: number;
   from: string;
   to: string;
   caption: string;
@@ -342,6 +345,22 @@ export function exercisePage(exercise: ResultsExerciseId, blocks: readonly Block
   };
 }
 
+/** The least height of the plot of the rating: five steps of the 40 points of «растёт» (ruling U-R47 c). */
+const RATING_AXIS_SPAN = 200;
+
+/**
+ * The bottom and the top of the plot of the rating (ruling U-R47 c): its points, spread over RATING_AXIS_SPAN at least,
+ * centred on them. A change under the step of «растёт» then looks almost flat, as the row of «Результаты» reads it; a
+ * wider one fills the height.
+ */
+export function ratingAxis(points: readonly number[]): { lo: number; hi: number } {
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const half = Math.max(max - min, RATING_AXIS_SPAN) / 2;
+  const mid = (min + max) / 2;
+  return { lo: mid - half, hi: mid + half };
+}
+
 /** The chart of the rating from its points; null for fewer than two. */
 function ratingChartOf(points: readonly RatingPoint[], now: Date): RatingChart | null {
   const first = points[0];
@@ -349,7 +368,8 @@ function ratingChartOf(points: readonly RatingPoint[], now: Date): RatingChart |
   if (first === undefined || last === undefined || points.length < 2) return null;
   const from = chartDay(first.iso, now);
   const to = chartDay(last.iso, now);
-  return { points: points.map((p) => p.rating), from, to, caption: RATING_CHART_NOTE, label: ratingChartLabel(points.length, from, to) };
+  const ratings = points.map((p) => p.rating);
+  return { points: ratings, ...ratingAxis(ratings), from, to, caption: RATING_CHART_NOTE, label: ratingChartLabel(points.length, from, to) };
 }
 
 /**

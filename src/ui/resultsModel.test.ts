@@ -11,7 +11,7 @@ import { shownValue, type KeyKind } from '../engine/verdict';
 import { EXERCISES } from '../modules/registry';
 import { buildResultHistory, exerciseOutcome } from '../session/resultModel';
 import { resultCard } from '../session/wording/result';
-import { loadExercisePage, loadResultsModel, logicPage, REACTION_ROWS, resultsModel, exercisePage, type LogicRow, type ResultsExerciseId, type ResultsRow } from './resultsModel';
+import { loadExercisePage, loadResultsModel, logicPage, ratingAxis, REACTION_ROWS, resultsModel, exercisePage, type LogicRow, type ResultsExerciseId, type ResultsRow } from './resultsModel';
 
 const NB = ' ';
 const DAY_MS = 86_400_000;
@@ -491,6 +491,17 @@ describe('the page of an exercise of «Счёт и логика» (spec §7.11)'
       bestLine: 'Лучший набор: 13 из 16 (26 ноября)',
     });
     expect(logicPage('details', [], [], [], NOW)).toMatchObject({ chart: null, ratingChart: null, chartNote: 'График появится после двух тренировок.', usualLine: null, bestLine: null });
+  });
+
+  it('the vertical axis of the rating spans 200 points at least, centred on the ratings; a wider change fills it (ruling U-R47 c)', () => {
+    // A change under the 40 points of «растёт» looks flat: 15 points take less than a tenth of the height.
+    expect(ratingAxis([1200, 1215, 1205])).toEqual({ lo: 1107.5, hi: 1307.5 });
+    expect(ratingAxis([1000])).toEqual({ lo: 900, hi: 1100 });
+    expect(ratingAxis([1000, 1200])).toEqual({ lo: 1000, hi: 1200 });
+    expect(ratingAxis([1350, 1000, 1400])).toEqual({ lo: 1000, hi: 1400 });
+    const h = setHistory(TEN);
+    const chart = logicPage('mental', h.blocks, h.sessions, h.items, NOW).ratingChart;
+    expect(chart).toMatchObject(ratingAxis(chart?.points ?? []));
   });
 
   it('the page of a reaction exercise has no rating chart', () => {

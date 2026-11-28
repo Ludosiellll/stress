@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryRepository } from '../../data/memoryRepository';
 import { block, item, session } from '../../data/repository.contract';
@@ -10,8 +10,9 @@ import { settleUntil } from '../../testing/domFakes';
 import { createFakePlatform } from '../../testing/fakePlatform';
 import type { PageExerciseId } from '../resultsModel';
 import { renderWithApp } from '../testUtils';
+import { ratingAxis } from '../resultsModel';
 import Results from './Results';
-import ResultsExercise from './ResultsExercise';
+import ResultsExercise, { RatingLine } from './ResultsExercise';
 
 const NB = ' ';
 const DAY_MS = 86_400_000;
@@ -237,6 +238,23 @@ describe('ResultsExercise (spec §7.11, «Страница упражнения�
     expect(screen.getByText(/^Лучший набор: 8 из 10 \(\d+ [а-я]+\)$/u)).toBeTruthy();
     fireEvent.keyDown(document.body, { key: 'Enter' });
     expect(handlers.onStart.mock.calls[0]?.[0]).toMatchObject({ kind: 'free', segments: [{ module: 'percent', purpose: 'logic', items: 10 }] });
+  });
+
+  it('the rating line: a change of 15 points stays within a small part of the height; one above 200 fills it (ruling U-R47 c)', () => {
+    const heights = (points: number[]): number[] => {
+      const { container, unmount } = render(<RatingLine chart={{ points, ...ratingAxis(points), from: '1 ноября', to: '27 ноября', caption: 'подпись', label: 'график' }} />);
+      const ys = [...container.querySelectorAll('circle')].map((c) => Number(c.getAttribute('cy')));
+      unmount();
+      return ys;
+    };
+    const spread = (ys: number[]): number => Math.max(...ys) - Math.min(...ys);
+    // The plot is 84 units high (132 − 14 above − 34 below).
+    const flat = heights([1200, 1205, 1215]);
+    expect(spread(flat)).toBeLessThan(0.1 * 84);
+    // Centred: the line runs through the middle of the plot.
+    expect(Math.abs((Math.max(...flat) + Math.min(...flat)) / 2 - (14 + 84 / 2))).toBeLessThan(0.5);
+    const wide = heights([1000, 1150, 1300]);
+    expect(spread(wide)).toBeCloseTo(84, 5);
   });
 
   it('an exercise of «Счёт и логика» with one set: the line instead of the chart', async () => {

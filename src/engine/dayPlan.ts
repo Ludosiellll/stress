@@ -221,19 +221,36 @@ export const MOCK_MINUTES = 20;
 
 /** The rating the exercises of «Счёт и логика» aim at (§6.2): below it an exercise is weak. */
 export const LOGIC_GOAL_RATING = 1400;
-/** The staleness of logicPriority stops at this many days; an exercise without a set counts as this stale. */
-const STALE_DAYS = 8;
+/** An exercise without a set counts as at least this many days without one (§6.2, ruling U-R47). */
+const UNTRAINED_DAYS = 8;
 /** The weakness is (LOGIC_GOAL_RATING − R) / WEAKNESS_SPAN, between 0 and 1. */
 const WEAKNESS_SPAN = 400;
 
-/** min(дней с последнего набора, 8)/2 + clamp((1400 − R)/400, 0, 1); упражнение без наборов считается не тренированным 8 дней. */
-export function logicPriority(s: ExerciseState, todayIso: string): number {
-  const days = s.lastTrainedAt === null ? STALE_DAYS : Math.min(daysBetween(s.lastTrainedAt, todayIso), STALE_DAYS);
+/**
+ * дней с последнего набора / 2 + clamp((1400 − R)/400, 0, 1) (§6.2, ruling U-R47). The days are not capped: the weakness
+ * is worth two days at most, so it never keeps an exercise away longer than that, at any rhythm of training. An exercise
+ * without a set counts as `untrainedDays` days: the plan passes the larger of 8 and the most days among the exercises of
+ * its group that have sets (untrainedDays); 8 when not given.
+ */
+export function logicPriority(s: ExerciseState, todayIso: string, untrainedDays: number = UNTRAINED_DAYS): number {
+  const days = s.lastTrainedAt === null ? untrainedDays : daysBetween(s.lastTrainedAt, todayIso);
   const weakness = Math.min(1, Math.max(0, (LOGIC_GOAL_RATING - s.rating) / WEAKNESS_SPAN));
   return days / 2 + weakness;
 }
 
-/** Calendar days since the last set, without the cap of logicPriority: the tie-break of §6.2; no set — the longest. */
+/**
+ * The days an exercise of `pool` without a set counts as (§6.2, ruling U-R47): the larger of 8 and the most days since the
+ * last set among the exercises of the pool that have one. With R0 it is also as weak as can be, and the tie-break puts the
+ * one never trained first: an exercise without a set comes before any other of its group.
+ */
+function untrainedDays(pool: readonly LogicExerciseId[], states: Record<LogicExerciseId, ExerciseState>, todayIso: string): number {
+  return pool.reduce((most, e) => {
+    const last = states[e].lastTrainedAt;
+    return last === null ? most : Math.max(most, daysBetween(last, todayIso));
+  }, UNTRAINED_DAYS);
+}
+
+/** Calendar days since the last set: the tie-break of §6.2; no set — the longest. */
 function sinceLast(s: ExerciseState, todayIso: string): number {
   return s.lastTrainedAt === null ? Number.POSITIVE_INFINITY : daysBetween(s.lastTrainedAt, todayIso);
 }
@@ -243,8 +260,9 @@ function sinceLast(s: ExerciseState, todayIso: string): number {
  * (§6.2). Two exercises without a set are equally long untrained (Infinity − Infinity is NaN: the next key decides).
  */
 function pick(pool: readonly LogicExerciseId[], states: Record<LogicExerciseId, ExerciseState>, todayIso: string, n: number): LogicExerciseId[] {
+  const untrained = untrainedDays(pool, states, todayIso);
   return pool
-    .map((e, order) => ({ e, order, priority: logicPriority(states[e], todayIso), since: sinceLast(states[e], todayIso) }))
+    .map((e, order) => ({ e, order, priority: logicPriority(states[e], todayIso, untrained), since: sinceLast(states[e], todayIso) }))
     .sort((a, b) => b.priority - a.priority || b.since - a.since || a.order - b.order)
     .slice(0, n)
     .map((x) => x.e);
