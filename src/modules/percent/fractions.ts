@@ -181,6 +181,18 @@ function asDecimal(x: Rational, width: number): string {
   return places === null ? `${fmt(ratOfDec(Math.floor((x.n * 1000) / x.d), 3), 'decimal', 3)}…` : fmt(x, 'decimal', width);
 }
 
+/**
+ * The hundredths (×100, as integers) a learner may type for x: the rounding and the truncation of a repeating value —
+ * both are accepted for a repeating answer (L-R7) — x itself with at most two places, none with more (only the exact
+ * value is accepted then). Repeating values are positive (stages 2–4).
+ */
+function hundredths(x: Rational): number[] {
+  const places = decPlaces(x);
+  if (places !== null) return places <= 2 ? [(x.n * 100) / x.d] : [];
+  const scaled = x.n * 100;
+  return [Math.floor(scaled / x.d), Math.floor((2 * scaled + x.d) / (2 * x.d))];
+}
+
 /** The rule of a list that a pupil compares without decimals: negative numbers, unit fractions, one denominator. */
 function hintOf(stage: number, list: readonly Listed[], largest: boolean): string | null {
   const negatives = list.filter((x) => x.value.n < 0).length;
@@ -234,17 +246,24 @@ function smallestBuild(rng: Rng, targetD: number): TaskDraft | null {
   if (ratCmp(gap.n < 0 ? { n: -gap.n, d: gap.d } : gap, MIN_GAP) < 0) return null;
   // «3/12» as the answer would be shown «1/4»: the answer keeps the notation of the list.
   if (best.text !== fmt(best.value, best.form)) return null;
+  // L-R46: no hundredths a learner may type for the answer — «0,08» for 1/13 — are also another number rounded or cut
+  // («0,08» for 1/12), and the reverse (0,28 and 2/7 cut): a wrong pick would be marked correct.
+  const typed = hundredths(best.value);
+  if (list.some((x) => x !== best && hundredths(x.value).some((h) => typed.includes(h)))) return null;
   const answer = numberAnswer(best.value, { display: best.form });
   const width = Math.max(...list.map((x) => (x.value.d === 1 ? 0 : (decPlaces(x.value) ?? 3))));
-  const decimals = list.map((x) => asDecimal(x.value, width)).join('; ');
+  const decimal = (x: Listed): string => asDecimal(x.value, width);
+  const decimals = list.map(decimal).join('; ');
+  const negative = list.some((x) => x.value.n < 0);
   const hint = hintOf(row.stage, list, largest);
+  // A line may end in «…» (0,428…): no dot after it.
+  const end = (s: string): string => (s.endsWith('…') ? s : `${s}.`);
   const steps = [
     ...(hint === null ? [] : [hint]),
-    // The list may end in «…» (0,428…): no dot after it.
-    `Приведи к десятичным: ${decimals}${decimals.endsWith('…') ? '' : '.'}`,
-    `${largest ? 'Наибольшее' : 'Наименьшее'} — ${showAnswer(answer)}.`,
+    // Stage 0 without a minus needs no conversion: the tenths are below 1, the integers 2 and above.
+    row.stage === 0 && !negative ? 'Десятичные здесь меньше 1, целые — не меньше 2.' : end(`Приведи к десятичным: ${decimals}`),
+    end(`${largest ? 'Наибольшее' : 'Наименьшее'} — ${showAnswer(answer)}: ${decimal(best)} ${largest ? '>' : '<'} ${decimal(next)}`),
   ];
-  const negative = list.some((x) => x.value.n < 0);
   // The numbers as shown, x0…x4: the reference reads them back on its own.
   const params = { kind: largest ? 'max' : 'min', ...Object.fromEntries(list.map((x, i) => [`x${String(i)}`, x.text])) };
   return draftOf(row, {
@@ -270,11 +289,36 @@ const COPRIME_DENOMINATORS: readonly number[] = [2, 3, 4, 5, 7];
 const SHARED_DENOMINATORS: readonly number[] = [4, 6, 8, 9, 10, 12];
 const MAX_COMMON = 36;
 
-/** Stage 0: b of 2…5, d = b × 2 or b × 3. */
+/** Stage 3, like stage 0: b of 2…5, d = b × 2 or b × 3. */
 function multipleDenominators(rng: Rng): [number, number] {
   const b = rng.pick([2, 3, 4, 5]);
   return [b, b * rng.pick([2, 3])];
 }
+
+/** «a/b ± c/d» with the fractions as drawn; the result is checked by the caller. */
+interface Sum {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  sub: boolean;
+}
+
+/**
+ * Stage 0 (L-R46): every expression of the row, drawn uniformly — through its parameters b = 2 took a quarter of the
+ * stage with six expressions. For each pair of proper reduced fractions a/b, c/d with d = b × 2 or b × 3 (84 pairs): the
+ * sum in both orders and the difference with the larger first, 252 expressions in all.
+ */
+const MULTIPLE_SUMS: readonly Sum[] = [2, 3, 4, 5].flatMap((b) =>
+  [2 * b, 3 * b].flatMap((d) =>
+    coprimeTo(b).flatMap((a) =>
+      coprimeTo(d).flatMap((c) => {
+        const [first, second] = [{ a, b, c, d }, { a: c, b: d, c: a, d: b }];
+        return [{ ...first, sub: false }, { ...second, sub: false }, { ...(a * d > c * b ? first : second), sub: true }];
+      }),
+    ),
+  ),
+);
 
 /** Stage 1: b, d of 2, 3, 4, 5, 7, coprime (so b ≠ d); null otherwise. */
 function coprimeDenominators(rng: Rng): [number, number] | null {
@@ -289,10 +333,9 @@ function sharedDenominators(rng: Rng): [number, number] | null {
   return b !== d && g > 1 && (b * d) / g <= MAX_COMMON ? [b, d] : null;
 }
 
+/** The denominators of stages 1–3 (stage 0 is drawn whole from MULTIPLE_SUMS). */
 function denominatorsFor(stage: number, rng: Rng): [number, number] | null {
   switch (stage) {
-    case 0:
-      return multipleDenominators(rng);
     case 1:
       return coprimeDenominators(rng);
     case 2:
@@ -301,6 +344,18 @@ function denominatorsFor(stage: number, rng: Rng): [number, number] | null {
       // Stage 3: the fractional parts as at stages 0–1.
       return rng.int(0, 1) === 0 ? multipleDenominators(rng) : coprimeDenominators(rng);
   }
+}
+
+/**
+ * The expression of a stage: stage 0 whole from its pool; stages 1–3 by the denominators and the numerators — their
+ * sign is drawn by the caller after the whole parts (`sub` here is a placeholder), the order of the draws unchanged.
+ */
+function sumFor(stage: number, rng: Rng): Sum | null {
+  if (stage === 0) return rng.pick(MULTIPLE_SUMS);
+  const pair = denominatorsFor(stage, rng);
+  if (pair === null) return null;
+  const [b, d] = pair;
+  return { a: rng.pick(coprimeTo(b)), b, c: rng.pick(coprimeTo(d)), d, sub: false };
 }
 
 /**
@@ -324,12 +379,12 @@ function mixedLine(sub: boolean, w1: number, a: number, w2: number, c: number, L
 
 function addBuild(rng: Rng, targetD: number): TaskDraft | null {
   const row = pickStage(ADD_ROWS, targetD, rng);
-  const pair = denominatorsFor(row.stage, rng);
-  if (pair === null) return null;
-  const [b, d] = pair;
-  const [a, c] = [rng.pick(coprimeTo(b)), rng.pick(coprimeTo(d))];
+  const drawn = sumFor(row.stage, rng);
+  if (drawn === null) return null;
+  const { a, b, c, d } = drawn;
   const [w1, w2] = row.stage === 3 ? [rng.int(1, 5), rng.int(1, 5)] : [0, 0];
-  const sub = rng.int(0, 1) === 1;
+  // Stage 0 drew its sign with the expression; stages 1–3 draw it here, + or − equally often.
+  const sub = row.stage === 0 ? drawn.sub : rng.int(0, 1) === 1;
   const x = ratAdd(rat(w1), rat(a, b));
   const y = ratAdd(rat(w2), rat(c, d));
   const value = sub ? ratSub(x, y) : ratAdd(x, y);
@@ -377,8 +432,25 @@ function fraction(rng: Rng): [number, number] {
   return [rng.pick(coprimeTo(b)), b];
 }
 
-/** The reciprocal of n/d as written after «×»: «8/3», «8» for 1/8. */
-const flipped = (n: number, d: number): string => (n === 1 ? String(d) : `${String(d)}/${String(n)}`);
+/** A factor p/q as written: «7/24», an integer «8» when q is 1 (so 1/8 flips to «8»). */
+const factor = ([p, q]: readonly [number, number]): string => (q === 1 ? String(p) : written(0, p, q));
+
+/**
+ * The two lines of a division x : (1/y) once it is the product x × y of two reduced factors (L-R46): the rule with the
+ * product, then «Сокращаем и перемножаем: 10 × 7/24 = 5 × 7/12 = 35/12 = 2 11/12.» — the cross-cancellation (when there
+ * is any), the product, and its whole part. The product of cross-cancelled reduced factors is reduced itself.
+ */
+function divisionSteps(x: readonly [number, number], y: readonly [number, number]): string[] {
+  const [[p, q], [r, s]] = [x, y];
+  const [g1, g2] = [gcd(p, s), gcd(r, q)];
+  const [p2, q2, r2, s2] = [p / g1, q / g2, r / g2, s / g1];
+  const [n, d] = [p2 * r2, q2 * s2];
+  // A factor cancelled down to 1 is not written («7/8 × 2 = 7/4», not «7/4 × 1»); a step equal to the next is dropped.
+  const kept = [factor([p2, q2]), factor([r2, s2])].filter((f) => f !== '1');
+  const steps = [`${factor(x)} × ${factor(y)}`, ...(g1 * g2 > 1 ? [kept.join(' × ')] : []), factor([n, d]), ...(d > 1 && n > d ? [fmt(rat(n, d), 'mixed')] : [])];
+  const chain = steps.filter((step, i) => step !== steps[i + 1]);
+  return [`${FLIP_RULE}: ${factor(x)} × ${factor(y)}.`, `Сокращаем и перемножаем: ${chain.join(' = ')}.`];
+}
 
 /** Stage 3: «2 1/4 = 9/4.» before the division; nothing for a fraction without a whole part. */
 const toImproper = (w: number, a: number, b: number): string[] => (w === 0 ? [] : [`${written(w, a, b)} = ${written(0, w * b + a, b)}.`]);
@@ -427,7 +499,7 @@ function numberByFraction(rng: Rng, mixed: boolean): Product {
     kind: 'n_div',
     value: rat(N * b, top),
     line: `${String(N)} : ${written(w, a, b)}`,
-    steps: [...toImproper(w, a, b), `${FLIP_RULE}: ${String(N)} × ${flipped(top, b)}.`],
+    steps: [...toImproper(w, a, b), ...divisionSteps([N, 1], [b, top])],
     params: { N, w, a, b },
   };
 }
@@ -443,7 +515,7 @@ function fractionByFraction(rng: Rng, mixed: boolean): Product | null {
     kind: 'div',
     value: ratDiv(rat(top, b), rat(bottom, d)),
     line: `${written(w1, a, b)} : ${written(w2, c, d)}`,
-    steps: [...toImproper(w1, a, b), ...toImproper(w2, c, d), `${FLIP_RULE}: ${written(0, top, b)} × ${flipped(bottom, d)}.`],
+    steps: [...toImproper(w1, a, b), ...toImproper(w2, c, d), ...divisionSteps([top, b], [d, bottom])],
     params: { w1, a, b, w2, c, d },
   };
 }
@@ -458,14 +530,12 @@ function mulBuild(rng: Rng, targetD: number): TaskDraft | null {
   const row = pickStage(MUL_ROWS, targetD, rng);
   const product = productFor(row.stage, rng);
   if (product === null || product.value.n > MAX_TERM || product.value.d > MAX_TERM) return null;
-  const answer = numberAnswer(product.value, { forms: FRACTION_FORMS, reduced: true });
-  const division = product.kind === 'n_div' || product.kind === 'div';
   return draftOf(row, {
     difficulty: row.d,
     text: '',
     lines: [product.line],
-    answer,
-    steps: division ? [...product.steps, `Сокращаем и перемножаем: ${showAnswer(answer)}.`] : product.steps,
+    answer: numberAnswer(product.value, { forms: FRACTION_FORMS, reduced: true }),
+    steps: product.steps,
     params: { kind: product.kind, ...product.params },
   });
 }
@@ -514,11 +584,12 @@ const DECIMAL_NUMERATORS: readonly (readonly number[])[] = [
   ints(1, 99).filter((m) => m % 10 !== 0 && (m % 2 === 0 || m % 5 === 0)),
   ints(0, 99).map((j) => 10 * j + 5),
 ];
+/** All 155 decimals of variant b as [m, places], drawn uniformly (L-R46): by places first, the five tenths took 36 %. */
+const DECIMAL_POOL: readonly (readonly [number, number])[] = DECIMAL_NUMERATORS.flatMap((ms, i) => ms.map((m) => [m, i + 1] as const));
 
-/** b: «Запиши обыкновенной несократимой дробью: 0,375» → 375/1000, reduced by 125: 3/8; 1–3 places equally often. */
+/** b: «Запиши обыкновенной несократимой дробью: 0,375» → 375/1000, reduced by 125: 3/8. */
 function toFraction(rng: Rng): Omit<Built, 'difficulty'> {
-  const places = rng.int(1, 3);
-  const m = rng.pick(DECIMAL_NUMERATORS[places - 1] as readonly number[]);
+  const [m, places] = rng.pick(DECIMAL_POOL);
   const scale = 10 ** places;
   const value = rat(m, scale);
   const x = fmt(value, 'decimal');
@@ -574,12 +645,12 @@ function reduce(rng: Rng): Omit<Built, 'difficulty'> {
   };
 }
 
-const PERCENT_N: readonly number[] = [2, 4, 5, 8, 10, 20, 25, 40, 50];
+/** All 79 proper fractions k/n in lowest terms with n of the table, drawn uniformly (L-R46): by n first, 1/2 took 10,5 %. */
+const PERCENT_POOL: readonly (readonly [number, number])[] = [2, 4, 5, 8, 10, 20, 25, 40, 50].flatMap((n) => coprimeTo(n).map((k) => [k, n] as const));
 
 /** e: «Запиши в процентах: 3/20» → 15 %; through hundredths when n divides 100, else through the decimal. */
 function toPercent(rng: Rng): Omit<Built, 'difficulty'> {
-  const n = rng.pick(PERCENT_N);
-  const k = rng.pick(coprimeTo(n));
+  const [k, n] = rng.pick(PERCENT_POOL);
   const value = ratMul(rat(k, n), rat(PERCENT));
   const way = PERCENT % n === 0 ? written(0, (k * PERCENT) / n, PERCENT) : `${String(k)} : ${String(n)} = ${fmt(rat(k, n), 'decimal')}`;
   return {

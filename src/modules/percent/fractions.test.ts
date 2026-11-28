@@ -191,6 +191,59 @@ function smallestStage(stage: number, list: readonly string[]): void {
   if (stage <= 3) need(values.every((v) => between(v, 0, stage === 0 ? 61 : 1)), () => `stage ${String(stage)}: the numbers are out of range`);
 }
 
+/** The places of a terminating fraction, null when it repeats (written here apart from the generator). */
+function placesOfFrac(v: Frac): number | null {
+  let d = v.d;
+  let [twos, fives] = [0, 0];
+  while (d % 2n === 0n) [d, twos] = [d / 2n, twos + 1];
+  while (d % 5n === 0n) [d, fives] = [d / 5n, fives + 1];
+  return d === 1n ? Math.max(twos, fives) : null;
+}
+
+/** A value as the solution's list writes it: finite ones with `width` places, repeating ones cut at three with «…». */
+function decimalText(v: Frac, width: number): string {
+  const sign = v.n < 0n ? MINUS : '';
+  const abs = fAbs(v);
+  const repeating = placesOfFrac(v) === null;
+  const places = abs.d === 1n ? 0 : repeating ? 3 : width;
+  const digits = ((abs.n * 10n ** BigInt(places)) / abs.d).toString().padStart(places + 1, '0');
+  const whole = digits.slice(0, digits.length - places);
+  return `${sign}${places === 0 ? whole : `${whole},${digits.slice(digits.length - places)}`}${repeating ? '…' : ''}`;
+}
+
+/**
+ * L-R46, G5: the hundredths (×100) a learner may type for a number — both the rounding and the truncation of a
+ * repeating value, a value of at most two places itself, nothing for more places (only the exact value is accepted).
+ */
+function typedHundredths(v: Frac): bigint[] {
+  const places = placesOfFrac(v);
+  if (places !== null) return places <= 2 ? [(v.n * 100n) / v.d] : [];
+  return [(v.n * 100n) / v.d, (v.n * 200n + v.d) / (2n * v.d)];
+}
+
+const withDot = (s: string): string => (s.endsWith('…') ? s : `${s}.`);
+
+/** The solution of p_smallest, written anew: the rule line where one decides, the list or the stage-0 rule, the deciding line. */
+function smallestSolution(stage: number, kind: string, list: readonly string[], best: Frac, next: Frac, shown: string): string[] {
+  const values = list.map(readShown);
+  const negatives = list.filter((s) => s.startsWith(MINUS)).length;
+  const largest = kind === 'max';
+  const hint =
+    stage <= 1
+      ? largest || negatives === 0
+        ? []
+        : [negatives === 1 ? 'Отрицательное число меньше любого положительного.' : 'Из двух отрицательных чисел меньше то, что дальше от нуля.']
+      : stage === 2
+        ? list.every((s) => s.startsWith('1/'))
+          ? [largest ? 'Из дробей с числителем 1 больше та, у которой знаменатель меньше.' : 'Из дробей с числителем 1 меньше та, у которой знаменатель больше.']
+          : [largest ? 'Знаменатели одинаковые: больше та дробь, у которой больше числитель.' : 'Знаменатели одинаковые: меньше та дробь, у которой меньше числитель.']
+        : [];
+  const width = Math.max(...values.map((v) => (v.d === 1n ? 0 : (placesOfFrac(v) ?? 3))));
+  const middle = stage === 0 && negatives === 0 ? 'Десятичные здесь меньше 1, целые — не меньше 2.' : withDot(`Приведи к десятичным: ${values.map((v) => decimalText(v, width)).join('; ')}`);
+  const decide = withDot(`${largest ? 'Наибольшее' : 'Наименьшее'} — ${shown}: ${decimalText(best, width)} ${largest ? '>' : '<'} ${decimalText(next, width)}`);
+  return [...hint, middle, decide, `Ответ: ${shown}.`];
+}
+
 const SMALLEST: PatternChecks = {
   stages: SMALLEST_D.map((target, stage) => ({ stage, target })),
   reference: {
@@ -219,6 +272,13 @@ const SMALLEST: PatternChecks = {
     const shown = list[values.findIndex((v) => fEq(v, best))] as string;
     numberSpec(item, ANY_FORM, false, formOf(shown.replace(MINUS, '')));
     need(showAnswer(item.answer) === shown, () => `the answer is shown «${showAnswer(item.answer)}», the list has «${shown}»`);
+    // L-R46: hundredths accepted for the answer are never another number of the list rounded or cut, nor the reverse.
+    const typed = typedHundredths(best);
+    const clash = values.find((v) => !fEq(v, best) && typedHundredths(v).some((h) => typed.includes(h)));
+    need(clash === undefined, () => 'G5: hundredths typed for the answer are also another number of the list rounded or cut');
+    // The «<» / «>» of the deciding line is no «=» chain: the kit does not read it, so the whole solution is checked here.
+    const want = smallestSolution(stage, kind, list, best, next, shown);
+    need(JSON.stringify(item.solution) === JSON.stringify(want), () => `solution «${item.solution.join(' / ')}», not «${want.join(' / ')}»`);
   },
   difficulty: (p) => {
     const stage = num(p, 'stage');
@@ -272,7 +332,8 @@ const FRACADD: PatternChecks = {
     need(proper(a, b) && proper(c, d), () => 'the fractions are proper and in lowest terms');
     switch (stage) {
       case 0:
-        need(w1 === 0 && w2 === 0 && multipleRule(b, d), () => 'stage 0: d = b × 2 or b × 3');
+        // L-R46: the expression is drawn whole, the two fractions in either order.
+        need(w1 === 0 && w2 === 0 && (multipleRule(b, d) || multipleRule(d, b)), () => 'stage 0: one denominator is the other × 2 or × 3');
         break;
       case 1:
         need(w1 === 0 && w2 === 0 && coprimeRule(b, d), () => 'stage 1: coprime b, d of 2, 3, 4, 5, 7');
@@ -298,6 +359,7 @@ const FRACADD: PatternChecks = {
   answerRule: { maxPlaces: null },
   mustSee: {
     'a difference at stage 0': (item) => item.params['stage'] === 0 && item.params['kind'] === 'sub',
+    'the larger denominator first at stage 0': (item) => item.params['stage'] === 0 && num(item.params, 'b') > num(item.params, 'd'),
     'a sum above one': (item) => item.answer.kind === 'number' && item.answer.value.n > item.answer.value.d && item.params['stage'] !== 3,
     'a sum that reduces': (item) => item.params['stage'] === 2 && item.answer.kind === 'number' && lcmOf(num(item.params, 'b'), num(item.params, 'd')) !== item.answer.value.d,
     'mixed numbers with a multiple denominator': (item) => item.params['stage'] === 3 && multipleRule(num(item.params, 'b'), num(item.params, 'd')),
@@ -316,6 +378,30 @@ const MUL_T = [30, 40, 45, 60];
 /** The numerator and the denominator of the answer are at most 100 (§2.9). */
 const MAX_TERM = 100n;
 
+/** A factor as the solution writes it: «7/24», «8» for 8/1. */
+const factorText = (p: number, q: number): string => (q === 1 ? String(p) : `${String(p)}/${String(q)}`);
+
+/**
+ * The division lines of p_fracmul, written anew from the template of L-R46: the improper fraction of a mixed number, the
+ * rule with the product x × y, then «Сокращаем и перемножаем: x × y[ = x' × y'] = n/d[ = смешанное].»
+ */
+function divisionLines(x: readonly [number, number], y: readonly [number, number], mixed: readonly string[]): string[] {
+  const [[p, q], [r, s]] = [x, y];
+  const [g1, g2] = [gcdOf(p, s), gcdOf(r, q)];
+  const product = `${factorText(p, q)} × ${factorText(r, s)}`;
+  const chain = [product];
+  const [n, d] = [(p / g1) * (r / g2), (q / g2) * (s / g1)];
+  // After the cancellation a factor 1 is not written, and a step equal to the product is not written twice.
+  const cancelled = [[p / g1, q / g2], [r / g2, s / g1]].filter(([u, v]) => !(u === 1 && v === 1)).map(([u, v]) => factorText(u as number, v as number));
+  if (g1 * g2 > 1 && cancelled.join(' × ') !== factorText(n, d)) chain.push(cancelled.join(' × '));
+  chain.push(factorText(n, d));
+  if (d > 1 && n > d) chain.push(`${String(Math.floor(n / d))} ${String(n % d)}/${String(d)}`);
+  return [...mixed, `Делить на дробь — значит умножить на перевёрнутую: ${product}.`, `Сокращаем и перемножаем: ${chain.join(' = ')}.`];
+}
+
+/** «2 1/4 = 9/4.» before the division, when the number has a whole part. */
+const improperLine = (w: number, a: number, b: number): string[] => (w === 0 ? [] : [`${written(w, a, b)} = ${String(w * b + a)}/${String(b)}.`]);
+
 const FRACMUL: PatternChecks = {
   stages: MUL_D.map((target, stage) => ({ stage, target })),
   reference: {
@@ -330,6 +416,8 @@ const FRACMUL: PatternChecks = {
     const [a, b] = [num(p, 'a'), num(p, 'b')];
     need(proper(a, b), () => 'a/b is proper and in lowest terms');
     let line: string;
+    // The solution before the answer line; the multiplications are left to the kit's chains and the pins.
+    let steps: string[] | null = null;
     switch (kind) {
       case 'mul_n': {
         const N = num(p, 'N');
@@ -348,6 +436,7 @@ const FRACMUL: PatternChecks = {
         need(inRange(N, 2, 40) && inRange(b, 2, 10), () => 'N in 2…40, b in 2…10');
         need((stage === 2 && w === 0) || (stage === 3 && inRange(w, 1, 3)), () => `stage ${String(stage)}: whole part ${String(w)}`);
         line = `${String(N)} : ${written(w, a, b)}`;
+        steps = divisionLines([N, 1], [b, w * b + a], improperLine(w, a, b));
         break;
       }
       case 'div': {
@@ -357,6 +446,7 @@ const FRACMUL: PatternChecks = {
         need((stage === 2 && w1 === 0 && w2 === 0) || (stage === 3 && one), () => `stage ${String(stage)}: whole parts ${String(w1)}, ${String(w2)}`);
         need(!fEq(fMixed(w1, a, b), fMixed(w2, c, d)), () => 'a number divided by itself');
         line = `${written(w1, a, b)} : ${written(w2, c, d)}`;
+        steps = divisionLines([w1 * b + a, b], [d, w2 * d + c], [...improperLine(w1, a, b), ...improperLine(w2, c, d)]);
         break;
       }
       default:
@@ -366,6 +456,10 @@ const FRACMUL: PatternChecks = {
     need(value.n <= MAX_TERM && value.d <= MAX_TERM, () => `the answer ${String(value.n)}/${String(value.d)}: numerator or denominator above 100`);
     textOf(item, '', [line]);
     numberSpec(item, FRACTION_FORMS, true, fractionDisplay(value));
+    if (steps !== null) {
+      const want = [...steps, `Ответ: ${showAnswer(item.answer)}.`];
+      need(JSON.stringify(item.solution) === JSON.stringify(want), () => `solution «${item.solution.join(' / ')}», not «${want.join(' / ')}»`);
+    }
   },
   difficulty: (p) => row(MUL_D, num(p, 'stage')),
   limitMs: (p) => row(MUL_T, num(p, 'stage')) * SECOND,
@@ -546,11 +640,43 @@ describe('p_smallest: the shares of the table', () => {
   });
 });
 
-describe('every variant comes up about as often as the others', () => {
-  it('p_fracmul stage 2: a number or a fraction divided by a fraction', () => {
+/** How often each prompt line or text comes up among `tasks`, most frequent first. */
+function promptCounts(tasks: readonly TaskItem[]): number[] {
+  const counts = new Map<string, number>();
+  for (const t of tasks) {
+    const key = t.prompt.kind === 'text' ? `${t.prompt.text}|${t.prompt.lines.join('')}` : '';
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.values()].sort((a, b) => b - a);
+}
+
+describe('small pools are drawn uniformly (L-R46)', () => {
+  const many = (id: TaskPatternId, target: number, n: number): TaskItem[] => Array.from({ length: n }, (_, i) => generateTask(id, i + 1, target));
+
+  it('p_fracadd stage 0: all 252 expressions (84 pairs: the sum in both orders, the difference larger first), none above 1 %', () => {
+    const tasks = many('p_fracadd', 1050, 5000);
+    const counts = promptCounts(tasks);
+    expect(counts).toHaveLength(252);
+    expect((counts[0] ?? 0) / tasks.length).toBeLessThan(0.01);
+  });
+
+  it('p_convert b: all 155 decimals, e: all 79 fractions, none above 2 % of its variant', () => {
+    const tasks = many('p_convert', 1050, 6000);
+    for (const [kind, size] of [['fraction', 155], ['percent', 79]] as const) {
+      const ofKind = tasks.filter((t) => t.params['kind'] === kind);
+      const counts = promptCounts(ofKind);
+      expect(counts, kind).toHaveLength(size);
+      expect((counts[0] ?? 0) / ofKind.length, kind).toBeLessThan(0.02);
+    }
+  });
+});
+
+describe('the shares of the variants drawn half and half', () => {
+  it('p_fracmul stage 2: a number divided by a fraction in about 38 %, a fraction by a fraction in 62 %', () => {
+    // Drawn half and half; the limit of 100 on the answer rejects more of «N : a/b» (N up to 40), hence 38 / 62.
     const share = tasksAt('p_fracmul', 1200).filter((t) => t.params['kind'] === 'n_div').length / SEEDS.length;
-    expect(share).toBeGreaterThan(0.3);
-    expect(share).toBeLessThan(0.7);
+    expect(share).toBeGreaterThan(0.33);
+    expect(share).toBeLessThan(0.43);
   });
 
   it('p_convert variant c: both directions', () => {
@@ -600,26 +726,28 @@ const pin = (id: TaskPatternId, seed: number, target: number, stage: number, d: 
 ];
 
 const PINS: readonly Pin[] = [
-  pin('p_smallest', 1, 850, 0, 850, 15, 'Найди наименьшее из чисел:', ['0,3; 0,1; 52; 0,4; 50'], '0,1', ['Приведи к десятичным: 0,3; 0,1; 52; 0,4; 50.', 'Наименьшее — 0,1.', 'Ответ: 0,1.']),
-  pin('p_smallest', 3, 850, 0, 900, 15, 'Найди наименьшее из чисел:', ['0,2; 56; 14; −41; 0,4'], '−41', ['Отрицательное число меньше любого положительного.', 'Приведи к десятичным: 0,2; 56; 14; −41; 0,4.', 'Наименьшее — −41.', 'Ответ: −41.']),
-  pin('p_smallest', 5, 850, 0, 900, 15, 'Найди наименьшее из чисел:', ['38; −0,2; −14; 0,5; 0,7'], '−14', ['Из двух отрицательных чисел меньше то, что дальше от нуля.', 'Приведи к десятичным: 38; −0,2; −14; 0,5; 0,7.', 'Наименьшее — −14.', 'Ответ: −14.']),
-  pin('p_smallest', 2, 850, 0, 850, 15, 'Найди наибольшее из чисел:', ['36; 0,4; 16; 0,5; 10'], '36', ['Приведи к десятичным: 36; 0,4; 16; 0,5; 10.', 'Наибольшее — 36.', 'Ответ: 36.']),
-  pin('p_smallest', 1, 950, 1, 950, 20, 'Найди наибольшее из чисел:', ['0,4; 0,5; 0,43; 0,435; 0,456'], '0,5', ['Приведи к десятичным: 0,400; 0,500; 0,430; 0,435; 0,456.', 'Наибольшее — 0,5.', 'Ответ: 0,5.']),
-  pin('p_smallest', 6, 950, 1, 1000, 20, 'Найди наименьшее из чисел:', ['0,3; −0,4; 0,37; 0,4; 0,31'], '−0,4', ['Отрицательное число меньше любого положительного.', 'Приведи к десятичным: 0,30; −0,40; 0,37; 0,40; 0,31.', 'Наименьшее — −0,4.', 'Ответ: −0,4.']),
-  pin('p_smallest', 8, 950, 1, 1000, 20, 'Найди наибольшее из чисел:', ['0,8; 0,9; 0,82; −0,824; 0,93'], '0,93', ['Приведи к десятичным: 0,800; 0,900; 0,820; −0,824; 0,930.', 'Наибольшее — 0,93.', 'Ответ: 0,93.']),
-  pin('p_smallest', 1, 1050, 2, 1050, 20, 'Найди наименьшее из чисел:', ['1/13; 1/12; 1/4; 1/7; 1/9'], '1/13', ['Из дробей с числителем 1 меньше та, у которой знаменатель больше.', 'Приведи к десятичным: 0,076…; 0,083…; 0,250; 0,142…; 0,111…', 'Наименьшее — 1/13.', 'Ответ: 1/13.']),
-  pin('p_smallest', 2, 1050, 2, 1050, 20, 'Найди наибольшее из чисел:', ['4/9; 7/9; 5/9; 1/9; 8/9'], '8/9', ['Знаменатели одинаковые: больше та дробь, у которой больше числитель.', 'Приведи к десятичным: 0,444…; 0,777…; 0,555…; 0,111…; 0,888…', 'Наибольшее — 8/9.', 'Ответ: 8/9.']),
-  pin('p_smallest', 3, 1050, 2, 1050, 20, 'Найди наименьшее из чисел:', ['7/9; 5/9; 6/9; 8/9; 4/9'], '4/9', ['Знаменатели одинаковые: меньше та дробь, у которой меньше числитель.', 'Приведи к десятичным: 0,777…; 0,555…; 0,666…; 0,888…; 0,444…', 'Наименьшее — 4/9.', 'Ответ: 4/9.']),
-  pin('p_smallest', 21, 1050, 2, 1050, 20, 'Найди наименьшее из чисел:', ['6/12; 10/12; 5/12; 1/12; 2/12'], '1/12', ['Знаменатели одинаковые: меньше та дробь, у которой меньше числитель.', 'Приведи к десятичным: 0,500; 0,833…; 0,416…; 0,083…; 0,166…', 'Наименьшее — 1/12.', 'Ответ: 1/12.']),
-  pin('p_smallest', 1, 1150, 3, 1150, 30, 'Найди наименьшее из чисел:', ['4/9; 3/8; 0,3; 0,45; 1/4'], '1/4', ['Приведи к десятичным: 0,444…; 0,375; 0,300; 0,450; 0,250.', 'Наименьшее — 1/4.', 'Ответ: 1/4.']),
-  pin('p_smallest', 2, 1150, 3, 1150, 30, 'Найди наибольшее из чисел:', ['3/8; 0,36; 0,5; 3/7; 2/3'], '2/3', ['Приведи к десятичным: 0,375; 0,360; 0,500; 0,428…; 0,666…', 'Наибольшее — 2/3.', 'Ответ: 2/3.']),
-  pin('p_smallest', 1, 1250, 4, 1250, 30, 'Найди наименьшее из чисел:', ['1,5; 1,4; 1,3; 7/6; 1 3/8'], '7/6', ['Приведи к десятичным: 1,500; 1,400; 1,300; 1,166…; 1,375.', 'Наименьшее — 7/6.', 'Ответ: 7/6.']),
-  pin('p_smallest', 2, 1250, 4, 1250, 30, 'Найди наименьшее из чисел:', ['1 3/8; 5/3; 1,6; 1,3; 1 3/7'], '1,3', ['Приведи к десятичным: 1,375; 1,666…; 1,600; 1,300; 1,428…', 'Наименьшее — 1,3.', 'Ответ: 1,3.']),
-  pin('p_smallest', 9, 1250, 4, 1250, 30, 'Найди наименьшее из чисел:', ['1,19; 1,25; 1 1/6; 4/3; 11/6'], '1 1/6', ['Приведи к десятичным: 1,190; 1,250; 1,166…; 1,333…; 1,833…', 'Наименьшее — 1 1/6.', 'Ответ: 1 1/6.']),
+  pin('p_smallest', 1, 850, 0, 850, 15, 'Найди наименьшее из чисел:', ['0,3; 0,1; 52; 0,4; 50'], '0,1', ['Десятичные здесь меньше 1, целые — не меньше 2.', 'Наименьшее — 0,1: 0,1 < 0,3.', 'Ответ: 0,1.']),
+  pin('p_smallest', 3, 850, 0, 900, 15, 'Найди наименьшее из чисел:', ['0,2; 56; 14; −41; 0,4'], '−41', ['Отрицательное число меньше любого положительного.', 'Приведи к десятичным: 0,2; 56; 14; −41; 0,4.', 'Наименьшее — −41: −41 < 0,2.', 'Ответ: −41.']),
+  pin('p_smallest', 5, 850, 0, 900, 15, 'Найди наименьшее из чисел:', ['38; −0,2; −14; 0,5; 0,7'], '−14', ['Из двух отрицательных чисел меньше то, что дальше от нуля.', 'Приведи к десятичным: 38; −0,2; −14; 0,5; 0,7.', 'Наименьшее — −14: −14 < −0,2.', 'Ответ: −14.']),
+  pin('p_smallest', 2, 850, 0, 850, 15, 'Найди наибольшее из чисел:', ['36; 0,4; 16; 0,5; 10'], '36', ['Десятичные здесь меньше 1, целые — не меньше 2.', 'Наибольшее — 36: 36 > 16.', 'Ответ: 36.']),
+  pin('p_smallest', 1, 950, 1, 950, 20, 'Найди наибольшее из чисел:', ['0,4; 0,5; 0,43; 0,435; 0,456'], '0,5', ['Приведи к десятичным: 0,400; 0,500; 0,430; 0,435; 0,456.', 'Наибольшее — 0,5: 0,500 > 0,456.', 'Ответ: 0,5.']),
+  pin('p_smallest', 6, 950, 1, 1000, 20, 'Найди наименьшее из чисел:', ['0,3; −0,4; 0,37; 0,4; 0,31'], '−0,4', ['Отрицательное число меньше любого положительного.', 'Приведи к десятичным: 0,30; −0,40; 0,37; 0,40; 0,31.', 'Наименьшее — −0,4: −0,40 < 0,30.', 'Ответ: −0,4.']),
+  pin('p_smallest', 8, 950, 1, 1000, 20, 'Найди наибольшее из чисел:', ['0,8; 0,9; 0,82; −0,824; 0,93'], '0,93', ['Приведи к десятичным: 0,800; 0,900; 0,820; −0,824; 0,930.', 'Наибольшее — 0,93: 0,930 > 0,900.', 'Ответ: 0,93.']),
+  pin('p_smallest', 1, 1050, 2, 1050, 20, 'Найди наибольшее из чисел:', ['1/9; 2/9; 8/9; 3/9; 4/9'], '8/9', ['Знаменатели одинаковые: больше та дробь, у которой больше числитель.', 'Приведи к десятичным: 0,111…; 0,222…; 0,888…; 0,333…; 0,444…', 'Наибольшее — 8/9: 0,888… > 0,444…', 'Ответ: 8/9.']),
+  pin('p_smallest', 2, 1050, 2, 1050, 20, 'Найди наибольшее из чисел:', ['4/9; 7/9; 5/9; 1/9; 8/9'], '8/9', ['Знаменатели одинаковые: больше та дробь, у которой больше числитель.', 'Приведи к десятичным: 0,444…; 0,777…; 0,555…; 0,111…; 0,888…', 'Наибольшее — 8/9: 0,888… > 0,777…', 'Ответ: 8/9.']),
+  pin('p_smallest', 3, 1050, 2, 1050, 20, 'Найди наименьшее из чисел:', ['7/9; 5/9; 6/9; 8/9; 4/9'], '4/9', ['Знаменатели одинаковые: меньше та дробь, у которой меньше числитель.', 'Приведи к десятичным: 0,777…; 0,555…; 0,666…; 0,888…; 0,444…', 'Наименьшее — 4/9: 0,444… < 0,555…', 'Ответ: 4/9.']),
+  pin('p_smallest', 21, 1050, 2, 1050, 20, 'Найди наименьшее из чисел:', ['6/12; 10/12; 5/12; 1/12; 2/12'], '1/12', ['Знаменатели одинаковые: меньше та дробь, у которой меньше числитель.', 'Приведи к десятичным: 0,500; 0,833…; 0,416…; 0,083…; 0,166…', 'Наименьшее — 1/12: 0,083… < 0,166…', 'Ответ: 1/12.']),
+  pin('p_smallest', 1, 1150, 3, 1150, 30, 'Найди наименьшее из чисел:', ['4/9; 3/8; 0,3; 0,45; 1/4'], '1/4', ['Приведи к десятичным: 0,444…; 0,375; 0,300; 0,450; 0,250.', 'Наименьшее — 1/4: 0,250 < 0,300.', 'Ответ: 1/4.']),
+  pin('p_smallest', 2, 1150, 3, 1150, 30, 'Найди наибольшее из чисел:', ['3/8; 0,36; 0,5; 3/7; 2/3'], '2/3', ['Приведи к десятичным: 0,375; 0,360; 0,500; 0,428…; 0,666…', 'Наибольшее — 2/3: 0,666… > 0,500.', 'Ответ: 2/3.']),
+  pin('p_smallest', 1, 1250, 4, 1250, 30, 'Найди наименьшее из чисел:', ['1,5; 1,4; 1,3; 7/6; 1 3/8'], '7/6', ['Приведи к десятичным: 1,500; 1,400; 1,300; 1,166…; 1,375.', 'Наименьшее — 7/6: 1,166… < 1,300.', 'Ответ: 7/6.']),
+  pin('p_smallest', 2, 1250, 4, 1250, 30, 'Найди наименьшее из чисел:', ['1 3/8; 5/3; 1,6; 1,3; 1 3/7'], '1,3', ['Приведи к десятичным: 1,375; 1,666…; 1,600; 1,300; 1,428…', 'Наименьшее — 1,3: 1,300 < 1,375.', 'Ответ: 1,3.']),
+  pin('p_smallest', 9, 1250, 4, 1250, 30, 'Найди наименьшее из чисел:', ['1,19; 1,25; 1 1/6; 4/3; 11/6'], '1 1/6', ['Приведи к десятичным: 1,190; 1,250; 1,166…; 1,333…; 1,833…', 'Наименьшее — 1 1/6: 1,166… < 1,190.', 'Ответ: 1 1/6.']),
 
-  pin('p_fracadd', 1, 1050, 0, 1050, 40, '', ['1/3 + 5/6'], '1 1/6', ['Общий знаменатель 6: 1/3 = 2/6.', '2/6 + 5/6 = 7/6 = 1 1/6.', 'Ответ: 1 1/6.']),
-  pin('p_fracadd', 4, 1050, 0, 1050, 40, '', ['3/4 + 1/12'], '5/6', ['Общий знаменатель 12: 3/4 = 9/12.', '9/12 + 1/12 = 10/12 = 5/6.', 'Ответ: 5/6.']),
-  pin('p_fracadd', 9, 1050, 0, 1050, 40, '', ['3/4 − 1/8'], '5/8', ['Общий знаменатель 8: 3/4 = 6/8.', '6/8 − 1/8 = 5/8.', 'Ответ: 5/8.']),
+  pin('p_fracadd', 1, 1050, 0, 1050, 40, '', ['3/4 + 5/12'], '1 1/6', ['Общий знаменатель 12: 3/4 = 9/12.', '9/12 + 5/12 = 14/12 = 7/6 = 1 1/6.', 'Ответ: 1 1/6.']),
+  pin('p_fracadd', 4, 1050, 0, 1050, 40, '', ['4/5 + 1/10'], '9/10', ['Общий знаменатель 10: 4/5 = 8/10.', '8/10 + 1/10 = 9/10.', 'Ответ: 9/10.']),
+  pin('p_fracadd', 9, 1050, 0, 1050, 40, '', ['4/5 + 7/10'], '1 1/2', ['Общий знаменатель 10: 4/5 = 8/10.', '8/10 + 7/10 = 15/10 = 3/2 = 1 1/2.', 'Ответ: 1 1/2.']),
+  pin('p_fracadd', 3, 1050, 0, 1050, 40, '', ['7/10 + 4/5'], '1 1/2', ['Общий знаменатель 10: 4/5 = 8/10.', '7/10 + 8/10 = 15/10 = 3/2 = 1 1/2.', 'Ответ: 1 1/2.']),
+  pin('p_fracadd', 19, 1050, 0, 1050, 40, '', ['5/6 − 2/3'], '1/6', ['Общий знаменатель 6: 2/3 = 4/6.', '5/6 − 4/6 = 1/6.', 'Ответ: 1/6.']),
   pin('p_fracadd', 2, 1150, 1, 1150, 50, '', ['3/7 + 2/3'], '1 2/21', ['Общий знаменатель 21: 3/7 = 9/21, 2/3 = 14/21.', '9/21 + 14/21 = 23/21 = 1 2/21.', 'Ответ: 1 2/21.']),
   pin('p_fracadd', 6, 1150, 1, 1150, 50, '', ['2/3 − 3/7'], '5/21', ['Общий знаменатель 21: 2/3 = 14/21, 3/7 = 9/21.', '14/21 − 9/21 = 5/21.', 'Ответ: 5/21.']),
   pin('p_fracadd', 1, 1220, 2, 1220, 60, '', ['3/8 + 3/4'], '1 1/8', ['Общий знаменатель 8: 3/4 = 6/8.', '3/8 + 6/8 = 9/8 = 1 1/8.', 'Ответ: 1 1/8.']),
@@ -635,25 +763,28 @@ const PINS: readonly Pin[] = [
   pin('p_fracmul', 8, 1050, 0, 1050, 30, '', ['3/8 × 36'], '13 1/2', ['Умножаем числитель на 36, знаменатель не меняется.', '3/8 × 36 = 108/8 = 27/2 = 13 1/2.', 'Ответ: 13 1/2.']),
   pin('p_fracmul', 1, 1120, 1, 1120, 40, '', ['1/5 × 3/4'], '3/20', ['Числитель умножаем на числитель, знаменатель — на знаменатель.', '1/5 × 3/4 = 3/20.', 'Ответ: 3/20.']),
   pin('p_fracmul', 3, 1120, 1, 1120, 40, '', ['2/7 × 1/2'], '1/7', ['Числитель умножаем на числитель, знаменатель — на знаменатель.', '2/7 × 1/2 = 2/14 = 1/7.', 'Ответ: 1/7.']),
-  pin('p_fracmul', 1, 1200, 2, 1200, 45, '', ['2 : 3/4'], '2 2/3', ['Делить на дробь — значит умножить на перевёрнутую: 2 × 4/3.', 'Сокращаем и перемножаем: 2 2/3.', 'Ответ: 2 2/3.']),
-  pin('p_fracmul', 4, 1200, 2, 1200, 45, '', ['7/8 : 1/2'], '1 3/4', ['Делить на дробь — значит умножить на перевёрнутую: 7/8 × 2.', 'Сокращаем и перемножаем: 1 3/4.', 'Ответ: 1 3/4.']),
-  pin('p_fracmul', 6, 1200, 2, 1200, 45, '', ['8 : 1/2'], '16', ['Делить на дробь — значит умножить на перевёрнутую: 8 × 2.', 'Сокращаем и перемножаем: 16.', 'Ответ: 16.']),
-  pin('p_fracmul', 1, 1280, 3, 1280, 60, '', ['2 : 1 3/4'], '1 1/7', ['1 3/4 = 7/4.', 'Делить на дробь — значит умножить на перевёрнутую: 2 × 4/7.', 'Сокращаем и перемножаем: 1 1/7.', 'Ответ: 1 1/7.']),
-  pin('p_fracmul', 2, 1280, 3, 1280, 60, '', ['1 2/5 : 2/9'], '6 3/10', ['1 2/5 = 7/5.', 'Делить на дробь — значит умножить на перевёрнутую: 7/5 × 9/2.', 'Сокращаем и перемножаем: 6 3/10.', 'Ответ: 6 3/10.']),
-  pin('p_fracmul', 4, 1280, 3, 1280, 60, '', ['7/8 : 2 1/2'], '7/20', ['2 1/2 = 5/2.', 'Делить на дробь — значит умножить на перевёрнутую: 7/8 × 2/5.', 'Сокращаем и перемножаем: 7/20.', 'Ответ: 7/20.']),
+  pin('p_fracmul', 1, 1200, 2, 1200, 45, '', ['2 : 3/4'], '2 2/3', ['Делить на дробь — значит умножить на перевёрнутую: 2 × 4/3.', 'Сокращаем и перемножаем: 2 × 4/3 = 8/3 = 2 2/3.', 'Ответ: 2 2/3.']),
+  pin('p_fracmul', 4, 1200, 2, 1200, 45, '', ['7/8 : 1/2'], '1 3/4', ['Делить на дробь — значит умножить на перевёрнутую: 7/8 × 2.', 'Сокращаем и перемножаем: 7/8 × 2 = 7/4 = 1 3/4.', 'Ответ: 1 3/4.']),
+  pin('p_fracmul', 6, 1200, 2, 1200, 45, '', ['8 : 1/2'], '16', ['Делить на дробь — значит умножить на перевёрнутую: 8 × 2.', 'Сокращаем и перемножаем: 8 × 2 = 16.', 'Ответ: 16.']),
+  pin('p_fracmul', 3, 1200, 2, 1200, 45, '', ['1/4 : 2/5'], '5/8', ['Делить на дробь — значит умножить на перевёрнутую: 1/4 × 5/2.', 'Сокращаем и перемножаем: 1/4 × 5/2 = 5/8.', 'Ответ: 5/8.']),
+  pin('p_fracmul', 7, 1200, 2, 1200, 45, '', ['1/3 : 1/6'], '2', ['Делить на дробь — значит умножить на перевёрнутую: 1/3 × 6.', 'Сокращаем и перемножаем: 1/3 × 6 = 2.', 'Ответ: 2.']),
+  pin('p_fracmul', 1, 1280, 3, 1280, 60, '', ['2 : 1 3/4'], '1 1/7', ['1 3/4 = 7/4.', 'Делить на дробь — значит умножить на перевёрнутую: 2 × 4/7.', 'Сокращаем и перемножаем: 2 × 4/7 = 8/7 = 1 1/7.', 'Ответ: 1 1/7.']),
+  pin('p_fracmul', 2, 1280, 3, 1280, 60, '', ['1 2/5 : 2/9'], '6 3/10', ['1 2/5 = 7/5.', 'Делить на дробь — значит умножить на перевёрнутую: 7/5 × 9/2.', 'Сокращаем и перемножаем: 7/5 × 9/2 = 63/10 = 6 3/10.', 'Ответ: 6 3/10.']),
+  pin('p_fracmul', 4, 1280, 3, 1280, 60, '', ['7/8 : 2 1/2'], '7/20', ['2 1/2 = 5/2.', 'Делить на дробь — значит умножить на перевёрнутую: 7/8 × 2/5.', 'Сокращаем и перемножаем: 7/8 × 2/5 = 7/4 × 1/5 = 7/20.', 'Ответ: 7/20.']),
+  pin('p_fracmul', 10, 1280, 3, 1280, 60, '', ['10 : 3 3/7'], '2 11/12', ['3 3/7 = 24/7.', 'Делить на дробь — значит умножить на перевёрнутую: 10 × 7/24.', 'Сокращаем и перемножаем: 10 × 7/24 = 5 × 7/12 = 35/12 = 2 11/12.', 'Ответ: 2 11/12.']),
 
   pin('p_convert', 1, 950, 0, 950, 30, 'Запиши десятичной дробью: 1/5', [], '0,2', ['Умножь числитель и знаменатель на 2: 1/5 = 2/10 = 0,2.', 'Ответ: 0,2.']),
   pin('p_convert', 16, 950, 0, 950, 30, 'Запиши десятичной дробью: 7/10', [], '0,7', ['Знаменатель 10 — это один знак после запятой: 7/10 = 0,7.', 'Ответ: 0,7.']),
   pin('p_convert', 1, 1050, 0, 1050, 30, 'Запиши десятичной дробью: 1/16', [], '0,0625', ['Раздели числитель на знаменатель: 1 : 16 = 0,0625.', 'Ответ: 0,0625.']),
   pin('p_convert', 28, 1050, 0, 1050, 30, 'Запиши десятичной дробью: 1/8', [], '0,125', ['Умножь числитель и знаменатель на 125: 1/8 = 125/1000 = 0,125.', 'Ответ: 0,125.']),
-  pin('p_convert', 4, 1050, 1, 1050, 40, 'Запиши обыкновенной несократимой дробью: 0,68', [], '17/25', ['0,68 = 68/100, сокращаем на 4: 17/25.', 'Ответ: 17/25.']),
-  pin('p_convert', 7, 1050, 1, 1050, 40, 'Запиши обыкновенной несократимой дробью: 0,125', [], '1/8', ['0,125 = 125/1000, сокращаем на 125: 1/8.', 'Ответ: 1/8.']),
-  pin('p_convert', 10, 1050, 1, 1050, 40, 'Запиши обыкновенной несократимой дробью: 0,4', [], '2/5', ['0,4 = 4/10, сокращаем на 2: 2/5.', 'Ответ: 2/5.']),
+  pin('p_convert', 4, 1050, 1, 1050, 40, 'Запиши обыкновенной несократимой дробью: 0,345', [], '69/200', ['0,345 = 345/1000, сокращаем на 5: 69/200.', 'Ответ: 69/200.']),
+  pin('p_convert', 7, 1050, 1, 1050, 40, 'Запиши обыкновенной несократимой дробью: 0,605', [], '121/200', ['0,605 = 605/1000, сокращаем на 5: 121/200.', 'Ответ: 121/200.']),
+  pin('p_convert', 10, 1050, 1, 1050, 40, 'Запиши обыкновенной несократимой дробью: 0,24', [], '6/25', ['0,24 = 24/100, сокращаем на 4: 6/25.', 'Ответ: 6/25.']),
   pin('p_convert', 2, 950, 2, 950, 30, 'Выдели целую часть: 35/8', [], '4 3/8', ['Раздели с остатком: 35 = 4 × 8 + 3.', 'Ответ: 4 3/8.']),
   pin('p_convert', 6, 950, 2, 950, 30, 'Запиши неправильной дробью: 2 1/3', [], '7/3', ['Умножь целую часть на знаменатель и прибавь числитель: 2 × 3 + 1 = 7.', 'Ответ: 7/3.']),
   pin('p_convert', 2, 1000, 3, 1000, 30, 'Сократи дробь: 9/54', [], '1/6', ['Числитель и знаменатель делим на 9: 9/54 = 1/6.', 'Ответ: 1/6.']),
-  pin('p_convert', 2, 1050, 4, 1050, 30, 'Запиши в процентах: 17/40', [], '42,5⍽%', ['17/40 = 17 : 40 = 0,425 = 42,5 %.', 'Ответ: 42,5⍽%.']),
-  pin('p_convert', 5, 1050, 4, 1050, 30, 'Запиши в процентах: 1/2', [], '50⍽%', ['1/2 = 50/100 = 50 %.', 'Ответ: 50⍽%.']),
+  pin('p_convert', 2, 1050, 4, 1050, 30, 'Запиши в процентах: 23/50', [], '46⍽%', ['23/50 = 46/100 = 46 %.', 'Ответ: 46⍽%.']),
+  pin('p_convert', 5, 1050, 4, 1050, 30, 'Запиши в процентах: 4/5', [], '80⍽%', ['4/5 = 80/100 = 80 %.', 'Ответ: 80⍽%.']),
 ];
 
 describe('pinned examples: the prompt, the answer and every solution line', () => {
