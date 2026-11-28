@@ -45,7 +45,10 @@ const MAX_SEED = 2 ** 31 - 1;
 /** A place before its target and seed: a review keeps its chain, an ordinary place its kind. */
 type Place = { review: ReviewDue } | { meta: PatternMeta };
 
-/** Rule 3: w = 1 + 2·(1 − a), a = (correct + 1)/(n + 2); without history n = 0 and w = 2. */
+/**
+ * Rule 3: w = 1 + 2·(1 − a), a = (correct + 1)/(n + 2); without history n = 0 and w = 2. A stat with correct > n is a
+ * caller error: its weight would leave [1; 3] (and pickWeighted rejects a negative one).
+ */
 function weightOf(stat: PatternStat | undefined): number {
   const n = stat?.n ?? 0;
   const correct = stat?.correct ?? 0;
