@@ -168,7 +168,7 @@ const SCALE_WORDINGS: readonly ScaleWording[] = [
     aspect: null,
   },
   {
-    text: (l1, l2, l3) => `Чертёж увеличили на копировальном аппарате: линия длиной ${show(l1)} см стала длиной ${show(l2)} см. Какой длины стала линия, которая была ${show(l3)} см?`,
+    text: (l1, l2, l3) => `Чертёж увеличили на копировальном аппарате: линия длиной ${show(l1)} см стала ${show(l2)} см. Какой стала линия, которая была длиной ${show(l3)} см?`,
     most: 24,
     aspect: null,
   },
@@ -276,20 +276,24 @@ function pairsFor(w: number, others: readonly number[]): Work {
 const STAGE1_WORKS: readonly Work[] = WORKS.map((w) => pairsFor(w, divisorsOf(w)));
 
 /**
- * Stage 2, an answer x,5: n₂ in 2…24 with W : n₂ = x,5 (2W : n₂ odd), the rest as stage 1. Some W have none
- * (48, 96, 144): they are left out, so that the two questions of stage 2 come up equally often.
+ * Stage 2, an answer x,5: n₂ in 2…24 with W : n₂ = x,5 (2W : n₂ odd), the rest as stage 1. The W of stage 1 allow only
+ * n₂ 8, 16 or 24 and four answers, so this question draws W of its own (L-R48): 74 pairs, n₂ 4…24, answers 1,5…22,5.
  */
-const HALF_WORKS: readonly Work[] = WORKS.map((w) => pairsFor(w, COUNTS.filter((n) => (2 * w) % n === 0 && w % n !== 0))).filter((work) => work.pairs.length > 0);
+const HALF_WORKS: readonly Work[] = [30, 36, 42, 54, 60, 72, 90, 120].map((w) => pairsFor(w, COUNTS.filter((n) => (2 * w) % n === 0 && w % n !== 0)));
+
+/** Stage 2, the count asked for: at most 48, the most n₂ of stage 0 (L-R48); t₁ at most 24, the most of stage 0. */
+const COUNT_ANSWER_MAX = 48;
+const T1_MAX = 24;
 
 /**
- * Stage 2, the count asked for: t₂ of the table, and the W whose count W : t₂ is an n of stage 1 — an integer 2…24
- * (1,5 days: W 24 or 36; 2,5 days: W 60). t₂ is chosen first, as the table does.
+ * Stage 2, the count asked for: t₂ of the table, and the W whose count W : t₂ is an integer 2…48 (1,5 days: W 24, 36,
+ * 48, 60, 72; 2,5 days: W 60, 120) — 24 combinations with n₁, answers 16…48. t₂ is chosen first, as the table does.
  */
 const COUNT_TIMES: readonly { t2: Rational; works: readonly number[] }[] = [rat(3, 2), rat(5, 2)].map((t2) => ({
   t2,
   works: WORKS.filter((w) => {
     const n2 = ratDiv(rat(w), t2);
-    return n2.d === 1 && n2.n >= COUNT_MIN && n2.n <= COUNT_MAX;
+    return n2.d === 1 && n2.n >= COUNT_MIN && n2.n <= COUNT_ANSWER_MAX;
   }),
 }));
 
@@ -302,8 +306,8 @@ const hoursOf = (n: number): string => count(n, UNITS.hour);
 
 /**
  * A wording of p_inverse: the first sentence, the two questions, the first line of the solution, the unit, and the
- * longest time that fits the object (L-R43: a harvest is over within a month; fodder and sand take any time of the
- * table).
+ * longest time that fits the object (L-R43, L-R48: a harvest is over within a month, the sand within two days; fodder
+ * takes any time of the table).
  */
 interface InverseWording {
   first: (n1: number, t1: number) => string;
@@ -337,14 +341,15 @@ const INVERSE_WORDINGS: readonly InverseWording[] = [
     longest: Infinity,
   },
   {
-    // The spec's pool does not take 12…48 pumps; dump trucks on a building site do (L-R43). n₁ never ends in 1 but 11
-    // (2…12, or a divisor of W), so «одинаковых» and «привозят» always agree.
-    first: (n1, t1) => `Весь песок для стройки привозят ${show(n1)} одинаковых ${nounFor(n1, TRUCK)} за ${hoursOf(t1)}.`,
+    // The spec's pool does not take 12…48 pumps; dump trucks on a building site do (L-R43), within two days (L-R48).
+    // n₁ = 21 comes up with W = 42: «привозит 21 одинаковый самосвал».
+    first: (n1, t1) =>
+      `Весь песок для стройки ${agree(n1, 'привозит', 'привозят', 'привозят')} ${show(n1)} ${agree(n1, 'одинаковый', 'одинаковых', 'одинаковых')} ${nounFor(n1, TRUCK)} за ${hoursOf(t1)}.`,
     time: (n2) => `За сколько часов его ${agree(n2, 'привезёт', 'привезут', 'привезут')} ${show(n2)} ${agree(n2, 'такой', 'таких', 'таких')} ${nounFor(n2, TRUCK)}?`,
     count: (t2) => `Сколько таких самосвалов нужно, чтобы привезти его за ${count(t2, UNITS.hour)}?`,
     whole: (n1, t1) => `Одному самосвалу ${needed(n1 * t1)} бы ${show(n1)} × ${show(t1)} = ${hoursOf(n1 * t1)}.`,
     unitLabel: 'ч',
-    longest: Infinity,
+    longest: 48,
   },
 ];
 const FODDER = 1;
@@ -365,12 +370,12 @@ function inverseBuild(rng: Rng, targetD: number): TaskDraft | null {
   const wrap = rng.int(0, 2);
   const wording = INVERSE_WORDINGS[wrap] as InverseWording;
   if (row.stage === 2 && rng.int(0, 1) === 1) {
-    // The count asked for: t₂, then a W whose count is an n of stage 1, then n₁ unrelated to it. W ≤ 60 keeps t₁ = W : n₁
-    // within the 30 days of a harvest.
+    // The count asked for: t₂, then W, then n₁ unrelated to the count with t₁ = W : n₁ at most 24 — within the month of a
+    // harvest and the two days of the sand.
     const { t2, works } = rng.pick(COUNT_TIMES);
     const w = rng.pick(works);
     const n2 = w / toNumber(t2);
-    const n1 = rng.pick(divisorsOf(w).filter((n) => unrelated(n, n2)));
+    const n1 = rng.pick(divisorsOf(w).filter((n) => unrelated(n, n2) && w / n <= T1_MAX));
     return draftOf(row, {
       text: `${wording.first(n1, w / n1)} ${wording.count(t2)}`,
       value: rat(n2),
@@ -387,8 +392,8 @@ function inverseBuild(rng: Rng, targetD: number): TaskDraft | null {
     const [n1, n2] = rng.pick(pairs);
     drawn = { n1, t1: w / n1, n2 };
   }
-  // The dative «лошадям» is wrong after 21: such a number is not drawn for the fodder (only n₂ of stage 0 can be one).
-  if (drawn === null || (wrap === FODDER && endsInOne(drawn.n2))) return null;
+  // The dative «лошадям» is wrong after 21: such a number is not drawn for the fodder (n₂ of stage 0, n₁ of W = 42).
+  if (drawn === null || (wrap === FODDER && (endsInOne(drawn.n1) || endsInOne(drawn.n2)))) return null;
   const { n1, t1, n2 } = drawn;
   const value = rat(n1 * t1, n2);
   // A time the object does not take is not drawn for it (L-R43).
@@ -449,7 +454,8 @@ const MINUTE: TimeUnit = { noun: UNITS.minute, one: 'минуту' };
  * A wording of p_rate (§2.9: a machine and parts, a pump and litres, a packing machine and bags, a printer and pages;
  * no distances): the question comes first. At stages 0–1 `time` is the unit and `rate` the believable part of the
  * table's 20…600 for the device (L-R43): a machine 20…600 parts an hour, a pump 20…600 litres a minute, a packing
- * machine 100…600 bags an hour, a printer 20…60 pages a minute.
+ * machine 100…600 bags an hour, a printer 20…60 pages a minute. `perMinute` is the part of stage 2's 2…40 a minute:
+ * a machine 2…10 (it makes at most 600 an hour at stages 0–1, L-R48), the others the whole range.
  */
 interface RateWording {
   things: string;
@@ -460,13 +466,14 @@ interface RateWording {
   unitLabel: string | null;
   time: TimeUnit;
   rate: readonly [number, number];
+  perMinute: readonly [number, number];
 }
 
 const RATE_WORDINGS: readonly RateWording[] = [
-  { things: 'деталей', will: 'сделает', device: 'станок', does: 'делает', amount: (a) => count(a, DETAIL), unitLabel: null, time: HOUR, rate: [20, 600] },
-  { things: 'литров', will: 'перекачает', device: 'насос', does: 'перекачивает', amount: (a) => `${show(a)} л`, unitLabel: 'л', time: MINUTE, rate: [20, 600] },
-  { things: 'пакетов', will: 'наполнит', device: 'фасовочный автомат', does: 'наполняет', amount: (a) => count(a, BAG), unitLabel: null, time: HOUR, rate: [100, 600] },
-  { things: 'страниц', will: 'напечатает', device: 'принтер', does: 'печатает', amount: (a) => count(a, PAGE), unitLabel: null, time: MINUTE, rate: [20, 60] },
+  { things: 'деталей', will: 'сделает', device: 'станок', does: 'делает', amount: (a) => count(a, DETAIL), unitLabel: null, time: HOUR, rate: [20, 600], perMinute: [2, 10] },
+  { things: 'литров', will: 'перекачает', device: 'насос', does: 'перекачивает', amount: (a) => `${show(a)} л`, unitLabel: 'л', time: MINUTE, rate: [20, 600], perMinute: [2, 40] },
+  { things: 'пакетов', will: 'наполнит', device: 'фасовочный автомат', does: 'наполняет', amount: (a) => count(a, BAG), unitLabel: null, time: HOUR, rate: [100, 600], perMinute: [2, 40] },
+  { things: 'страниц', will: 'напечатает', device: 'принтер', does: 'печатает', amount: (a) => count(a, PAGE), unitLabel: null, time: MINUTE, rate: [20, 60], perMinute: [2, 40] },
 ];
 
 /**
@@ -483,7 +490,8 @@ function rateBuild(rng: Rng, targetD: number): TaskDraft | null {
   const wrap = rng.int(0, 3);
   const wording = RATE_WORDINGS[wrap] as RateWording;
   const f = rng.pick(row.stage === 0 ? F_STAGE0 : F_STAGE1);
-  const r = convert ? rng.int(2, 40) : rng.int(wording.rate[0], wording.rate[1]);
+  const [lo, hi] = convert ? wording.perMinute : wording.rate;
+  const r = rng.int(lo, hi);
   const t = convert ? rng.int(2, 5) : rng.int(2, 12);
   const a = ratMul(rat(r), f.value);
   // §2.9: r is not a multiple of 50 (none is in 2…40); the amount for f is a whole number.

@@ -183,7 +183,7 @@ function scaleText(wrap: number, l1: number, l2: number, l3: number): string {
     case 1:
       return `На плане дорожка длиной ${ru(l1)} м изображена отрезком ${ru(l2)} см. Какой длины на этом плане отрезок для забора длиной ${ru(l3)} м?`;
     case 2:
-      return `Чертёж увеличили на копировальном аппарате: линия длиной ${ru(l1)} см стала длиной ${ru(l2)} см. Какой длины стала линия, которая была ${ru(l3)} см?`;
+      return `Чертёж увеличили на копировальном аппарате: линия длиной ${ru(l1)} см стала ${ru(l2)} см. Какой стала линия, которая была длиной ${ru(l3)} см?`;
     default:
       throw new Error(`no wrap ${String(wrap)}`);
   }
@@ -279,6 +279,18 @@ const P_DIRECT: PatternChecks = {
     'notebooks: «2 такие тетради»': (item) => isUnit(item, 0) && [2, 3, 4, 22, 23, 24].includes(num(item.params, 'q2')),
     'flower beds: «на 21 клумбу»': (item) => isUnit(item, 1) && item.params['q2'] === 21,
     'buns: «21 булка»': (item) => isUnit(item, 2) && num(item.params, 'c1') % 10 === 1 && num(item.params, 'c1') % 100 !== 11,
+    ...Object.fromEntries(
+      [
+        ['notebooks', 0, 10],
+        ['notebooks', 0, 60],
+        ['flower beds', 1, 3],
+        ['salt', 4, 16],
+        ['salt', 4, 48],
+      ].map(([name, wrap, u]) => [`${String(name)}: u = ${String(u)}`, (item: TaskItem) => isUnit(item, Number(wrap)) && num(item.params, 'c1') === Number(u) * num(item.params, 'q1')]),
+    ),
+    'stage 0: q₁ = 2': (item) => item.params['stage'] === 0 && item.params['q1'] === 2,
+    'stage 0: q₁ = 9': (item) => item.params['stage'] === 0 && item.params['q1'] === 9,
+    'stage 0: k = 5': (item) => item.params['stage'] === 0 && num(item.params, 'q2') === 5 * num(item.params, 'q1'),
     'a photo 2 : 1': (item) => item.params['kind'] === 'scale' && item.params['wrap'] === 0 && Math.max(num(item.params, 'L1'), num(item.params, 'L3')) === 2 * Math.min(num(item.params, 'L1'), num(item.params, 'L3')),
     'a copier line of 24 cm': (item) => item.params['kind'] === 'scale' && item.params['wrap'] === 2 && Math.max(num(item.params, 'L1'), num(item.params, 'L3')) === 24,
     ...Object.fromEntries(FRACTIONAL.map((q) => [`stage 2: q₁ = ${ru(q)}`, (item: TaskItem) => item.params['stage'] === 2 && item.params['q1'] === q])),
@@ -302,8 +314,11 @@ const TRUCK: Noun = { one: 'самосвал', few: 'самосвала', many: 
 
 /** The units of the answer: days for the harvest and the fodder, hours for the sand; a count has none. */
 const INVERSE_UNITS: readonly string[] = ['дн.', 'дн.', 'ч'];
-/** L-R43: a harvest takes at most a month. */
+/** L-R43, L-R48: a harvest takes at most a month, the sand at most two days. */
 const HARVEST_DAYS = 30;
+const SAND_HOURS = 48;
+/** L-R48: the W of the «x,5» question of stage 2; the count question answers 2…48 with t₁ at most 24. */
+const HALF_WORKS = [30, 36, 42, 54, 60, 72, 90, 120];
 
 /** «…1» but «…11»: the numbers after which the dative is «лошади», not «лошадям». */
 const endsInOne = (n: number): boolean => n % 10 === 1 && n % 100 !== 11;
@@ -322,7 +337,7 @@ function inverseText(kind: string, wrap: number, n1: number, t1: number, other: 
       return time ? `${first} На сколько дней его хватит ${said(other, HORSES)}?` : `${first} Скольким лошадям его хватит на ${ru(other)} ${form(other, DAY)}?`;
     }
     case 2: {
-      const first = `Весь песок для стройки привозят ${ru(n1)} одинаковых ${form(n1, TRUCK)} за ${said(t1, HOUR)}.`;
+      const first = `Весь песок для стройки ${agree(n1, 'привозит', 'привозят', 'привозят')} ${ru(n1)} ${agree(n1, 'одинаковый', 'одинаковых', 'одинаковых')} ${form(n1, TRUCK)} за ${said(t1, HOUR)}.`;
       return time
         ? `${first} За сколько часов его ${agree(other, 'привезёт', 'привезут', 'привезут')} ${ru(other)} ${agree(other, 'такой', 'таких', 'таких')} ${form(other, TRUCK)}?`
         : `${first} Сколько таких самосвалов нужно, чтобы привезти его за ${ru(other)} ${form(other, HOUR)}?`;
@@ -368,7 +383,8 @@ const P_INVERSE: PatternChecks = {
         need([2, 3, 4].some((k) => n2 === n1 * k || n2 * k === n1), () => 'stage 0: n₂ is not n₁·k or n₁ : k');
         need(isInt(answer), () => 'stage 0: the answer is not an integer');
       } else {
-        need(WORKS.includes(w) && divisorsOf(w).includes(n1) && inRange(n2, 2, 24), () => `W = ${String(w)}, n₁ ${String(n1)}, n₂ ${String(n2)}`);
+        need((stage === 1 ? WORKS : HALF_WORKS).includes(w), () => `stage ${String(stage)}: W = ${String(w)} is not of the table`);
+        need(divisorsOf(w).includes(n1) && inRange(n2, 2, 24), () => `W = ${String(w)}, n₁ ${String(n1)}, n₂ ${String(n2)}`);
         need(unrelated(n1, n2), () => 'one of n₁, n₂ divides the other');
         if (stage === 1) need(divisorsOf(w).includes(n2), () => 'stage 1: n₂ does not divide W');
         else need(stage === 2 && answer.d === 2n, () => `stage ${String(stage)}: the answer is not of the form x,5`);
@@ -378,13 +394,14 @@ const P_INVERSE: PatternChecks = {
     } else {
       const t2 = other;
       need(stage === 2 && [1.5, 2.5].includes(t2), () => `kind count at stage ${String(stage)}, t₂ ${String(t2)}`);
-      need(WORKS.includes(w) && divisorsOf(w).includes(n1), () => `W = ${String(w)}, n₁ ${String(n1)}`);
-      // The count asked for is an n of stage 1: an integer 2…24 that neither divides n₁ nor is divided by it.
-      need(isInt(answer) && inRange(whole(answer), 2, 24) && unrelated(n1, whole(answer)), () => 'the count is not an integer 2…24 unrelated to n₁');
+      need(WORKS.includes(w) && divisorsOf(w).includes(n1) && t1 <= 24, () => `W = ${String(w)}, n₁ ${String(n1)}, t₁ ${String(t1)}`);
+      // The count asked for: an integer 2…48 that neither divides n₁ nor is divided by it (L-R48).
+      need(isInt(answer) && inRange(whole(answer), 2, 48) && unrelated(n1, whole(answer)), () => 'the count is not an integer 2…48 unrelated to n₁');
       if (wrap === 1) need(!endsInOne(n1), () => 'the dative «лошадям» after a number ending in 1');
       answerIs(item, null);
     }
-    if (wrap === 0) need(t1 <= HARVEST_DAYS && (kind === 'count' || answer.n <= BigInt(HARVEST_DAYS) * answer.d), () => 'a harvest of more than a month');
+    const longest = [HARVEST_DAYS, Infinity, SAND_HOURS][wrap] as number;
+    need(t1 <= longest && (kind === 'count' || Number(answer.n) <= longest * Number(answer.d)), () => `wrap ${String(wrap)}: a time above ${String(longest)}`);
     textIs(item, inverseText(kind, wrap, n1, t1, other));
     solutionIs(item, inverseSolution(wrap, n1, t1, other, answer, answerLineOf(answer, kind === 'time' ? row(INVERSE_UNITS, wrap) : null)));
   },
@@ -402,6 +419,12 @@ const P_INVERSE: PatternChecks = {
     'stage 2: an answer x,5': (item) => item.params['kind'] === 'time' && item.params['stage'] === 2,
     'stage 2: the count for 1,5 days': (item) => item.params['t2'] === 1.5,
     'stage 2: the count for 2,5 days': (item) => item.params['t2'] === 2.5,
+    'stage 0: n₂ = 48': (item) => item.params['stage'] === 0 && item.params['n2'] === 48,
+    'stage 0: W = 288': (item) => item.params['stage'] === 0 && num(item.params, 'n1') * num(item.params, 't1') === 288,
+    'trucks: «привозит 21 одинаковый самосвал»': (item) => item.params['wrap'] === 2 && item.params['n1'] === 21,
+    'sand for 48 hours': (item) => item.params['wrap'] === 2 && item.params['kind'] === 'time' && answerOf(item).n === 48n && answerOf(item).d === 1n,
+    ...Object.fromEntries(HALF_WORKS.map((w) => [`stage 2, x,5: W = ${String(w)}`, (item: TaskItem) => item.params['kind'] === 'time' && item.params['stage'] === 2 && num(item.params, 'n1') * num(item.params, 't1') === w])),
+    ...Object.fromEntries([16, 24, 32, 40, 48].map((c) => [`stage 2: a count of ${String(c)}`, (item: TaskItem) => item.params['kind'] === 'count' && answerOf(item).n === BigInt(c)])),
     ...Object.fromEntries(WORKS.map((w) => [`stage 1: W = ${String(w)}`, (item: TaskItem) => item.params['stage'] === 1 && num(item.params, 'n1') * num(item.params, 't1') === w])),
   },
 };
@@ -452,6 +475,9 @@ function fValue(text: string): Frac {
   return d === undefined ? fDec(text) : frac(Number(n), Number(d));
 }
 
+/** r = a : f of a task. */
+const rateOf = (item: TaskItem): number => whole(fDiv(frac(num(item.params, 'a')), fDec(num(item.params, 'f'))));
+
 const P_RATE: PatternChecks = {
   stages: RATE_D.map((target, stage) => ({ stage, target })),
   reference: {
@@ -471,6 +497,8 @@ const P_RATE: PatternChecks = {
     const rate = whole(r);
     if (stage === 2) {
       need(inRange(rate, 2, 40) && inRange(t, 2, 5), () => 'stage 2: r 2…40, T 2…5');
+      // L-R48: a machine makes at most 600 an hour at stages 0–1, so at most 10 a minute here.
+      need(wrap !== 0 || rate <= 10, () => `stage 2: a machine at ${String(rate)} a minute`);
     } else {
       need(inRange(rate, 20, 600) && rate % 50 !== 0 && inRange(t, 2, 12), () => 'r 20…600 and not a multiple of 50, T 2…12');
       need(inRange(rate, wording.rate[0], wording.rate[1]), () => `wrap ${String(wrap)}: r = ${String(rate)} does not fit the device`);
@@ -497,6 +525,9 @@ const P_RATE: PatternChecks = {
     'stage 2: the pump, in hours': (item) => item.params['stage'] === 2 && item.params['wrap'] === 1,
     'stage 2: an answer of five digits («12 000»)': (item) => item.params['stage'] === 2 && answerOf(item).n >= 10_000n,
     'a = 1: «1 деталь»': (item) => item.params['a'] === 1,
+    'T = 12': (item) => item.params['T'] === 12,
+    'r = 598, the largest the table allows (600 is a multiple of 50)': (item) => rateOf(item) === 598,
+    'stage 2: a machine at 10 parts a minute': (item) => item.params['stage'] === 2 && item.params['wrap'] === 0 && rateOf(item) === 10,
     'a printer at 60 pages a minute': (item) => item.params['wrap'] === 3 && item.params['stage'] !== 2 && fDiv(frac(num(item.params, 'a')), fDec(num(item.params, 'f'))).n === 60n,
     'a packing machine at 100…104 bags an hour': (item) => item.params['wrap'] === 2 && item.params['stage'] !== 2 && fDiv(frac(num(item.params, 'a')), fDec(num(item.params, 'f'))).n <= 104n,
   },
@@ -587,7 +618,7 @@ const PINS: readonly Pin[] = [
   // p_direct:3:scale:1
   pin('p_direct', 2, 1250, { stage: 3, kind: 'scale', wrap: 1, d: 1250, seconds: 60, text: 'На плане дорожка длиной 16 м изображена отрезком 24 см. Какой длины на этом плане отрезок для забора длиной 34 м?', answer: '51⍽см', solution: ['На 1 м приходится 24 : 16 = 1,5 см.', '34 × 1,5 = 51.', 'Ответ: 51⍽см.'] }),
   // p_direct:3:scale:2
-  pin('p_direct', 4, 1250, { stage: 3, kind: 'scale', wrap: 2, d: 1250, seconds: 60, text: 'Чертёж увеличили на копировальном аппарате: линия длиной 24 см стала длиной 32 см. Какой длины стала линия, которая была 6 см?', answer: '8⍽см', solution: ['Все размеры изменились в 32 : 24 = 1 1/3 раза.', '6 × 1 1/3 = 8.', 'Ответ: 8⍽см.'] }),
+  pin('p_direct', 4, 1250, { stage: 3, kind: 'scale', wrap: 2, d: 1250, seconds: 60, text: 'Чертёж увеличили на копировальном аппарате: линия длиной 24 см стала 32 см. Какой стала линия, которая была длиной 6 см?', answer: '8⍽см', solution: ['Все размеры изменились в 32 : 24 = 1 1/3 раза.', '6 × 1 1/3 = 8.', 'Ответ: 8⍽см.'] }),
   // p_inverse:0:time:1
   pin('p_inverse', 1, 1200, { stage: 0, kind: 'time', wrap: 1, d: 1200, seconds: 50, text: 'Запаса корма хватает 2 лошадям на 8 дней. На сколько дней его хватит 8 лошадям?', answer: '2⍽дн.', solution: ['Одной лошади корма хватило бы на 2 × 8 = 16 дней.', '16 : 8 = 2.', 'Ответ: 2⍽дн.'] }),
   // p_inverse:0:time:0
@@ -596,32 +627,36 @@ const PINS: readonly Pin[] = [
   pin('p_inverse', 5, 1200, { stage: 0, kind: 'time', wrap: 2, d: 1200, seconds: 50, text: 'Весь песок для стройки привозят 12 одинаковых самосвалов за 5 часов. За сколько часов его привезут 3 таких самосвала?', answer: '20⍽ч', solution: ['Одному самосвалу понадобилось бы 12 × 5 = 60 часов.', '60 : 3 = 20.', 'Ответ: 20⍽ч.'] }),
   // p_inverse:0:time:2 — truck21
   pin('p_inverse', 151, 1200, { stage: 0, kind: 'time', wrap: 2, d: 1200, seconds: 50, text: 'Весь песок для стройки привозят 7 одинаковых самосвалов за 9 часов. За сколько часов его привезёт 21 такой самосвал?', answer: '3⍽ч', solution: ['Одному самосвалу понадобилось бы 7 × 9 = 63 часа.', '63 : 21 = 3.', 'Ответ: 3⍽ч.'] }),
+  // p_inverse:0:time:0 — w21
+  pin('p_inverse', 193, 1200, { stage: 0, kind: 'time', wrap: 0, d: 1200, seconds: 50, text: 'Чтобы убрать урожай за 9 дней, нужно 9 комбайнов. За сколько дней его уберут 3 таких комбайна?', answer: '27⍽дн.', solution: ['Одному комбайну понадобился бы 9 × 9 = 81 день.', '81 : 3 = 27.', 'Ответ: 27⍽дн.'] }),
   // p_inverse:0:time:0 — comb21
   pin('p_inverse', 194, 1200, { stage: 0, kind: 'time', wrap: 0, d: 1200, seconds: 50, text: 'Чтобы убрать урожай за 24 дня, нужно 7 комбайнов. За сколько дней его уберёт 21 такой комбайн?', answer: '8⍽дн.', solution: ['Одному комбайну понадобилось бы 7 × 24 = 168 дней.', '168 : 21 = 8.', 'Ответ: 8⍽дн.'] }),
   // p_inverse:0:time:2 — w21truck
   pin('p_inverse', 308, 1200, { stage: 0, kind: 'time', wrap: 2, d: 1200, seconds: 50, text: 'Весь песок для стройки привозят 7 одинаковых самосвалов за 3 часа. За сколько часов его привезёт 21 такой самосвал?', answer: '1⍽ч', solution: ['Одному самосвалу понадобился бы 7 × 3 = 21 час.', '21 : 21 = 1.', 'Ответ: 1⍽ч.'] }),
-  // p_inverse:0:time:0 — w21
-  pin('p_inverse', 319, 1200, { stage: 0, kind: 'time', wrap: 0, d: 1200, seconds: 50, text: 'Чтобы убрать урожай за 9 дней, нужно 9 комбайнов. За сколько дней его уберут 3 таких комбайна?', answer: '27⍽дн.', solution: ['Одному комбайну понадобился бы 9 × 9 = 81 день.', '81 : 3 = 27.', 'Ответ: 27⍽дн.'] }),
   // p_inverse:1:time:1
   pin('p_inverse', 1, 1280, { stage: 1, kind: 'time', wrap: 1, d: 1280, seconds: 60, text: 'Запаса корма хватает 3 лошадям на 8 дней. На сколько дней его хватит 8 лошадям?', answer: '3⍽дн.', solution: ['Одной лошади корма хватило бы на 3 × 8 = 24 дня.', '24 : 8 = 3.', 'Ответ: 3⍽дн.'] }),
   // p_inverse:1:time:2
   pin('p_inverse', 2, 1280, { stage: 1, kind: 'time', wrap: 2, d: 1280, seconds: 60, text: 'Весь песок для стройки привозят 5 одинаковых самосвалов за 12 часов. За сколько часов его привезут 3 таких самосвала?', answer: '20⍽ч', solution: ['Одному самосвалу понадобилось бы 5 × 12 = 60 часов.', '60 : 3 = 20.', 'Ответ: 20⍽ч.'] }),
   // p_inverse:1:time:0
   pin('p_inverse', 5, 1280, { stage: 1, kind: 'time', wrap: 0, d: 1280, seconds: 60, text: 'Чтобы убрать урожай за 9 дней, нужно 16 комбайнов. За сколько дней его уберут 6 таких комбайнов?', answer: '24⍽дн.', solution: ['Одному комбайну понадобилось бы 16 × 9 = 144 дня.', '144 : 6 = 24.', 'Ответ: 24⍽дн.'] }),
-  // p_inverse:2:time:1
-  pin('p_inverse', 1, 1350, { stage: 2, kind: 'time', wrap: 1, d: 1350, seconds: 60, text: 'Запаса корма хватает 12 лошадям на 3 дня. На сколько дней его хватит 8 лошадям?', answer: '4,5⍽дн.', solution: ['Одной лошади корма хватило бы на 12 × 3 = 36 дней.', '36 : 8 = 4,5.', 'Ответ: 4,5⍽дн.'] }),
-  // p_inverse:2:time:2
-  pin('p_inverse', 2, 1350, { stage: 2, kind: 'time', wrap: 2, d: 1350, seconds: 60, text: 'Весь песок для стройки привозят 18 одинаковых самосвалов за 2 часа. За сколько часов его привезут 8 таких самосвалов?', answer: '4,5⍽ч', solution: ['Одному самосвалу понадобилось бы 18 × 2 = 36 часов.', '36 : 8 = 4,5.', 'Ответ: 4,5⍽ч.'] }),
+  // p_inverse:2:time:1 — half42
+  pin('p_inverse', 1, 1350, { stage: 2, kind: 'time', wrap: 1, d: 1350, seconds: 60, text: 'Запаса корма хватает 14 лошадям на 3 дня. На сколько дней его хватит 12 лошадям?', answer: '3,5⍽дн.', solution: ['Одной лошади корма хватило бы на 14 × 3 = 42 дня.', '42 : 12 = 3,5.', 'Ответ: 3,5⍽дн.'] }),
+  // p_inverse:2:time:2 — truckN1_21
+  pin('p_inverse', 2, 1350, { stage: 2, kind: 'time', wrap: 2, d: 1350, seconds: 60, text: 'Весь песок для стройки привозит 21 одинаковый самосвал за 2 часа. За сколько часов его привезут 4 таких самосвала?', answer: '10,5⍽ч', solution: ['Одному самосвалу понадобилось бы 21 × 2 = 42 часа.', '42 : 4 = 10,5.', 'Ответ: 10,5⍽ч.'] }),
   // p_inverse:2:count:1
   pin('p_inverse', 4, 1350, { stage: 2, kind: 'count', wrap: 1, d: 1350, seconds: 60, text: 'Запаса корма хватает 5 лошадям на 12 дней. Скольким лошадям его хватит на 2,5 дня?', answer: '24', solution: ['Одной лошади корма хватило бы на 5 × 12 = 60 дней.', '60 : 2,5 = 24.', 'Ответ: 24.'] }),
-  // p_inverse:2:count:0
-  pin('p_inverse', 5, 1350, { stage: 2, kind: 'count', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 3 дня, нужно 20 комбайнов. Сколько таких комбайнов нужно, чтобы убрать его за 2,5 дня?', answer: '24', solution: ['Одному комбайну понадобилось бы 20 × 3 = 60 дней.', '60 : 2,5 = 24.', 'Ответ: 24.'] }),
+  // p_inverse:2:count:0 — count48
+  pin('p_inverse', 5, 1350, { stage: 2, kind: 'count', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 6 дней, нужно 20 комбайнов. Сколько таких комбайнов нужно, чтобы убрать его за 2,5 дня?', answer: '48', solution: ['Одному комбайну понадобилось бы 20 × 6 = 120 дней.', '120 : 2,5 = 48.', 'Ответ: 48.'] }),
   // p_inverse:2:time:0
-  pin('p_inverse', 6, 1350, { stage: 2, kind: 'time', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 4 дня, нужно 6 комбайнов. За сколько дней его уберут 16 таких комбайнов?', answer: '1,5⍽дн.', solution: ['Одному комбайну понадобилось бы 6 × 4 = 24 дня.', '24 : 16 = 1,5.', 'Ответ: 1,5⍽дн.'] }),
-  // p_inverse:2:count:0 — count15
-  pin('p_inverse', 18, 1350, { stage: 2, kind: 'count', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 2 дня, нужно 18 комбайнов. Сколько таких комбайнов нужно, чтобы убрать его за 1,5 дня?', answer: '24', solution: ['Одному комбайну понадобилось бы 18 × 2 = 36 дней.', '36 : 1,5 = 24.', 'Ответ: 24.'] }),
+  pin('p_inverse', 6, 1350, { stage: 2, kind: 'time', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 6 дней, нужно 5 комбайнов. За сколько дней его уберут 12 таких комбайнов?', answer: '2,5⍽дн.', solution: ['Одному комбайну понадобилось бы 5 × 6 = 30 дней.', '30 : 12 = 2,5.', 'Ответ: 2,5⍽дн.'] }),
+  // p_inverse:2:time:0 — half225
+  pin('p_inverse', 14, 1350, { stage: 2, kind: 'time', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 5 дней, нужно 18 комбайнов. За сколько дней его уберут 4 таких комбайна?', answer: '22,5⍽дн.', solution: ['Одному комбайну понадобилось бы 18 × 5 = 90 дней.', '90 : 4 = 22,5.', 'Ответ: 22,5⍽дн.'] }),
+  // p_inverse:2:count:0 — count15, count32
+  pin('p_inverse', 18, 1350, { stage: 2, kind: 'count', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 2 дня, нужно 24 комбайна. Сколько таких комбайнов нужно, чтобы убрать его за 1,5 дня?', answer: '32', solution: ['Одному комбайну понадобилось бы 24 × 2 = 48 дней.', '48 : 1,5 = 32.', 'Ответ: 32.'] }),
   // p_inverse:2:count:2
   pin('p_inverse', 21, 1350, { stage: 2, kind: 'count', wrap: 2, d: 1350, seconds: 60, text: 'Весь песок для стройки привозят 15 одинаковых самосвалов за 4 часа. Сколько таких самосвалов нужно, чтобы привезти его за 2,5 часа?', answer: '24', solution: ['Одному самосвалу понадобилось бы 15 × 4 = 60 часов.', '60 : 2,5 = 24.', 'Ответ: 24.'] }),
+  // p_inverse:2:count:0 — count40
+  pin('p_inverse', 38, 1350, { stage: 2, kind: 'count', wrap: 0, d: 1350, seconds: 60, text: 'Чтобы убрать урожай за 10 дней, нужно 6 комбайнов. Сколько таких комбайнов нужно, чтобы убрать его за 1,5 дня?', answer: '40', solution: ['Одному комбайну понадобилось бы 6 × 10 = 60 дней.', '60 : 1,5 = 40.', 'Ответ: 40.'] }),
   // p_rate:0:rate:1
   pin('p_rate', 1, 1100, { stage: 0, kind: 'rate', wrap: 1, d: 1100, seconds: 45, text: 'Сколько литров перекачает насос за 9 минут, если за 1/2 минуты он перекачивает 86 л?', answer: '1548⍽л', solution: ['За 1 минуту: 86 : 1/2 = 172.', 'За 9 минут: 172 × 9 = 1548.', 'Ответ: 1548⍽л.'] }),
   // p_rate:0:rate:3
@@ -644,14 +679,14 @@ const PINS: readonly Pin[] = [
   pin('p_rate', 1, 1280, { stage: 2, kind: 'convert', wrap: 1, d: 1280, seconds: 60, text: 'Сколько литров перекачает насос за 4 часа, если за 1/4 минуты он перекачивает 3 л?', answer: '2880⍽л', solution: ['За 1 минуту: 3 : 1/4 = 12.', '4 часа — это 240 минут.', 'За 4 часа: 12 × 240 = 2880.', 'Ответ: 2880⍽л.'] }),
   // p_rate:2:convert:2
   pin('p_rate', 2, 1280, { stage: 2, kind: 'convert', wrap: 2, d: 1280, seconds: 60, text: 'Сколько пакетов наполнит фасовочный автомат за 4 часа, если за 0,2 минуты он наполняет 4 пакета?', answer: '4800', solution: ['За 1 минуту: 4 : 0,2 = 20.', '4 часа — это 240 минут.', 'За 4 часа: 20 × 240 = 4800.', 'Ответ: 4800.'] }),
-  // p_rate:2:convert:3
-  pin('p_rate', 3, 1280, { stage: 2, kind: 'convert', wrap: 3, d: 1280, seconds: 60, text: 'Сколько страниц напечатает принтер за 3 часа, если за 3/4 минуты он печатает 3 страницы?', answer: '720', solution: ['За 1 минуту: 3 : 3/4 = 4.', '3 часа — это 180 минут.', 'За 3 часа: 4 × 180 = 720.', 'Ответ: 720.'] }),
   // p_rate:2:convert:0
-  pin('p_rate', 5, 1280, { stage: 2, kind: 'convert', wrap: 0, d: 1280, seconds: 60, text: 'Сколько деталей сделает станок за 4 часа, если за 2,5 минуты он делает 75 деталей?', answer: '7200', solution: ['За 1 минуту: 75 : 2,5 = 30.', '4 часа — это 240 минут.', 'За 4 часа: 30 × 240 = 7200.', 'Ответ: 7200.'] }),
+  pin('p_rate', 3, 1280, { stage: 2, kind: 'convert', wrap: 0, d: 1280, seconds: 60, text: 'Сколько деталей сделает станок за 3 часа, если за 3/4 минуты он делает 6 деталей?', answer: '1440', solution: ['За 1 минуту: 6 : 3/4 = 8.', '3 часа — это 180 минут.', 'За 3 часа: 8 × 180 = 1440.', 'Ответ: 1440.'] }),
+  // p_rate:2:convert:3
+  pin('p_rate', 7, 1280, { stage: 2, kind: 'convert', wrap: 3, d: 1280, seconds: 60, text: 'Сколько страниц напечатает принтер за 2 часа, если за 3/4 минуты он печатает 21 страницу?', answer: '3360', solution: ['За 1 минуту: 21 : 3/4 = 28.', '2 часа — это 120 минут.', 'За 2 часа: 28 × 120 = 3360.', 'Ответ: 3360.'] }),
   // p_rate:2:convert:1 — big
   pin('p_rate', 18, 1280, { stage: 2, kind: 'convert', wrap: 1, d: 1280, seconds: 60, text: 'Сколько литров перекачает насос за 5 часов, если за 3/4 минуты он перекачивает 27 л?', answer: '10⍽800⍽л', solution: ['За 1 минуту: 27 : 3/4 = 36.', '5 часов — это 300 минут.', 'За 5 часов: 36 × 300 = 10⍽800.', 'Ответ: 10⍽800⍽л.'] }),
   // p_rate:2:convert:0 — a1
-  pin('p_rate', 24, 1280, { stage: 2, kind: 'convert', wrap: 0, d: 1280, seconds: 60, text: 'Сколько деталей сделает станок за 3 часа, если за 1/4 минуты он делает 1 деталь?', answer: '720', solution: ['За 1 минуту: 1 : 1/4 = 4.', '3 часа — это 180 минут.', 'За 3 часа: 4 × 180 = 720.', 'Ответ: 720.'] }),
+  pin('p_rate', 28, 1280, { stage: 2, kind: 'convert', wrap: 0, d: 1280, seconds: 60, text: 'Сколько деталей сделает станок за 4 часа, если за 1/4 минуты он делает 1 деталь?', answer: '960', solution: ['За 1 минуту: 1 : 1/4 = 4.', '4 часа — это 240 минут.', 'За 4 часа: 4 × 240 = 960.', 'Ответ: 960.'] }),
 ];
 
 describe('pinned examples: the text, the answer and every solution line', () => {
