@@ -185,7 +185,7 @@ describe('lint 3: options, keys and the shape of a record', () => {
 
   it('a pair of the same word or the same phrase', () => {
     expect(lintAdded('wordPairs', { ...PAIR, b: 'путь' })).toEqual(
-      sorted(['пары слов №100 (линт 3): слова пары совпадают', 'пары слов №100 (линт 6): слова пары начинаются с одних и тех же четырёх букв']),
+      sorted(['пары слов №100 (линт 3): слова пары совпадают', 'пары слов №100 (линт 6): слова пары одного корня — совпадают первые четыре буквы и после приставок не-, без-, бес-, анти-']),
     );
     expect(lintAdded('proverbPairs', { ...PROVERBS, b: PROVERBS.a })).toEqual(
       sorted(['пары пословиц №100 (линт 3): фразы пары совпадают', 'пары пословиц №100 (линт 2): повтор фразы «Терпение и труд всё перетрут.»: см. запись №100']),
@@ -294,10 +294,13 @@ describe('lint 6: forbidden patterns', () => {
     expect(lintAdded('antonyms', root)).toEqual(['антонимы №100 (линт 6): антоним «входа» однокоренной или с приставкой не-, без-, бес-, анти-']);
   });
 
-  it('a pair «same» or «opposite» of the same root; «neither» may share a root', () => {
-    expect(lintAdded('wordPairs', { ...PAIR, a: 'смелость', b: 'смелый' })).toEqual(['пары слов №100 (линт 6): слова пары начинаются с одних и тех же четырёх букв']);
-    expect(lintAdded('wordPairs', { ...PAIR, a: 'грустный', b: 'грусть', key: 'opposite' })).toEqual(['пары слов №100 (линт 6): слова пары начинаются с одних и тех же четырёх букв']);
+  it('a pair «same» or «opposite» of the same root; a shared prefix alone is allowed; «neither» may share a root', () => {
+    expect(lintAdded('wordPairs', { ...PAIR, a: 'смелость', b: 'смелый' })).toEqual(['пары слов №100 (линт 6): слова пары одного корня — совпадают первые четыре буквы и после приставок не-, без-, бес-, анти-']);
+    expect(lintAdded('wordPairs', { ...PAIR, a: 'грустный', b: 'грусть', key: 'opposite' })).toEqual(['пары слов №100 (линт 6): слова пары одного корня — совпадают первые четыре буквы и после приставок не-, без-, бес-, анти-']);
     expect(lintAdded('wordPairs', { ...PAIR, a: 'смелость', b: 'смелый', key: 'neither' })).toEqual([]);
+    expect(lintAdded('wordPairs', { ...PAIR, a: 'несмелый', b: 'несмелость', key: 'opposite' })).toEqual(['пары слов №100 (линт 6): слова пары одного корня — совпадают первые четыре буквы и после приставок не-, без-, бес-, анти-']);
+    // A shared prefix with different roots passes (L-R36): the first four letters agree, the roots do not.
+    expect(lintAdded('wordPairs', { ...PAIR, a: 'беспрерывный', b: 'бесперебойный' })).toEqual([]);
   });
 
   it('«odd word»: an option repeats the root of another (two options of one root give a second 4 + 1)', () => {

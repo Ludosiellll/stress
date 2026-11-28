@@ -128,7 +128,7 @@ function lintWordPairs(records: readonly WordPairItem[]): string[] {
     l.words(r.id, [r.a, r.b]);
     l.once(r.id, [norm(r.a), norm(r.b)].sort().join('|'), `пары «${r.a} — ${r.b}»`);
     if (norm(r.a) === norm(r.b)) l.say(r.id, 3, 'слова пары совпадают');
-    if (r.key !== 'neither' && norm(r.a).slice(0, 4) === norm(r.b).slice(0, 4)) l.say(r.id, 6, 'слова пары начинаются с одних и тех же четырёх букв');
+    if (r.key !== 'neither' && norm(r.a).slice(0, 4) === norm(r.b).slice(0, 4) && root4(r.a) === root4(r.b)) l.say(r.id, 6, 'слова пары одного корня — совпадают первые четыре буквы и после приставок не-, без-, бес-, анти-');
   }
   return l.out;
 }
