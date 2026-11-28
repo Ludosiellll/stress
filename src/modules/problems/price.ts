@@ -6,7 +6,7 @@
  */
 import type { Rng } from '../../engine/rng';
 import { answerLine, numberAnswer, textPrompt } from '../tasks/draft';
-import { fmt, rat, ratAdd, ratDiv, ratMul, ratOfDec } from '../tasks/rational';
+import { fmt, rat, ratAdd, ratCmp, ratDiv, ratMul, ratOfDec } from '../tasks/rational';
 import { pickStage } from '../tasks/stage';
 import type { AnswerSpec, PatternDef, Rational, TaskDraft } from '../tasks/types';
 import { count, type Noun } from '../tasks/words';
@@ -152,7 +152,7 @@ const PACKS_SAY: readonly PackSay[] = [
 const PER_KG_SAY: readonly { say: (g: number, c: number) => string; pack: Noun }[] = [
   { say: (g, c) => `В пачке ${String(g)} г соды, пачка стоит ${rub(c)} Сколько стоит килограмм соды?`, pack: NOUN.pack },
   { say: (g, c) => `Макароны продают пачками по ${String(g)} г, пачка стоит ${rub(c)} Сколько стоит килограмм этих макарон?`, pack: NOUN.pack },
-  { say: (g, c) => `Соль фасуют в пакеты по ${String(g)} г, пакет стоит ${rub(c)} Какова цена килограмма такой соли?`, pack: NOUN.bag },
+  { say: (g, c) => `Гречку фасуют в пакеты по ${String(g)} г, пакет стоит ${rub(c)} Какова цена килограмма такой гречки?`, pack: NOUN.bag },
 ];
 
 type StepSay = (p: string, S: number) => string;
@@ -281,6 +281,8 @@ function profitCountBuild(rng: Rng, targetD: number): TaskDraft {
 // t_margin — the price of the items left after a loss, for a revenue above the cost
 
 const MARGIN_ROW: Row<'margin'> = { stage: 0, d: 1450, t: 90, kind: 'margin' };
+/** The highest resale price of a tulip (wording 1), руб. */
+const TULIP_MAX = 300;
 
 /** m of the table with its preposition, as it is said before «больше» («на четверть», «в полтора раза»), and its share of the cost. */
 const MARKUPS: readonly { say: string; share: Rational }[] = [
@@ -327,6 +329,8 @@ function marginBuild(rng: Rng): TaskDraft | null {
   // At most one decimal place: ten times the price is whole.
   if (ratMul(price, rat(10)).d !== 1) return null;
   const { wrap, say } = wording(rng, MARGIN_SAY);
+  // A tulip is not resold for more than 300 руб.: such a task is rejected, never repaired.
+  if (wrap === 1 && ratCmp(price, rat(TULIP_MAX)) > 0) return null;
   const steps = [
     `Нужно выручить ${show(C)} + ${show(extra)} = ${rub(R)}`,
     `Продать можно ${show(n)} − ${show(s)} = ${count(n - s, say.goods)}.`,
@@ -345,19 +349,20 @@ const PROFIT_PCT_ROWS: readonly Row<ProfitPctKind>[] = [
   { stage: 1, d: 1320, t: 60, kind: 'purchase' },
 ];
 
-/** The item, one of five: the nominative for params, the accusative after a verb, the pronoun for it. */
+/** The item, one of five: the nominative for params, the accusative after a verb, the plural (a shop buys many), the pronoun for it. */
 interface Item {
   name: string;
   acc: string;
+  many: string;
   it: string;
 }
 
 const ITEMS: readonly Item[] = [
-  { name: 'книга', acc: 'книгу', it: 'её' },
-  { name: 'зонт', acc: 'зонт', it: 'его' },
-  { name: 'чайник', acc: 'чайник', it: 'его' },
-  { name: 'рюкзак', acc: 'рюкзак', it: 'его' },
-  { name: 'настольная игра', acc: 'настольную игру', it: 'её' },
+  { name: 'книга', acc: 'книгу', many: 'книги', it: 'её' },
+  { name: 'зонт', acc: 'зонт', many: 'зонты', it: 'его' },
+  { name: 'чайник', acc: 'чайник', many: 'чайники', it: 'его' },
+  { name: 'рюкзак', acc: 'рюкзак', many: 'рюкзаки', it: 'его' },
+  { name: 'настольная игра', acc: 'настольную игру', many: 'настольные игры', it: 'её' },
 ];
 
 const PERCENT_P: readonly number[] = [5, 10, 15, 20, 25, 30, 40, 50, 60, 75];
@@ -367,7 +372,7 @@ const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 const PERCENT_SAY: readonly ((x: Item, A: number, B: number) => string)[] = [
   (x, A, B) => `${capital(x.acc)} купили за ${rub(A)} и продали за ${rub(B)} Сколько процентов от закупочной цены составила прибыль?`,
-  (x, A, B) => `Магазин закупает ${x.acc} по ${rub(A)}, а продаёт по ${rub(B)} Какую прибыль в процентах от закупочной цены получает магазин?`,
+  (x, A, B) => `Магазин закупает ${x.many} по ${rub(A)} за штуку, а продаёт по ${rub(B)} Какую прибыль в процентах от закупочной цены получает магазин?`,
   (x, A, B) => `За ${x.acc} заплатили ${rub(A)}, а потом продали ${x.it} за ${rub(B)} На сколько процентов от закупочной цены выросла цена?`,
 ];
 

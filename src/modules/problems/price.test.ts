@@ -290,6 +290,8 @@ const MARGIN: PatternChecks = {
     need(share !== undefined, () => `m ${m} is not one of the five`);
     const price = fDiv(fMul(frac(C), fAdd(frac(1), share)), frac(n - s));
     need(fInt(fMul(price, frac(10))), () => 'the price has at most one decimal place');
+    // A tulip is not resold for more than 300 руб. (review round 2).
+    need(wrap !== 1 || price.n <= 300n * price.d, () => `a tulip at ${String(price.n)}/${String(price.d)} руб., above 300`);
     const goods = MARGIN_GOODS[wrap] as Noun;
     const loss = MARGIN_LOSS[wrap] as [string, string];
     need(text.includes(` ${String(n)} ${formAfter(n, goods)} `) || text.includes(` ${String(n)} ${formAfter(n, goods)},`), () => `«${String(n)} ${formAfter(n, goods)}» is not in «${text}»`);
@@ -323,22 +325,28 @@ const MARGIN: PatternChecks = {
  * The five items (L-R43), each with the form the wordings show it in (the accusative after a verb) and the forms they
  * may not show: the nominative of a feminine item, the pronoun of the other gender.
  */
-const ITEM_FORMS: Readonly<Record<string, { shown: string; wrong: RegExp }>> = {
-  книга: { shown: 'книгу', wrong: /[Кк]нига(?![а-яё])|(?:^|\s)его(?![а-яё])/u },
-  зонт: { shown: 'зонт', wrong: /(?:^|\s)её(?![а-яё])/u },
-  чайник: { shown: 'чайник', wrong: /(?:^|\s)её(?![а-яё])/u },
-  рюкзак: { shown: 'рюкзак', wrong: /(?:^|\s)её(?![а-яё])/u },
-  'настольная игра': { shown: 'настольную игру', wrong: /[Нн]астольная игра|(?:^|\s)его(?![а-яё])/u },
+const ITEM_FORMS: Readonly<Record<string, { shown: string; many: string; wrong: RegExp }>> = {
+  книга: { shown: 'книгу', many: 'книги', wrong: /[Кк]нига(?![а-яё])|(?:^|\s)его(?![а-яё])/u },
+  зонт: { shown: 'зонт', many: 'зонты', wrong: /(?:^|\s)её(?![а-яё])/u },
+  чайник: { shown: 'чайник', many: 'чайники', wrong: /(?:^|\s)её(?![а-яё])/u },
+  рюкзак: { shown: 'рюкзак', many: 'рюкзаки', wrong: /(?:^|\s)её(?![а-яё])/u },
+  'настольная игра': { shown: 'настольную игру', many: 'настольные игры', wrong: /[Нн]астольная игра|(?:^|\s)его(?![а-яё])/u },
 };
+/** Stage 0, wording 1: a shop buys the item in the plural, at a price per piece. */
+const buysMany = (item: TaskItem): boolean => item.params['kind'] === 'percent' && item.params['wrap'] === 1;
 const ITEMS = Object.keys(ITEM_FORMS);
 const PERCENT_P = [5, 10, 15, 20, 25, 30, 40, 50, 60, 75];
 const PURCHASE_P = [10, 20, 25, 50];
 /** 100 ± p: the price of the sale in percent of the purchase. */
 const saleShare = (p: Params): number => (str(p, 'sign') === 'profit' ? 100 + num(p, 'p') : 100 - num(p, 'p'));
-/** The item in the case and with the pronoun of its gender: «Книгу купили …, её», «Зонт продали …, его». */
-function itemCase(item: string, text: string): boolean {
+/**
+ * The item in the case and with the pronoun of its gender («Книгу купили …, её», «Зонт продали …, его»); in the plural
+ * where a shop buys many («Магазин закупает книги по A руб. за штуку»).
+ */
+function itemCase(item: string, text: string, many: boolean): boolean {
   const forms = ITEM_FORMS[item];
-  return forms !== undefined && text.toLowerCase().includes(forms.shown) && !forms.wrong.test(text);
+  if (forms === undefined || forms.wrong.test(text)) return false;
+  return many ? text.startsWith(`Магазин закупает ${forms.many} по `) && text.includes(' руб. за штуку, а продаёт по ') : text.toLowerCase().includes(forms.shown);
 }
 /** The purchase price A: shown at stage 0, the answer at stage 1. */
 const purchaseOf = (p: Params): Frac => (str(p, 'kind') === 'percent' ? frac(num(p, 'A')) : fDiv(fMul(frac(num(p, 'B')), frac(100)), frac(saleShare(p))));
@@ -362,7 +370,7 @@ const PROFIT_PCT: PatternChecks = {
     need(num(p, 'stage') === (kind === 'percent' ? 0 : 1) && (kind === 'percent' || kind === 'purchase'), () => `kind ${kind} at stage ${String(p['stage'])}`);
     const text = plainTask(item, kind === 'percent' ? '%' : 'руб.');
     need(ITEMS.includes(what), () => `the item ${what} is not one of the five`);
-    need(itemCase(what, text), () => `the item «${what}» in the wrong case or with the wrong pronoun: «${text}»`);
+    need(itemCase(what, text, buysMany(item)), () => `the item «${what}» in the wrong case or with the wrong pronoun: «${text}»`);
     need(text.includes('от закупочной цены'), () => `the base of the percent is not said (L-R43): «${text}»`);
     let A: Frac;
     if (kind === 'percent') {
@@ -461,7 +469,7 @@ const PINS: readonly Pin[] = [
   pin('t_price', 2, 1180, 2, 'perKg', 1, 1180, 60, 'Макароны продают пачками по 500 г, пачка стоит 28 руб. Сколько стоит килограмм этих макарон?', '56⍽руб.', ['Килограмм — это 1000 г: 1000 : 500 = 2 пачки.', '28 × 2 = 56 руб.', 'Ответ: 56⍽руб.']),
   pin('t_price', 3, 1180, 2, 'packs', 1, 1180, 60, 'За 40 руб. купили несколько пачек гороха по 20 руб. В каждой пачке 400 г. Сколько килограммов гороха купили?', '0,8⍽кг', ['Купили 40 : 20 = 2 пачки.', '2 × 400 г = 800 г = 0,8 кг.', 'Ответ: 0,8⍽кг.']),
   pin('t_price', 4, 1180, 2, 'packs', 0, 1180, 60, 'Пакет крупы весит 400 г и стоит 44 руб. На 792 руб. купили несколько таких пакетов. Сколько килограммов крупы купили?', '7,2⍽кг', ['Купили 792 : 44 = 18 пакетов.', '18 × 400 г = 7200 г = 7,2 кг.', 'Ответ: 7,2⍽кг.']),
-  pin('t_price', 5, 1180, 2, 'perKg', 2, 1180, 60, 'Соль фасуют в пакеты по 200 г, пакет стоит 56 руб. Какова цена килограмма такой соли?', '280⍽руб.', ['Килограмм — это 1000 г: 1000 : 200 = 5 пакетов.', '56 × 5 = 280 руб.', 'Ответ: 280⍽руб.']),
+  pin('t_price', 5, 1180, 2, 'perKg', 2, 1180, 60, 'Гречку фасуют в пакеты по 200 г, пакет стоит 56 руб. Какова цена килограмма такой гречки?', '280⍽руб.', ['Килограмм — это 1000 г: 1000 : 200 = 5 пакетов.', '56 × 5 = 280 руб.', 'Ответ: 280⍽руб.']),
   pin('t_price', 6, 1180, 2, 'perKg', 0, 1180, 60, 'В пачке 200 г соды, пачка стоит 16 руб. Сколько стоит килограмм соды?', '80⍽руб.', ['Килограмм — это 1000 г: 1000 : 200 = 5 пачек.', '16 × 5 = 80 руб.', 'Ответ: 80⍽руб.']),
   pin('t_price', 1, 1280, 3, 'per100g', 0, 1280, 60, 'Морковь продают по 1,5 руб. за 100 г. На сколько килограммов моркови хватит 30 руб.?', '2⍽кг', ['Килограмм — это 10 раз по 100 г: 1,5 × 10 = 15 руб.', '30 : 15 = 2.', 'Ответ: 2⍽кг.']),
   pin('t_price', 2, 1280, 3, 'per10cm', 1, 1280, 60, 'Десять сантиметров тесьмы стоят 4,5 руб. Сколько метров тесьмы купили на 765 руб.?', '17⍽м', ['Метр — это 10 раз по 10 см: 4,5 × 10 = 45 руб.', '765 : 45 = 17.', 'Ответ: 17⍽м.']),
@@ -479,7 +487,7 @@ const PINS: readonly Pin[] = [
   pin('t_margin', 2, 1450, 0, 'margin', 1, 1450, 90, 'Цветочный киоск купил 16 тюльпанов за 1440 руб.; 1 из них завял. По какой цене продавать каждый из остальных, чтобы выручить на 50 % больше, чем потрачено?', '144⍽руб.', ['Нужно выручить 1440 + 720 = 2160 руб.', 'Продать можно 16 − 1 = 15 тюльпанов.', '2160 : 15 = 144 руб.', 'Ответ: 144⍽руб.']),
   pin('t_margin', 4, 1450, 0, 'margin', 0, 1450, 90, 'Магазин купил 15 коробок печенья за 2160 руб.; 3 из них пришлось списать. По какой цене продавать каждую из остальных, чтобы выручить на 50 % больше, чем потрачено?', '270⍽руб.', ['Нужно выручить 2160 + 1080 = 3240 руб.', 'Продать можно 15 − 3 = 12 коробок.', '3240 : 12 = 270 руб.', 'Ответ: 270⍽руб.']),
   pin('t_profitpct', 1, 1150, 0, 'percent', 2, 1150, 45, 'За книгу заплатили 840 руб., а потом продали её за 966 руб. На сколько процентов от закупочной цены выросла цена?', '15⍽%', ['Прибыль: 966 − 840 = 126 руб.', '126 : 840 = 0,15 = 15 %.', 'Ответ: 15⍽%.']),
-  pin('t_profitpct', 3, 1150, 0, 'percent', 1, 1150, 45, 'Магазин закупает зонт по 1240 руб., а продаёт по 1302 руб. Какую прибыль в процентах от закупочной цены получает магазин?', '5⍽%', ['Прибыль: 1302 − 1240 = 62 руб.', '62 : 1240 = 0,05 = 5 %.', 'Ответ: 5⍽%.']),
+  pin('t_profitpct', 3, 1150, 0, 'percent', 1, 1150, 45, 'Магазин закупает зонты по 1240 руб. за штуку, а продаёт по 1302 руб. Какую прибыль в процентах от закупочной цены получает магазин?', '5⍽%', ['Прибыль: 1302 − 1240 = 62 руб.', '62 : 1240 = 0,05 = 5 %.', 'Ответ: 5⍽%.']),
   pin('t_profitpct', 4, 1150, 0, 'percent', 0, 1150, 45, 'Рюкзак купили за 1200 руб. и продали за 1920 руб. Сколько процентов от закупочной цены составила прибыль?', '60⍽%', ['Прибыль: 1920 − 1200 = 720 руб.', '720 : 1200 = 0,6 = 60 %.', 'Ответ: 60⍽%.']),
   pin('t_profitpct', 1, 1320, 1, 'purchase', 0, 1320, 60, 'Книгу продали за 1008 руб. с прибылью 20 % от закупочной цены. За сколько её купили?', '840⍽руб.', ['Цена продажи — это 120 % закупочной.', '120 % — это 1008, значит 1 % — 8,4, а вся цена — 840 руб.', 'Ответ: 840⍽руб.']),
   pin('t_profitpct', 5, 1320, 1, 'purchase', 2, 1320, 60, 'Продавец купил настольную игру и перепродал за 325 руб., заработав 25 % от закупочной цены. За сколько он её купил?', '260⍽руб.', ['Цена продажи — это 125 % закупочной.', '125 % — это 325, значит 1 % — 2,6, а вся цена — 260 руб.', 'Ответ: 260⍽руб.']),
@@ -557,13 +565,21 @@ describe('the variants and wordings come in comparable shares (Р3, Р21)', () =
     ['t_profitcount', 1000],
     ['t_margin', 1450],
     ['t_profitpct', 1320],
-  ] as const)('%s at %i: each wording in a quarter to two fifths of the tasks', (id, target) => {
+  ] as const)('%s at %i: each wording in a quarter to two fifths of the tasks (the tulips of t_margin from a fifth)', (id, target) => {
     const items = tasksAt(id, target);
     for (let w = 0; w < WRAPS; w++) {
       const share = shareOf(items, (t) => t.params['wrap'] === w);
-      expect(share, `wrap ${String(w)}`).toBeGreaterThan(0.25);
+      // Tulips above 300 руб. are rejected: the wording comes to 26,8 % of 6000 tasks, 24,7 % of these 600.
+      expect(share, `wrap ${String(w)}`).toBeGreaterThan(id === 't_margin' && w === 1 ? 0.2 : 0.25);
       expect(share, `wrap ${String(w)}`).toBeLessThan(0.4);
     }
+  });
+
+  it('t_margin: no tulip is resold for more than 300 руб., and the cap is reached', () => {
+    const tulips = tasksAt('t_margin', 1450).filter((t) => t.params['wrap'] === 1);
+    const prices = tulips.map((t) => (t.answer.kind === 'number' ? t.answer.value.n / t.answer.value.d : NaN));
+    expect(Math.max(...prices)).toBeLessThanOrEqual(300);
+    expect(Math.max(...prices)).toBeGreaterThan(250);
   });
 
   it('t_profitpct stage 1: a profit and a loss about equally often', () => {
