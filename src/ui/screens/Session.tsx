@@ -1,10 +1,9 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode, type RefObject } from 'react';
 import type { Repository } from '../../data/repository';
 import type { SessionPlan } from '../../engine/planner';
-import { moduleTitles } from '../../modules/registry';
 import type { Platform } from '../../platform';
 import { isBlockStep, SessionController, type SessionStartOptions } from '../../session/controller';
-import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type BlockSummaryView, type SeriesAnswer, type Step } from '../../session/steps';
+import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type SeriesAnswer, type Step } from '../../session/steps';
 import { e2eHooks } from '../../testing/e2eHooks';
 import { useApp } from '../AppContext';
 import { logEvent } from '../errorLog';
@@ -18,6 +17,7 @@ import MemoryView from '../views/MemoryView';
 import NumSeriesView from '../views/NumSeriesView';
 import { FatiguePrompt, HistoryError, Lesson, Notice, PauseMenu, SaveError } from '../views/Prompts';
 import ReactionView from '../views/ReactionView';
+import Rest from '../views/Rest';
 import TableView from '../views/TableView';
 import Warnings from '../views/Warnings';
 import Wellbeing from '../views/Wellbeing';
@@ -33,6 +33,7 @@ export type SessionDriver = Pick<
   | 'submitMemory'
   | 'discardBlock'
   | 'continueAfterSummary'
+  | 'continueAfterRest'
   | 'answerFatigue'
   | 'retrySave'
   | 'retryHistory'
@@ -41,6 +42,7 @@ export type SessionDriver = Pick<
   | 'ackNotice'
   | 'ackLesson'
   | 'escAllowed'
+  | 'summaries'
 >;
 
 export interface SessionProps {
@@ -129,7 +131,6 @@ function SessionFlow({
   /** The block on which Escape found the diagnostic restart used up: the hint shows while it runs. */
   const [hintStep, setHintStep] = useState<Step | null>(null);
   const progress = useRef<BlockProgress | null>(null);
-  const [summaries, setSummaries] = useState<BlockSummaryView[]>([]);
   const [crash, setCrash] = useState<Error | null>(null);
   const busyRef = useRef(false);
   const live = useRef(true);
@@ -218,8 +219,6 @@ function SessionFlow({
     void (async () => {
       try {
         await fn(c);
-        const next = c.step;
-        if (next.kind === 'summary') setSummaries((list) => [...list, next.view]);
       } catch (e) {
         setCrash(e instanceof Error ? e : new Error(String(e)));
       } finally {
@@ -228,6 +227,23 @@ function SessionFlow({
         setVersion((v) => v + 1);
       }
     })();
+  };
+
+  /**
+   * Starts the next part from the screen before it (the instruction, the rest): the saved volume, the controller call,
+   * then, still inside the key press or click (the moment the browser lets the audio context start), the unlock — only
+   * for a part with sound: a session without sound never creates an audio context (M4). A 3×3 card with sound is one
+   * too (F13).
+   */
+  const startPart = (go: (c: SessionDriver) => void | Promise<void>): void => {
+    audio.setVolume(stressVolume.current / 100);
+    run((c) => {
+      const started = go(c);
+      const next = c.step;
+      const sound = next.kind === 'reaction_block' ? next.layers.audio : next.kind === 'memory_block' ? next.audio : null;
+      if (sound !== null) void audio.unlock();
+      return started;
+    });
   };
 
   /** What the view of `s` reported last; nothing yet: none of it done. */
@@ -347,20 +363,24 @@ function SessionFlow({
     case 'instruction':
       return (
         <Instruction
-          title={moduleTitles[step.module]}
-          text={step.text}
-          keysHint={step.keysHint}
+          view={step.view}
           onStart={() => {
-            audio.setVolume(stressVolume.current / 100);
-            run((c) => {
+            startPart((c) => {
               c.ackInstruction();
-              // Still inside the key press or click, the moment the browser lets the audio context start. Only a
-              // block with sound needs it: a session without sound never creates an audio context (M4). A 3×3 card
-              // with sound is one too (F13).
-              const next = c.step;
-              const sound = next.kind === 'reaction_block' ? next.layers.audio : next.kind === 'memory_block' ? next.audio : null;
-              if (sound !== null) void audio.unlock();
             });
+          }}
+        />
+      );
+    case 'rest':
+      return (
+        <Rest
+          exercise={step.module}
+          part={step.part}
+          of={step.of}
+          line={step.line}
+          busy={busy}
+          onContinue={() => {
+            startPart((c) => c.continueAfterRest());
           }}
         />
       );
@@ -536,7 +556,7 @@ function SessionFlow({
         <Done
           diagnostic={step.diagnostic}
           seriesTotal={step.seriesTotal}
-          summaries={summaries}
+          summaries={phase.c.summaries}
           indexDeferred={step.indexDeferred}
           comparison={step.comparison}
           layout={step.layout}

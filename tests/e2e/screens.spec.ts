@@ -1,6 +1,6 @@
 import type { JSHandle, Page } from '@playwright/test';
 import type { BlockRow } from '../../src/data/rows';
-import type { ModuleId } from '../../src/engine/types';
+import type { ExerciseId, ModuleId } from '../../src/engine/types';
 import {
   cancelPendingPresses,
   chooseExportFile,
@@ -56,15 +56,16 @@ async function shootStimulus(page: Page, module: string, name: string): Promise<
 }
 
 /**
- * Starts blocks from their instructions until the instruction of `title` is on screen (and, with `text`,
- * its instruction contains `text`: memory blocks share the title and differ by mode).
+ * Starts blocks from their instructions until the instruction of `exercise` is on screen, by its `data-exercise` (U-R6:
+ * the titles change with task U4b2), and, with `text`, the instruction contains `text` (memory parts share the exercise
+ * and differ by mode).
  */
-async function untilInstruction(page: Page, title: string, text?: string, onScreen?: (kind: Screen) => Promise<void>): Promise<void> {
+async function untilInstruction(page: Page, exercise: ExerciseId, text?: string, onScreen?: (kind: Screen) => Promise<void>): Promise<void> {
   for (;;) {
     await playSession(page, { stopAt: 'instruction', ...(onScreen === undefined ? {} : { onScreen }) });
     const instruction = page.locator('[data-screen="instruction"]');
-    const heading = await instruction.locator('h2').innerText();
-    if (heading === title && (text === undefined || (await instruction.innerText()).includes(text))) return;
+    const shown = await instruction.getAttribute('data-exercise');
+    if (shown === exercise && (text === undefined || (await instruction.innerText()).includes(text))) return;
     await primary(page);
     await expect(instruction).toHaveCount(0);
   }
@@ -318,7 +319,8 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
   await goTo(page, 'home');
 
   await startDiagnostic(page);
-  await untilInstruction(page, 'ПЗМР');
+  await untilInstruction(page, 'pzmr');
+  // The rule screen as task U4a2 marks it up (its look comes with task U5a), in both windows of §9.7.
   await shot(page, 'instruction');
   await page.setViewportSize({ width: 1280, height: 720 });
   await shot(page, 'instruction-720');
@@ -352,7 +354,7 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
     },
   });
   expect(summaryShot).toBe(true);
-  await untilInstruction(page, 'Реакция на движущийся объект');
+  await untilInstruction(page, 'rdo');
   await begin(page);
   await shootStimulus(page, 'rdo', 'reaction-rdo');
 
@@ -367,20 +369,20 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
   // Струп L 8 (3 colours, key legend; 1099 ms), Переключение правил L 5 (cue 475 ms ahead; 1369 ms).
   // Presses at 350 ms keep a 106 ms margin to the 456 ms window under a loaded runner; shootNoisy retries a
   // trial whose stimulus went before the shot was done.
-  await untilInstruction(page, 'Помехоустойчивость');
+  await untilInstruction(page, 'pomeh');
   await setPressDelay(page, 350);
   await begin(page);
   await shootNoisy(page, 'reaction-pomeh-noisy');
   await setPressDelay(page, 280);
 
-  await untilInstruction(page, 'Струп');
+  await untilInstruction(page, 'stroop');
   await setPressDelay(page, 800);
   await begin(page);
   await shootStimulus(page, 'stroop', 'reaction-stroop');
   await expect(page.locator('.reaction-legend')).toBeVisible();
   await setPressDelay(page, 280);
 
-  await untilInstruction(page, 'Переключение правил');
+  await untilInstruction(page, 'taskswitch');
   await setPressDelay(page, 800);
   await begin(page);
   await shootCue(page, 'reaction-taskswitch-cue');
@@ -388,7 +390,7 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
   await setPressDelay(page, 280);
 
   // The span protocol: digits only.
-  await untilInstruction(page, 'Память');
+  await untilInstruction(page, 'memory');
   await begin(page);
   await shootMemoryTrial(page, { fixation: 'memory-fixation', row: 'memory-digit' });
   await answerMemoryTrial(page, 'memory-answer-digits');
@@ -448,6 +450,8 @@ test('screens: a training session with pause, wellbeing and done; schulte', asyn
   await playSession(page, { stopAt: 'instruction' });
   await pauseWithEscape(page);
   await shot(page, 'pause');
+  // Esc outside a part: nothing stopped, so the main action goes on (U-R6).
+  await expect(page.locator('[data-screen="pause"] [data-action="primary"]')).toHaveText('Продолжить');
   await primary(page);
 
   // The first summary of the day is ПЗМР's, the longest one: six metric lines and the «Оценка» of a first block
@@ -484,7 +488,7 @@ test('screens: a training session with pause, wellbeing and done; schulte', asyn
   };
   // The first days' plan has no Шульте (W2-R11): the table is opened from free training.
   await startExercise(page, 'schulte');
-  await untilInstruction(page, 'Таблицы Шульте');
+  await untilInstruction(page, 'schulte');
   await begin(page);
   await expect(page.locator('.table-grid')).toHaveAttribute('data-task', 'schulte');
   await shot(page, 'table-schulte');
@@ -677,10 +681,11 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await expect(plan.first()).toHaveText(/^Прогон в формате теста: СЗМР, \d+\sсигналов \(около 3\sмин\)$/);
   await shot(page, 'home-test-format-day');
 
-  // The run opens the session: its instruction, its block, its summary with the bests of the one earlier СЗМР run.
+  // The run opens the session: its instruction (the long series a badge, §8.4), its block, its summary with the bests of
+  // the one earlier СЗМР run.
   await primary(page);
   await playSession(page, { stopAt: 'instruction' });
-  await expect(page.locator('[data-screen="instruction"]')).toContainText('Прогон в формате теста:');
+  await expect(page.locator('[data-screen="instruction"]').getByRole('list', { name: 'Значки' })).toContainText(/^Длинная серия: /);
   await shot(page, 'instruction-test-format');
   await playSession(page, { stopAt: 'summary' });
   const summary = page.locator('[data-screen="summary"]');
@@ -698,7 +703,8 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await shot(page, 'summary-warmup');
   await endSession(page);
 
-  // Free ПЗМР at L 13: far distractors and the jittered circle; one false start («рано»), then hits on the floor.
+  // Free ПЗМР at L 13: far distractors and the jittered circle; one false start («рано»), then hits on the floor. At this
+  // scale it plays 3 parts (5 minutes × 0.3 at 15 signals, §6.4): the summary comes after the last one only.
   await startExercise(page, 'pzmr');
   await playSession(page, { stopAt: 'instruction' });
   await setPressDelay(page, 40);
@@ -708,12 +714,13 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await setPressDelay(page, 450);
   await shootStimulusRetry(page, 'pzmr', 'reaction-pzmr-jitter-noise');
   await setPressDelay(page, 280);
-  await playSession(page, { stopAt: 'summary' });
-  await expect(lines.getByRole('listitem').first()).toHaveText(/^Ошибки: фальстарты — [1-9]\. Штраф −\d+ из \d+, балл \d,\d\d\.$/);
-  await expect(lines).toContainText('твой минимум для этой нагрузки');
-  await shot(page, 'summary-errors-floor');
+  // Between the parts one screen: the rest, or the rule with «Часть 2 из 3» when the level left the band of the rule
+  // (the false starts may take it below band 3, whose rule names the distractors; §8.4).
+  const between = page.locator('[data-screen="rest"][data-part="2"][data-parts="3"], [data-screen="instruction"]:has(.instruction-part)');
+  await expect(between).toBeVisible({ timeout: 30_000 });
+  await expect(between).toContainText('Часть 2 из 3');
 
-  // The next block, stopped after 2 of its 5 signals: counted as 0, the level drops.
+  // The next part, stopped after 2 of its 5 signals: counted as 0, the level drops.
   const shown = await page.evaluate(() => window.__bot?.stimuli.length ?? 0);
   await primary(page);
   await playSession(page, { stopAt: 'reaction' });
@@ -809,8 +816,8 @@ const CELL_PROPS = ['font-family', 'font-size', 'min-height', 'border-radius', '
  */
 test('stimulus screens keep their computed styles', async ({ page }) => {
   test.setTimeout(300_000);
-  // Scale 0.3: a 90 s memory budget reaches the third block (digits → positions → card).
-  await openApp(page, '/?e2e=1&scale=0.3');
+  // Scale 0.625: 5 minutes × 0.625 of memory = 3 parts (§6.4), so the third part is the card (digits → positions → card).
+  await openApp(page, '/?e2e=1&scale=0.625');
   expect(await computedStyles(page, 'html', ['font-size', 'line-height'])).toMatchObject({ 'font-size': '16px', 'line-height': '24px' });
 
   // A reaction screen with its key legend: free «Струп».
@@ -899,7 +906,7 @@ test('stimulus screens keep their computed styles', async ({ page }) => {
     background: 'rgb(43, 43, 43)',
   });
   expect(await computedStyles(page, '.memory-response .muted', ['font-size', 'color'])).toMatchObject({ 'font-size': '16px', color: 'rgb(154, 154, 154)' });
-  await untilInstruction(page, 'Память', 'Клетки загораются');
+  await untilInstruction(page, 'memory', 'Клетки загораются');
   await begin(page);
   await expect(page.locator('.memory-cell').first()).toBeVisible({ timeout: 30_000 });
   const cell = await computedStyles(page, '.memory-cell', CELL_PROPS);
@@ -926,7 +933,7 @@ test('stimulus screens keep their computed styles', async ({ page }) => {
     'border-color': 'rgb(201, 60, 60)',
     background: 'rgb(201, 60, 60)',
   });
-  await untilInstruction(page, 'Память', 'На карточке');
+  await untilInstruction(page, 'memory', 'На карточке');
   await begin(page);
   await expect(page.locator('.memory-response[data-mode="card3x3"]')).toBeVisible({ timeout: 30_000 });
   expect(await computedStyles(page, '[data-screen="memory"]', ROOT_PROPS)).toEqual(root('rgb(43, 43, 43)'));
@@ -935,8 +942,9 @@ test('stimulus screens keep their computed styles', async ({ page }) => {
 });
 
 test('screens: the overload phase on Home; memory grid, card and grid answer', async ({ page }) => {
-  // Scale 0.3: a 90 s memory budget reaches the third block (digits → positions → card).
-  await openApp(page, '/?e2e=1&scale=0.3');
+  // Scale 0.625: 5 minutes × 0.625 = round(2.5) = 3 parts of 75 s (§6.4) reach the third block (digits → positions →
+  // card), at 6 rows a part (round(10 × 0.625)).
+  await openApp(page, '/?e2e=1&scale=0.625');
   await installLook(page);
   await goTo(page, 'settings');
   await page.getByLabel('Дата теста').fill(await pageDate(page, 20));
@@ -945,21 +953,66 @@ test('screens: the overload phase on Home; memory grid, card and grid answer', a
   await shot(page, 'home-phase-overload');
 
   await startExercise(page, 'memory');
-  await untilInstruction(page, 'Память', 'Клетки загораются');
+  await untilInstruction(page, 'memory', 'Клетки загораются');
+  await expect(page.locator('[data-screen="instruction"] .instruction-part')).toHaveText('Часть 2 из 3');
   await begin(page);
   await shootMemoryTrial(page, { row: 'memory-grid' });
   await answerMemoryTrial(page, 'memory-answer-grid');
 
-  // The lesson comes once, before the first 3×3 card (F13).
+  // The lesson comes once, right before the first 3×3 card's instruction (F13).
   let lessonShot = false;
-  await untilInstruction(page, 'Память', 'На карточке', async (kind) => {
+  const screens: Screen[] = [];
+  await untilInstruction(page, 'memory', 'На карточке', async (kind) => {
+    screens.push(kind);
     if (kind !== 'lesson') return;
     lessonShot = true;
+    await expect(page.getByRole('heading', { name: 'Как запоминать карточку 3×3.' })).toBeVisible();
     await shot(page, 'memory-lesson');
   });
   expect(lessonShot).toBe(true);
+  expect(screens.filter((k) => k === 'lesson')).toHaveLength(1);
+  expect(screens.at(-1)).toBe('instruction');
+  expect(screens.at(-2)).toBe('lesson');
+  await expect(page.locator('[data-screen="instruction"]')).toContainText('Стратегия: читай строки как трёхзначные числа.');
   await shot(page, 'instruction-memory-card');
   await begin(page);
   await shootMemoryTrial(page, { row: 'memory-card' });
+  await endSession(page);
+});
+
+test('screens: the rest between two parts, 1280×800 and 1280×720', async ({ page }) => {
+  // Scale 0.3: 5 minutes × 0.3 of «Реакция с выбором» at 20 signals = 2 parts (§6.4) with the same rule, so the rest
+  // comes between them (§7.8).
+  await openApp(page, '/?e2e=1&scale=0.3');
+  await startExercise(page, 'szmr');
+  await playSession(page, { stopAt: 'instruction' });
+  const instruction = page.locator('[data-screen="instruction"]');
+  await expect(instruction).toHaveAttribute('data-exercise', 'szmr');
+  await expect(instruction.locator('h2')).toContainText('2 части, около 5 минут');
+  await expect(instruction.locator('[data-action="primary"]')).toBeFocused();
+  // Enter on the focused main button starts the part.
+  await page.keyboard.press('Enter');
+  await playSession(page, { stopAt: 'rest' });
+  const rest = page.locator('[data-screen="rest"]');
+  // The number of parts the rule screen promised: data-parts (spec §12.5, E2).
+  await expect(rest).toHaveAttribute('data-exercise', 'szmr');
+  await expect(rest).toHaveAttribute('data-part', '2');
+  await expect(rest).toHaveAttribute('data-parts', '2');
+  await expect(rest.locator('h2')).toHaveText('Часть 2 из 2');
+  // The bot plays perfectly: no error of any kind (§7.8, row 6).
+  await expect(rest.locator('.rest-line')).toHaveText('Без ошибок.');
+  await expect(rest.locator('[data-action="primary"]')).toBeFocused();
+  await shot(page, 'rest');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await shot(page, 'rest-720');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Esc pauses on the rest, «Продолжить» brings it back.
+  await pauseWithEscape(page);
+  await expect(page.locator('[data-screen="pause"] [data-action="primary"]')).toHaveText('Продолжить');
+  await primary(page);
+  await screenIs(page, 'rest');
+  // The second part is the last: no rest after it, the summary.
+  const screens = await playSession(page, { stopAt: 'summary' });
+  expect(screens.filter((k) => k === 'rest')).toEqual(['rest']);
   await endSession(page);
 });

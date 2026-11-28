@@ -7,6 +7,7 @@ import { mean } from '../../../src/engine/stats';
 import { FLOOR_FACTOR } from '../../../src/engine/windowFloor';
 import { withFloor } from '../../../src/modules/reaction/common';
 import { pzmr } from '../../../src/modules/reaction/pzmr';
+import { MAX_PARTS, NOMINAL_PART_MS } from '../../../src/session/blocks';
 import { SessionController } from '../../../src/session/controller';
 import { playTimeline, type Respond } from '../../../src/testing/sessionPlayers';
 
@@ -119,22 +120,35 @@ export function responder(p: Player, seed: number): (L: number) => Respond {
 export interface SimCase {
   name: string;
   player: Player;
-  /** Clock advance per block. */
+  /** Clock advance per block: the dates of the blocks (the number of parts does not depend on it, §6.4). */
   blockMs: number;
-  /** Blocks that fit the segment budget at that pace. */
-  blocksPerSession: number;
   /** Plan of session `session`; `planSeed` differs per session. */
   plan: (planSeed: number, repo: MemoryRepository, todayIso: string) => Promise<SessionPlan>;
 }
 
-/** Free ПЗМР: 5 minutes, 8 blocks of 40 s. */
+/**
+ * The number of parts of a ПЗМР segment by the rule of §6.4, from the signals of its first part:
+ * clamp(round(budget / (NOMINAL_PART_MS.pzmr · signals / blockSize)), 1, MAX_PARTS).
+ */
+function partsRule(segment: Segment, signals: number): number {
+  const nominalMs = (NOMINAL_PART_MS.pzmr ?? NaN) * (signals / pzmr.blockSize);
+  return Math.min(MAX_PARTS, Math.max(1, Math.round(segment.budgetMs / nominalMs)));
+}
+
+/** The parts a segment played and the parts the rule of §6.4 gives it. */
+export interface SegmentParts {
+  played: number;
+  planned: number;
+}
+
+/** Free ПЗМР: 5 minutes, 9 parts of 15 signals (4 or fewer once a higher band plays 30 and more). */
 const free = (planSeed: number): Promise<SessionPlan> => Promise.resolve(planFree('pzmr', planSeed));
 
-/** A ПЗМР main slot: 5 minutes, 11 blocks of 28 s (in the taper PART_MINUTES.taper.main, 3 minutes: 7 blocks). */
+/** A ПЗМР main slot: 5 minutes, 9 parts of 15 signals (in the taper PART_MINUTES.taper.main, 3 minutes: 5 parts). */
 const pzmrSlot = (taper: boolean): Segment => ({ module: 'pzmr', budgetMs: (taper ? PART_MINUTES.taper.main : 5) * 60_000, purpose: 'reaction' });
 
 /**
- * A training session cut to the day's ПЗМР warm-up (2 minutes, 5 blocks of 28 s; 1 minute, 3 blocks in the taper)
+ * A training session cut to the day's ПЗМР warm-up (2 minutes, 3 parts of 15 signals; 1 minute, 2 parts in the taper)
  * and a ПЗМР main slot (F5: ПЗМР is in the main pool of the card, and only that slot moves L_saved). Planned as Home
  * does: the phase from the first session (firstSessionAt).
  */
@@ -147,10 +161,20 @@ export async function warmupAndSlot(planSeed: number, repo: MemoryRepository, to
   return { ...plan, segments: [warmup, pzmrSlot(phase.phase === 'taper')] };
 }
 
-/** Plays one session through the controller, `blockMs` of the clock per block; the number of blocks played. */
-export async function playSession(repo: MemoryRepository, plan: SessionPlan, startMs: number, blockMs: number, respond: (L: number) => Respond): Promise<number> {
+/**
+ * Plays one session through the controller, `blockMs` of the clock per block; for each segment the parts it played
+ * and the parts the rule of §6.4 gives it (a segment starts at an instruction without «Часть k из n»).
+ */
+export async function playSession(
+  repo: MemoryRepository,
+  plan: SessionPlan,
+  startMs: number,
+  blockMs: number,
+  respond: (L: number) => Respond,
+): Promise<SegmentParts[]> {
   let nowMs = startMs;
-  let blocks = 0;
+  const parts: SegmentParts[] = [];
+  let first = false;
   const ctl = await SessionController.start({
     repo,
     plan,
@@ -164,12 +188,25 @@ export async function playSession(repo: MemoryRepository, plan: SessionPlan, sta
     const step = ctl.step;
     switch (step.kind) {
       case 'instruction':
+        if (step.view.partLabel === null) {
+          parts.push({ played: 0, planned: NaN });
+          first = true;
+        }
         ctl.ackInstruction();
         break;
-      case 'reaction_block':
+      case 'reaction_block': {
+        const segment = parts.at(-1);
+        const planned = plan.segments[parts.length - 1];
+        if (segment === undefined || planned === undefined) throw new Error('a part before its segment');
+        if (first) segment.planned = partsRule(planned, step.specs.filter((t) => t.practice !== true).length);
+        first = false;
+        segment.played++;
         nowMs += blockMs;
-        blocks++;
         await ctl.submitReaction(playTimeline(step.specs, respond(step.L)));
+        break;
+      }
+      case 'rest':
+        await ctl.continueAfterRest();
         break;
       case 'summary':
         await ctl.continueAfterSummary();
@@ -184,27 +221,31 @@ export async function playSession(repo: MemoryRepository, plan: SessionPlan, sta
         throw new Error(`unexpected step ${step.kind}`);
     }
   }
-  return blocks;
+  return parts;
 }
 
-async function runMonths(c: SimCase, seed: number): Promise<{ savedHistory: number[]; blocks: number }> {
+/** The saved levels after the sessions; the sessions whose segments did not play their planned parts. */
+async function runMonths(c: SimCase, seed: number): Promise<{ savedHistory: number[]; offParts: string[] }> {
   const repo = new MemoryRepository();
   const respond = responder(c.player, seed);
   let day = 0;
-  let blocks = 0;
+  const offParts: string[] = [];
   for (let s = 0; s < SESSIONS; s++) {
     day += s === 0 ? 0 : gapBefore(s);
     const startMs = START + day * DAY_MS;
-    blocks += await playSession(repo, await c.plan(seed * 1000 + s, repo, new Date(startMs).toISOString()), startMs, c.blockMs, respond);
+    const plan = await c.plan(seed * 1000 + s, repo, new Date(startMs).toISOString());
+    const parts = await playSession(repo, plan, startMs, c.blockMs, respond);
+    const off = parts.length !== plan.segments.length || parts.some((p) => p.played !== p.planned);
+    if (off) offParts.push(`seed ${String(seed)}, session ${String(s + 1)}: ${JSON.stringify(parts)}`);
   }
-  return { savedHistory: (await repo.getModuleStates()).pzmr.savedHistory, blocks };
+  return { savedHistory: (await repo.getModuleStates()).pzmr.savedHistory, offParts };
 }
 
 /** The free ПЗМР cases (session-free.sim.test.ts). */
 export const FREE_CASES: SimCase[] = [
-  { name: 'free, logistic-limited', player: { ability: 10, medianRt: 300 }, blockMs: 40_000, blocksPerSession: 8, plan: free },
-  { name: 'free, mixed', player: { ability: 18, medianRt: 220 }, blockMs: 40_000, blocksPerSession: 8, plan: free },
-  { name: 'free, window-limited', player: { ability: 30, medianRt: 250 }, blockMs: 40_000, blocksPerSession: 8, plan: free },
+  { name: 'free, logistic-limited', player: { ability: 10, medianRt: 300 }, blockMs: 40_000, plan: free },
+  { name: 'free, mixed', player: { ability: 18, medianRt: 220 }, blockMs: 40_000, plan: free },
+  { name: 'free, window-limited', player: { ability: 30, medianRt: 250 }, blockMs: 40_000, plan: free },
 ];
 
 /** The training case: the day's warm-up and a ПЗМР reaction slot (session-warmup.sim.test.ts). */
@@ -213,7 +254,6 @@ export const WARMUP_CASES: SimCase[] = [
     name: 'training warm-up and ПЗМР reaction slot, mixed',
     player: { ability: 18, medianRt: 220 },
     blockMs: 28_000,
-    blocksPerSession: 16,
     plan: (planSeed, repo, todayIso) => warmupAndSlot(planSeed, repo, todayIso),
   },
 ];
@@ -228,8 +268,9 @@ export function describeMonths(cases: readonly SimCase[]): void {
         const offTarget: Array<{ seed: number; gap: number }> = [];
         const drifts: number[] = [];
         for (const seed of SEEDS) {
-          const { savedHistory, blocks } = await runMonths(c, seed);
-          expect(blocks).toBe(SESSIONS * c.blocksPerSession);
+          const { savedHistory, offParts } = await runMonths(c, seed);
+          // Every segment of every session plays the parts the rule of §6.4 promised.
+          expect(offParts).toEqual([]);
           expect(savedHistory).toHaveLength(SESSIONS);
           const gap = mean(savedHistory.slice(30, 60)) - target;
           if (Math.abs(gap) > 1) offTarget.push({ seed, gap });

@@ -22,7 +22,6 @@ import { scoreTableRun, type TableRun } from '../modules/tables/score';
 import { assessBlock, meanFamilyRating, type BlockAssessment } from './assessment';
 import { appendBlock, type BlockHistory } from './blockHistory';
 import {
-  blockInstruction,
   buildBlock,
   checkMemoryAnswers,
   diagnosticBlockSeed,
@@ -31,6 +30,7 @@ import {
   levelChanges,
   levelFloors,
   planBlock,
+  plannedParts,
   scoreReaction,
   scoreSeries,
   trainingBlockSeed,
@@ -57,6 +57,8 @@ import {
   type PastBlocks,
   type SegmentSetup,
 } from './pastBlocks';
+import { instructionView, type InstructionView } from './instructionView';
+import { restPart } from './resultModel';
 import { blockRow, errorLogRow, logicItemRows, sessionRow, trialRows, wellbeingRow } from './rowsBuild';
 import { SaveQueue, type SaveOutcome, type Write } from './saveQueue';
 import { TEST_FORMAT_NAMES, testFormatBest, testFormatLines, testFormatMetrics, type TestFormatMetrics } from './testFormat';
@@ -64,7 +66,6 @@ import {
   AUDIO_NOT_PLAYED,
   conditionLines,
   dayFormLine,
-  dayLayoutLine,
   DIAGNOSTIC_RESTART_NOTICE,
   floorLine,
   memoryLine,
@@ -85,6 +86,7 @@ import {
   type Step,
   type StepOf,
 } from './steps';
+import { restLine } from './wording/rest';
 
 export interface SessionStartOptions {
   repo: Repository;
@@ -148,9 +150,12 @@ interface SegmentRun {
    * boost (F6, T-R36). A module that comes back later in the session starts from its level here, without a drop.
    */
   startDrop: boolean;
-  /** Wall-clock ms of the first instruction ack; null before it. */
-  clockStart: number | null;
+  /** The parts the segment plays: plannedParts of its first block, fixed when it starts (§6.4). */
+  parts: number;
+  /** Parts stored (or given up on after a failed write); a part restarted before it counts takes no number (§6.4). */
   blocksDone: number;
+  /** The fatigue question ended the segment early (answerFatigue(true)). */
+  stopped: boolean;
   /**
    * A level-moving block of the segment is stored: the next one is not the first (F6). Overload and warm-up blocks do
    * not move the level, and a timing_unreliable one measured nothing (T-R35): none of them counts.
@@ -170,8 +175,12 @@ interface SegmentRun {
   attempt: number;
   /** Diagnostics: the current block was already replayed once for timingUnreliable (I1). */
   unreliableReplayed: boolean;
-  /** Text and key hint of the last instruction shown in the segment. */
-  lastInstruction: string | null;
+  /** The rule and keys (ruleOf) of the last instruction shown in the segment: the next part gets one when they change. */
+  lastRule: string | null;
+  /** The rest line (restLine) of the part just finished. */
+  lastLine: string | null;
+  /** The summary of the part just stored; null for a part counted as 0 after Esc. */
+  lastView: BlockSummaryView | null;
   /** Restarts since the segment's last stored block: the next stored block keeps them (summaryJson.restarts, F11). */
   restarts: RestartEntry[];
   /** Diagnostics: the current task was restarted by Esc; another Esc is refused (F11). */
@@ -192,6 +201,17 @@ interface HistoryRead {
 
 /** RTs as summaryJson.cleanHitRts keeps them: 0.1 ms (Справочник F3). */
 const tenthMs = (x: number): number => Math.round(10 * x) / 10;
+
+const MS_PER_MINUTE = 60_000;
+
+/**
+ * The rule and keys of an instruction (§8.4: `rule + '\n' + keys`): a later part of the segment gets its instruction
+ * when this changes. The badges and «Часть k из n» are no change of rules.
+ */
+function ruleOf(view: InstructionView): string {
+  const keys = view.keys.map((k) => (k.meaning === null ? k.key : `${k.key} — ${k.meaning}`)).join(', ');
+  return `${view.rule}\n${keys}${view.keysNote ?? ''}`;
+}
 
 /** A finished block of this session, for calibration, the g = 2 rule and fatigue. */
 interface SessionBlock {
@@ -279,8 +299,9 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
 }
 
 /**
- * Runs one session plan step by step (instruction → blocks → summary → … → wellbeing → done) and stores
- * every block as soon as it ends. The UI renders `step` and calls back; it never touches levels or the repository.
+ * Runs one session plan step by step (instruction → part → rest or instruction → … → summary → … → wellbeing → done)
+ * and stores every block as soon as it ends. The UI renders `step` and calls back; it never touches levels or the
+ * repository.
  *
  * - Levels: a segment starts at startLevel(L_saved, days since last training) (diagnostics: fixedL) and moves
  *   by nextLevel after every block; its first stored level-moving block gets g = 2 at s ≥ 0.9 (F6). Diagnostics
@@ -306,11 +327,16 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  *   everything in memory until `retrySave` succeeds or `abandonPending` gives up on it.
  * - Assessment (the «Оценка» of a block summary) and «Форма дня»: training and free sessions read the whole block
  *   history once at start (О11) and append each block once it is stored, so a dropped block never enters it.
- * - Training and free segments start a new block only while the budget (from the first instruction ack) is
- *   not used up; a training or free segment without a budget (budgetMs 0) and diagnostic segments play a fixed number
- *   of blocks (`runs`, default 1).
- * - An instruction comes before the first block of a segment, before every Gorbov run, and again whenever
- *   its text or keys change (СЗМР / Go/No-Go / Шульте rules move with the level).
+ * - A segment plays a number of parts fixed when it starts (plannedParts, §6.4), however long they take: from its
+ *   budget, or its `runs` (default 1) without one (the table of the card, free number series, every diagnostic
+ *   segment). A part restarted before it counts takes no number; one counted as 0 after Esc does. Only the fatigue
+ *   question ends a segment earlier.
+ * - An instruction (instructionView) comes before the first part of a segment, and before a later part when its rule
+ *   or keys change (ruleOf; the tasks of the table, the modes of memory, the rules of СЗМР / Go/No-Go / Шульте that move
+ *   with the level). Between the parts of a training or free segment there is one screen: the fatigue question when it
+ *   is due, else that instruction with «Часть k из n», else `rest`. The summary comes after the last part of a segment
+ *   (until task U4b1); a diagnostic keeps it after every block and plays its next block straight on, or after its
+ *   instruction.
  */
 export class SessionController {
   readonly sessionId = uuidv4();
@@ -331,10 +357,15 @@ export class SessionController {
   /** Replaced before start() resolves. */
   private current: Step = { kind: 'wellbeing' };
   private seg: SegmentRun | null = null;
-  /** The block the instruction on screen introduces, and that instruction without the day line. */
-  private next: { plan: BlockPlan; instruction: string } | null = null;
-  /** The day line (dayLayoutLine) still opens the next instruction of a block on the layout of the day (F9). */
-  private dayLineDue: boolean;
+  /** The part the instruction or the rest on screen comes before, and its rule and keys (ruleOf). */
+  private next: { plan: BlockPlan; rule: string } | null = null;
+  /**
+   * The badge «Сегодня кнопки: …» (§8.4) still marks the next instruction of a reaction block on the layout of the day,
+   * when that is not the user's own (F9): the first one of the session.
+   */
+  private dayKeysDue: boolean;
+  /** The summaries of the parts stored in this session, in order (`summaries`). */
+  private readonly views: BlockSummaryView[] = [];
   /** The strategy lesson (F13) was shown in this session: never again, even if its card block was not stored. */
   private lessonShown = false;
   /** The instruction the lesson on screen comes before. */
@@ -390,7 +421,7 @@ export class SessionController {
     this.repo = o.repo;
     this.plan = o.plan;
     this.layout = o.layout;
-    this.dayLineDue = o.plan.layout !== undefined && o.plan.layout !== o.layout;
+    this.dayKeysDue = o.plan.layout !== undefined && o.plan.layout !== o.layout;
     this.now = o.now;
     this.scale = scale;
     this.queue = new SaveQueue(o.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))));
@@ -523,6 +554,14 @@ export class SessionController {
     return [...this.discardLog];
   }
 
+  /**
+   * The summary of every part stored in this session, in order, a part counted as 0 after Esc left out: «Сессия
+   * завершена» counts them by module (until task U4b1), though the summary step comes only after a segment's last part.
+   */
+  get summaries(): readonly BlockSummaryView[] {
+    return [...this.views];
+  }
+
   /** Escape may stop the block on screen: always in training and free sessions; in a diagnostic until the task's restart is used (F11). */
   get escAllowed(): boolean {
     return this.counted || this.seg === null || !this.seg.escUsed;
@@ -532,9 +571,18 @@ export class SessionController {
     this.take('instruction');
     const seg = this.segment();
     if (this.next === null) throw new Error('SessionController: instruction without a block');
-    seg.clockStart ??= this.now().getTime();
-    seg.lastInstruction = this.next.instruction;
+    seg.lastRule = this.next.rule;
     this.startBlock(this.next.plan);
+  }
+
+  /** Leaves the rest between two parts (§7.8) for the next part. */
+  async continueAfterRest(): Promise<void> {
+    this.take('rest');
+    await this.exclusive(() => {
+      if (this.next === null) throw new Error('SessionController: a rest without a part after it');
+      this.startBlock(this.next.plan);
+      return Promise.resolve();
+    });
   }
 
   async submitReaction(tl: BlockTimeline): Promise<void> {
@@ -763,17 +811,23 @@ export class SessionController {
     await this.exclusive(() => this.advance());
   }
 
-  /** stop: skip the rest of the segment; otherwise keep going (while the budget lasts) with later blocks `fatigued`. */
+  /**
+   * stop: the segment ends here, before its planned parts (§6.4), with the summary of its last part; otherwise the next
+   * part follows (its instruction when the rule changed: the question replaces the rest, not the rule) and the later
+   * parts are `fatigued`.
+   */
   async answerFatigue(stop: boolean): Promise<void> {
     const step = this.take('fatigue_prompt');
     await this.exclusive(async () => {
       const seg = this.segment();
-      if (!stop) this.fatigueContinued.add(step.module);
-      if (stop || !this.anotherBlock(seg)) {
-        await this.enterSegment(seg.index + 1);
+      if (!stop) {
+        this.fatigueContinued.add(step.module);
+        this.presentNext('start');
         return;
       }
-      this.presentNext();
+      seg.stopped = true;
+      if (seg.lastView === null) await this.enterSegment(seg.index + 1);
+      else this.current = { kind: 'summary', view: seg.lastView };
     });
   }
 
@@ -894,19 +948,22 @@ export class SessionController {
       segment,
       L,
       startDrop,
-      clockStart: null,
+      parts: plannedParts(segment, planBlock(segment, L, 0, this.planContext({ index, segment })), this.scale),
       blocksDone: 0,
+      stopped: false,
       levelBlockStored: false,
       readaptPending: true,
       setupBefore: this.counted && this.past !== null && isReactionModule(segment.module) ? lastSetup(this.past, segment.module) : null,
       attempt: 0,
       unreliableReplayed: false,
-      lastInstruction: null,
+      lastRule: null,
+      lastLine: null,
+      lastView: null,
       restarts: [],
       escUsed: false,
       tableSeed: null,
     };
-    this.presentNext();
+    this.presentNext('start');
   }
 
   /** The level the segment starts at, and whether it is the start drop of startLevel (T-R36). */
@@ -932,7 +989,10 @@ export class SessionController {
     return { L: startLevel(st.lSaved, daysBetween(st.lastTrainedAt ?? today, today)), startDrop: true };
   }
 
-  /** After a block: the next block (fatigue prompt first, if due) or the next segment. */
+  /**
+   * After a part (or its summary): the next segment after the last part; else the screen between parts — the fatigue
+   * question when it is due, then presentNext (a diagnostic goes straight on: its summary was the screen between).
+   */
   private async advance(): Promise<void> {
     const seg = this.segment();
     if (!this.anotherBlock(seg)) {
@@ -945,7 +1005,7 @@ export class SessionController {
       this.current = { kind: 'fatigue_prompt', module };
       return;
     }
-    this.presentNext();
+    this.presentNext(this.counted ? 'rest' : 'start');
   }
 
   /**
@@ -955,7 +1015,7 @@ export class SessionController {
    * planBlock keeps it to the blocks with marks.
    * The РДО speed cycle goes on from the same history (T-R61); without it a segment plays its own order.
    */
-  private planContext(seg: SegmentRun): PlanContext {
+  private planContext(seg: Pick<SegmentRun, 'index' | 'segment'>): PlanContext {
     const floored = this.counted && seg.segment.purpose !== 'test_format';
     return {
       layout: this.blockLayout(seg.segment),
@@ -980,25 +1040,33 @@ export class SessionController {
   }
 
   /**
-   * Instruction first if the segment just started, for every Gorbov run, or when the rules changed. The first one of a
-   * reaction block on the layout of the day, when that is not the user's own, opens with dayLayoutLine (F9); tables,
-   * memory and number series do not use the layout (T-R65). The day line is no change of rules. Before the first 3×3 card ever the strategy lesson comes, then the card's instruction (F13).
+   * The next part: its instruction when the segment starts or its rule or keys changed (ruleOf, §8.4), «Часть k из n»
+   * on it between parts; otherwise, between two parts of a training or free segment (`rest`), the rest step, or the
+   * part itself (`start`: after the fatigue question, in a diagnostic). The first instruction of a reaction block on the
+   * layout of the day, when that is not the user's own, has the badge «Сегодня кнопки: …» (F9); tables, memory and
+   * number series do not use the layout (T-R65). The badge is no change of rules. Before the first 3×3 card ever the
+   * strategy lesson comes, then the card's instruction (F13).
    */
-  private presentNext(): void {
+  private presentNext(between: 'rest' | 'start'): void {
     const seg = this.segment();
     const layout = this.blockLayout(seg.segment);
     const plan = planBlock(seg.segment, seg.L, seg.blocksDone, this.planContext(seg));
-    const { text, keysHint } = blockInstruction(plan, layout);
-    const instruction = text + '\n' + keysHint;
+    const { segment, blocksDone, parts } = seg;
+    const dayLayout = this.dayKeysDue && plan.kind === 'reaction' && layout !== this.layout ? layout : null;
+    const view = instructionView(plan, layout, {
+      dayLayout,
+      part: blocksDone === 0 ? null : { k: blocksDone + 1, n: parts },
+      parts,
+      // The minutes of the plan, without the e2e scale (§6.4); a long series is one part whatever its budget (F4).
+      minutes: segment.budgetMs > 0 && segment.purpose !== 'test_format' ? segment.budgetMs / MS_PER_MINUTE : null,
+      warmup: segment.purpose === 'warmup',
+    });
+    const rule = ruleOf(view);
+    this.next = { plan, rule };
     const lesson = this.lessonDue(plan);
-    if (lesson || seg.segment.module === 'gorbov' || instruction !== seg.lastInstruction) {
-      this.next = { plan, instruction };
-      let shown = text;
-      if (this.dayLineDue && plan.kind === 'reaction' && layout !== this.layout) {
-        shown = `${dayLayoutLine(layout, this.layout)} ${text}`;
-        this.dayLineDue = false;
-      }
-      const step: StepOf<'instruction'> = { kind: 'instruction', module: seg.segment.module, text: shown, keysHint };
+    if (lesson || rule !== seg.lastRule) {
+      if (dayLayout !== null) this.dayKeysDue = false;
+      const step: StepOf<'instruction'> = { kind: 'instruction', view };
       if (lesson) {
         this.lessonShown = true;
         this.afterLesson = step;
@@ -1006,6 +1074,8 @@ export class SessionController {
       } else {
         this.current = step;
       }
+    } else if (between === 'rest') {
+      this.current = { kind: 'rest', module: segment.module, part: blocksDone + 1, of: parts, line: seg.lastLine };
     } else {
       this.startBlock(plan);
     }
@@ -1020,18 +1090,9 @@ export class SessionController {
     return this.past !== null && !hasPlayedMode(this.past, 'card3x3');
   }
 
-  /**
-   * Training/free: a block may start while the budget lasts; a segment without a budget (budgetMs 0: the table of the
-   * card, free number series, §6.3) plays a fixed number of blocks (runs, default 1), however long they take.
-   * Diagnostics: a fixed number of blocks (runs, default 1); a test-format run is one block (F4).
-   */
+  /** Another part follows until the segment's planned parts are played (§6.4), unless the fatigue question stopped it. */
   private anotherBlock(seg: SegmentRun): boolean {
-    const { segment } = seg;
-    if (!this.counted) return seg.blocksDone < (segment.runs ?? 1);
-    if (segment.purpose === 'test_format') return seg.blocksDone < 1;
-    if (segment.budgetMs === 0) return seg.blocksDone < (segment.runs ?? 1);
-    const nowMs = this.now().getTime();
-    return nowMs - (seg.clockStart ?? nowMs) < segment.budgetMs * this.scale;
+    return !seg.stopped && seg.blocksDone < seg.parts;
   }
 
   private async finish(): Promise<void> {
@@ -1117,7 +1178,8 @@ export class SessionController {
   /**
    * Level step, flags, rows and summary of a finished block, then its writes; returns lAfter. The block's in-memory
    * effects (level, session history, fatigue, `onCommit`) apply right after addBlock succeeds. Then the summary step
-   * comes, or for a block counted as 0 after Esc (`discardedAt`, F11) the next block.
+   * comes after the last part of a segment and after every diagnostic block; otherwise, and for a block counted as 0
+   * after Esc (`discardedAt`, F11), the screen between parts (advance).
    */
   private async completeBlock(b: FinishedBlock): Promise<number> {
     const seg = this.segment();
@@ -1174,6 +1236,8 @@ export class SessionController {
     const { trials, items } = b.rows(id);
     // A block counted as 0 after Esc has no summary step: the pause says what happened (F11).
     const view = discarded ? null : this.summaryView(b, row, lAfter, lines, warmup || testFormat, warmup);
+    // What the rest before the next part says about this one (§7.8).
+    seg.lastLine = restLine(restPart(row));
 
     let committed = false;
     let addTried = false;
@@ -1193,6 +1257,8 @@ export class SessionController {
           // Once only: a throw after record() must not count the block twice when the queue runs this write again.
           if (committed) return Promise.resolve();
           committed = true;
+          seg.lastView = view;
+          if (view !== null) this.views.push(view);
           try {
             this.record({ module: b.module, score: b.score, flags, hitRts: b.hitRts }, lAfter);
             if (this.history !== null) appendBlock(this.history, row, this.plan.kind);
@@ -1222,8 +1288,8 @@ export class SessionController {
         what: `${b.module} block`,
         stage: () => (committed ? 'block_cache' : 'block'),
         onSaved: async () => {
-          if (view === null) await this.advance();
-          else this.current = { kind: 'summary', view };
+          if (view !== null && (!this.counted || !this.anotherBlock(seg))) this.current = { kind: 'summary', view };
+          else await this.advance();
         },
         onAbandon: () => {
           if (!committed) {

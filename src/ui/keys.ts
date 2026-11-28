@@ -31,3 +31,11 @@ export function useKeyDown(handler: (e: KeyboardEvent) => void, enabled = true):
 
 /** Enter (main or numpad). */
 export const isEnter = (e: KeyboardEvent): boolean => e.key === 'Enter';
+
+/**
+ * onKeyDown of a focused main button: a held Enter repeats its keydown, which would press the button of the next
+ * screen too; a repeat does nothing, as on the window (useKeyDown).
+ */
+export function ignoreRepeat(e: { repeat: boolean; preventDefault: () => void }): void {
+  if (e.repeat) e.preventDefault();
+}

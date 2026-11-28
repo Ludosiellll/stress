@@ -56,7 +56,10 @@ import {
   levelFloors,
   isOverloadBlock,
   levelChanges,
+  MAX_PARTS,
+  NOMINAL_PART_MS,
   planBlock,
+  plannedParts,
   scaledCount,
   scaledPractice,
   scoreReaction,
@@ -1636,5 +1639,90 @@ describe('diagnosticResults', () => {
     // One clean hit has no spread: SD and IQR stay null, the counts are kept.
     const one = diagnosticResults([{ module: 'pzmr', summary: summary({ counts: { ...counts, false_start: 2 } }), hitRts: [300], conditions: {} }]);
     expect(one).toMatchObject({ pzmrSdRt: null, pzmrIqrRt: null, pzmrFalseStarts: 2 });
+  });
+});
+
+describe('plannedParts: the number of parts, fixed when the segment starts (§6.4)', () => {
+  const ctx = (scale: number): PlanContext => ({ layout: 'keyboard', scale, diagnostic: false, ...PLAIN });
+  const seg = (module: ModuleId, minutes: number, over: Partial<Segment> = {}): Segment => ({ module, budgetMs: minutes * 60_000, purpose: 'free', ...over });
+  /** The parts of `segment` from its first block at level L under `scale`. */
+  const parts = (segment: Segment, L: number, scale = 1): number => plannedParts(segment, planBlock(segment, L, 0, ctx(scale)), scale);
+
+  it('the formula, with the nominal parts and the limit of spec §6.4 verbatim', () => {
+    expect(NOMINAL_PART_MS).toEqual({
+      pzmr: 35_000,
+      szmr: 45_000,
+      gonogo: 45_000,
+      rdo: 40_000,
+      pomeh: 45_000,
+      stroop: 45_000,
+      taskswitch: 50_000,
+      schulte: 40_000,
+      memory: 75_000,
+    });
+    expect(MAX_PARTS).toBe(12);
+    // A reaction exercise: clamp(round(budgetMs · scale / (NOMINAL_PART_MS · trials / blockSize)), 1, 12).
+    for (const module of REACTION_MODULE_IDS) {
+      for (const L of [0, 24, 40]) {
+        const segment = seg(module, 5);
+        const first = planBlock(segment, L, 0, ctx(1));
+        if (first.kind !== 'reaction') throw new Error('a reaction plan');
+        const mod = reactionModules[module];
+        const sizeFactor = mod.trials(first.params) / mod.blockSize;
+        const expected = Math.min(12, Math.max(1, Math.round(300_000 / ((NOMINAL_PART_MS[module] ?? NaN) * sizeFactor))));
+        expect(plannedParts(segment, first, 1), `${module} at ${String(L)}`).toBe(expected);
+      }
+    }
+  });
+
+  it('5 minutes of «Реакция с выбором» at 20 signals: 7 parts; at the e2e scale 0.3: 2; at 0.02: 1', () => {
+    const szmr5 = seg('szmr', 5);
+    const first = planBlock(szmr5, 0, 0, ctx(1));
+    expect(first.kind === 'reaction' && szmr.trials(first.params as SzmrParams)).toBe(20);
+    expect(parts(szmr5, 0)).toBe(7);
+    expect(parts(szmr5, 0, 0.3)).toBe(2);
+    expect(parts(szmr5, 0, 0.02)).toBe(1);
+  });
+
+  it('a 2-minute warm-up of «Простая реакция» at 15 signals: 3 parts', () => {
+    const warmup = seg('pzmr', 2, { purpose: 'warmup' });
+    const first = planBlock(warmup, 0, 0, ctx(1));
+    expect(first.kind === 'reaction' && first.size).toBe(15);
+    expect(parts(warmup, 0)).toBe(3);
+  });
+
+  it('the signals count without the e2e scale: mod.trials(first.params), not first.size', () => {
+    const szmr5 = seg('szmr', 5);
+    const scaled = planBlock(szmr5, 0, 0, ctx(0.3));
+    // The e2e scale shrinks the block to 6 signals; with them the formula would give round(90 000 / 13 500) = 7.
+    expect(scaled.kind === 'reaction' && scaled.size).toBe(6);
+    expect(plannedParts(szmr5, scaled, 0.3)).toBe(2);
+    // A longer block of a higher band means fewer parts: «Простая реакция» from band 6 plays 30 signals a part.
+    expect(parts(seg('pzmr', 5), 0)).toBe(9);
+    expect(parts(seg('pzmr', 5), 24)).toBe(4);
+  });
+
+  it('the tables and memory: sizeFactor 1; never more than MAX_PARTS, never fewer than 1', () => {
+    expect(parts(seg('schulte', 3), 0)).toBe(5);
+    expect(parts(seg('memory', 3), 0)).toBe(2);
+    expect(parts(seg('schulte', 30), 0)).toBe(MAX_PARTS);
+    expect(parts(seg('memory', 0.1), 0)).toBe(1);
+  });
+
+  it('a segment without a budget plays its runs (1 without); a long series is one part', () => {
+    expect(parts({ module: 'gorbov', budgetMs: 0, purpose: 'attention', runs: 3 }, 0)).toBe(3);
+    expect(parts({ module: 'numseries', budgetMs: 0, purpose: 'free', runs: 1 }, 0)).toBe(1);
+    expect(parts({ module: 'schulte', budgetMs: 0, purpose: 'attention' }, 0)).toBe(1);
+    expect(parts(runSegment('szmr'), 0)).toBe(1);
+    // The diagnostic plays its runs as in 0.3.0, at its fixed level.
+    const diagnostic = { ...ctx(1), diagnostic: true };
+    expect(planDiagnostic(1).segments.map((s) => plannedParts(s, planBlock(s, s.fixedL ?? 0, 0, diagnostic), 1))).toEqual(
+      planDiagnostic(1).segments.map((s) => s.runs ?? 1),
+    );
+  });
+
+  it('a segment with a budget needs a nominal part: RangeError for «Красно-чёрная таблица» and number series', () => {
+    expect(() => parts(seg('gorbov', 3), 0)).toThrow(RangeError);
+    expect(() => parts(seg('numseries', 3), 0)).toThrow(RangeError);
   });
 });

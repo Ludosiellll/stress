@@ -50,17 +50,18 @@ import { assessBlock } from './assessment';
 import { appendBlock } from './blockHistory';
 import { diagnosticBlockSeed, trainingBlockSeed } from './blocks';
 import { SessionController, type DiscardOutcome, type SessionStartOptions } from './controller';
-import { testFormatInstruction } from './testFormat';
+import type { InstructionView } from './instructionView';
+import { restPart } from './resultModel';
 import {
   AUDIO_NOT_PLAYED,
   MEMORY_SPAN_INSTRUCTION,
-  overloadBandPrefix,
   rdoSpeedNote,
   WARMUP_LEVEL_NOTE,
   type BlockSummaryView,
   type Step,
   type StepOf,
 } from './steps';
+import { restLine } from './wording/rest';
 
 // The real functions, observed: a test can make one call throw (A-R19).
 vi.mock('./assessment', async (importOriginal) => {
@@ -137,6 +138,9 @@ function expectStep<K extends Step['kind']>(c: SessionController, kind: K): Step
 function label(s: Step): string {
   switch (s.kind) {
     case 'instruction':
+      return `${s.kind}:${s.view.exercise}`;
+    case 'rest':
+      return `${s.kind}:${String(s.part)}/${String(s.of)}`;
     case 'reaction_block':
     case 'fatigue_prompt':
       return `${s.kind}:${s.module}`;
@@ -188,6 +192,9 @@ async function drive(h: Harness, o: DriveOptions = {}): Promise<string[]> {
       case 'summary':
         await h.c.continueAfterSummary();
         break;
+      case 'rest':
+        await h.c.continueAfterRest();
+        break;
       case 'fatigue_prompt':
         await h.c.answerFatigue(o.stopOnFatigue ?? true);
         break;
@@ -203,12 +210,40 @@ async function drive(h: Harness, o: DriveOptions = {}): Promise<string[]> {
   throw new Error('session did not finish');
 }
 
-/** Acks the instruction (if any) and plays one reaction block. */
-async function playReaction(h: Harness, respond: Respond = perfectPlayer, dropped?: (idx: number) => boolean): Promise<StepOf<'summary'>> {
+/** Past the screen before a part, its instruction or the rest, to the part. */
+async function toPart(h: Harness): Promise<void> {
   if (h.c.step.kind === 'instruction') h.c.ackInstruction();
+  else if (h.c.step.kind === 'rest') await h.c.continueAfterRest();
+}
+
+/**
+ * Past what follows a part as continueAfterSummary was in 0.3.0: the summary after a segment's last part, the rest
+ * between parts (§7.8). What comes then: the next part, its instruction when the rule changed, the next segment.
+ */
+async function afterPart(h: Harness): Promise<void> {
+  if (h.c.step.kind === 'summary') await h.c.continueAfterSummary();
+  else if (h.c.step.kind === 'rest') await h.c.continueAfterRest();
+}
+
+/** The summary of the part stored last (the summary step shows it only after a segment's last part). */
+function partView(h: Harness): BlockSummaryView {
+  const view = h.c.summaries.at(-1);
+  if (view === undefined) throw new Error(`no part stored yet; the step is ${h.c.step.kind}`);
+  return view;
+}
+
+/**
+ * Plays the next reaction part (after its instruction or the rest) and returns its summary: the step after the last
+ * part of the segment, the controller's `summaries` after any part.
+ */
+async function playReaction(h: Harness, respond: Respond = perfectPlayer, dropped?: (idx: number) => boolean): Promise<{ view: BlockSummaryView }> {
+  await toPart(h);
   const block = expectStep(h.c, 'reaction_block');
+  const stored = h.c.summaries.length;
   await h.c.submitReaction(playTimeline(block.specs, respond, dropped ? { dropped } : {}));
-  return expectStep(h.c, 'summary');
+  const view = h.c.summaries[stored];
+  if (view === undefined) throw new Error(`no summary of the part; the step is ${h.c.step.kind}`);
+  return { view };
 }
 
 function stateWith(module: ModuleId, over: Partial<ModuleState>): ModuleState {
@@ -272,19 +307,20 @@ describe('SessionController — flow', () => {
     const texts: string[] = [];
     const scores: number[] = [];
     for (let i = 0; i < 2; i++) {
-      texts.push(expectStep(h.c, 'instruction').text);
+      texts.push(expectStep(h.c, 'instruction').view.rule);
       h.c.ackInstruction();
       const block = expectStep(h.c, 'reaction_block');
       const goColors = new Set(block.specs.flatMap((t) => (t.expected.kind === 'press' && t.stimulus.kind === 'shape' ? [t.stimulus.color] : [])));
       expect([...goColors]).toEqual([i === 0 ? 'red' : 'green']);
       await h.c.submitReaction(playTimeline(block.specs, perfectPlayer));
-      scores.push(expectStep(h.c, 'summary').view.score);
+      scores.push(partView(h).score);
       h.clock.advance(1);
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
+    // The rule only: the load line of 0.3.0 is not on the screen any more (§8.4).
     expect(texts).toEqual([
-      'На красный круг нажимай Пробел. На зелёный круг не нажимай ничего. Нагрузка: no-go 20 %, интервал 0,5–2,5 с.',
-      'В этом задании наоборот: на зелёный круг нажимай Пробел, на красный круг — ничего. Нагрузка: no-go 20 %, интервал 0,5–2,5 с.',
+      'На красный круг нажимай Пробел. На зелёный круг не нажимай ничего.',
+      'В этом задании наоборот: на зелёный круг нажимай Пробел, на красный круг — ничего.',
     ]);
     expect(scores).toEqual([1, 1]);
     const swapped = (await h.repo.listBlocks()).map((b) => (JSON.parse(b.paramsJson) as { swapped: boolean }).swapped);
@@ -303,24 +339,30 @@ describe('SessionController — flow', () => {
     expect(view.changes).toContainEqual({ label: 'Нагрузка', from: 'no-go 15 %, интервал 0,3–1 с', to: 'no-go — зелёный квадрат, интервал 0,3–1 с' });
   });
 
-  it('walks a full training plan to done', async () => {
+  it('walks a full training plan to done: each exercise plays its parts, one screen between two parts, the summary after the last', async () => {
     const repo = new MemoryRepository();
     const plan = firstDayPlan(await repo.getModuleStates(), T0, 42);
     const h = await begin(plan, { repo });
     const seen = await drive(h, { blockMs: 150_000 });
-    const blocks = (step: string, n: number): string[] => Array.from({ length: n }, () => [step, 'summary']).flat();
-    // The first day (§6.3): the warm-up, two main exercises, memory as the short one; no number series.
+    /** Parts `from`…n of a reaction exercise, each after the rest, unless its number is in `ruled` (a changed rule). */
+    const parts = (step: string, n: number, ruled: readonly number[] = []): string[] =>
+      Array.from({ length: n }, (_, i) => (i === 0 ? [step] : [ruled.includes(i + 1) ? `instruction:${step.split(':')[1] ?? ''}` : `rest:${String(i + 1)}/${String(n)}`, step])).flat();
+    // The first day (§6.3): the warm-up (2 minutes, 3 parts), two main exercises (5 minutes, 7 parts each), memory as
+    // the short one (3 minutes, 2 parts); no number series.
     expect(seen).toEqual([
       'instruction:pzmr',
-      ...blocks('reaction_block:pzmr', 1),
+      ...parts('reaction_block:pzmr', 3),
+      'summary',
       'instruction:szmr',
-      ...blocks('reaction_block:szmr', 2),
+      // СЗМР gets a third colour at level 8 and a fourth key at 12: a changed rule instead of the rest (§8.4).
+      ...parts('reaction_block:szmr', 7, [5, 7]),
+      'summary',
       'instruction:gonogo',
-      ...blocks('reaction_block:gonogo', 2),
-      // Each memory block plays another mode, so each has its own instruction.
+      ...parts('reaction_block:gonogo', 7),
+      'summary',
+      // Each memory part plays another mode, so each has its own instruction.
       'instruction:memory',
       'memory_block',
-      'summary',
       'instruction:memory',
       'memory_block',
       'summary',
@@ -330,7 +372,10 @@ describe('SessionController — flow', () => {
     const [session] = await repo.listSessions();
     expect(session).toMatchObject({ id: h.c.sessionId, kind: 'training', phase: 'base', appVersion: '0.1.0-test', startedAt: new Date(T0).toISOString() });
     expect(session?.endedAt).toBe(h.clock.now().toISOString());
-    expect((await repo.listBlocks()).map((b) => b.module)).toEqual(['pzmr', 'szmr', 'szmr', 'gonogo', 'gonogo', 'memory', 'memory']);
+    const modules = (await repo.listBlocks()).map((b) => b.module);
+    expect(modules).toEqual([...Array<string>(3).fill('pzmr'), ...Array<string>(7).fill('szmr'), ...Array<string>(7).fill('gonogo'), 'memory', 'memory']);
+    // The summaries of every part, for «Сессия завершена» (until task U4b1).
+    expect(h.c.summaries.map((v) => v.module)).toEqual(modules);
     expect(expectStep(h.c, 'done')).toEqual({
       kind: 'done',
       sessionId: h.c.sessionId,
@@ -357,52 +402,137 @@ describe('SessionController — flow', () => {
   it('free session ends with done, no wellbeing', async () => {
     const h = await begin(planFree('rdo', 3));
     const seen = await drive(h, { blockMs: 100_000 });
-    // Each РДО block names its own speed, so each comes with its instruction (T-R61).
-    expect(seen).toEqual([
-      'instruction:rdo',
-      'reaction_block:rdo',
-      'summary',
-      'instruction:rdo',
-      'reaction_block:rdo',
-      'summary',
-      'instruction:rdo',
-      'reaction_block:rdo',
-      'summary',
-      'done',
-    ]);
+    // Each РДО part names its own speed, so each comes with its instruction instead of the rest (T-R61, §8.4).
+    expect(seen).toEqual([...Array.from({ length: 8 }, () => ['instruction:rdo', 'reaction_block:rdo']).flat(), 'summary', 'done']);
     expect((await h.repo.listSessions())[0]?.endedAt).not.toBeNull();
     expect(await h.repo.listWellbeing()).toEqual([]);
   });
 
-  it('segment clock starts at the first instruction ack and a running block always finishes', async () => {
-    const h = await begin({ kind: 'free', seed: 1, segments: [segment('pzmr', 2 * MIN)] });
-    h.clock.advance(10 * MIN); // time on the instruction screen does not count
+  it('a segment plays exactly its planned parts, however far the clock goes past its budget (§6.4)', async () => {
+    // 2 minutes of «Простая реакция» at 15 signals: round(120 000 / 35 000) = 3 parts.
+    const h = await begin({ kind: 'free', seed: 1, segments: [segment('pzmr', 2 * MIN), segment('rdo', 1)] });
+    expect(expectStep(h.c, 'instruction').view.partsLine).toBe('3 части, около 2 минут');
+    const rests: StepOf<'rest'>[] = [];
+    for (let part = 1; part <= 3; part++) {
+      if (part > 1) rests.push(expectStep(h.c, 'rest'));
+      await toPart(h);
+      // Long past the budget after the first part already: the promise holds.
+      h.clock.advance(10 * MIN);
+      await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
+    }
+    expect(rests.map((r) => [r.module, r.part, r.of])).toEqual([
+      ['pzmr', 2, 3],
+      ['pzmr', 3, 3],
+    ]);
+    // After the last part no rest: the summary, then the next exercise. A budget too short for a part still plays one.
+    expectStep(h.c, 'summary');
+    await h.c.continueAfterSummary();
+    expect(expectStep(h.c, 'instruction').view).toMatchObject({ exercise: 'rdo', partLabel: null, partsLine: '1 часть, около 1 минуты' });
+    expect((await h.repo.listBlocks()).map((b) => b.module)).toEqual(['pzmr', 'pzmr', 'pzmr']);
+  });
+
+  it('the parts are counted under the e2e scale from the budget × scale and the signals of the level (§6.4)', async () => {
+    // 5 minutes of «Реакция с выбором» at 20 signals: 2 parts at the scale 0.3, though a part plays only 6 signals.
+    const h = await begin(planFree('szmr', 2), { scale: 0.3 });
+    expect(expectStep(h.c, 'instruction').view.partsLine).toBe('2 части, около 5 минут');
     h.c.ackInstruction();
-    h.clock.advance(119_999);
+    expect(expectStep(h.c, 'reaction_block').specs).toHaveLength(6);
+    expect(await drive(h)).toEqual(['reaction_block:szmr', 'rest:2/2', 'reaction_block:szmr', 'summary', 'done']);
+    const tiny = await begin(planFree('szmr', 2), { scale: 0.02 });
+    expect(expectStep(tiny.c, 'instruction').view.partsLine).toBe('1 часть, около 5 минут');
+  });
+
+  it('the rest says one line about the part just finished (restLine of restPart, §7.8)', async () => {
+    const h = await begin(planFree('pzmr', 4));
+    await toPart(h);
+    // Two false starts (answers 50 ms after the onset): «Ошибок: 2. Точность важнее скорости.»
+    await h.c.submitReaction(
+      playTimeline(expectStep(h.c, 'reaction_block').specs, (spec, idx) => {
+        const r = perfectPlayer(spec, idx);
+        return r !== null && idx < 2 ? { ...r, rtMs: 50 } : r;
+      }),
+    );
+    const [first] = await h.repo.listBlocks();
+    if (first === undefined) throw new Error('a stored part');
+    expect(expectStep(h.c, 'rest')).toEqual({ kind: 'rest', module: 'pzmr', part: 2, of: 9, line: restLine(restPart(first)) });
+    expect(expectStep(h.c, 'rest').line).toBe('Ошибок: 2. Точность важнее скорости.');
+    await toPart(h);
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    await h.c.continueAfterSummary();
-    expectStep(h.c, 'reaction_block');
-    h.clock.advance(1); // now exactly at the budget: no new block
+    expect(expectStep(h.c, 'rest')).toMatchObject({ part: 3, line: 'Без ошибок.' });
+    // A part counted as 0 after Esc takes its number; its rest has no line.
+    await toPart(h);
+    await h.c.discardBlock('user', 0.5);
+    expect(expectStep(h.c, 'rest')).toMatchObject({ part: 4, of: 9, line: null });
+  });
+
+  it('a part started again before it counts takes no number; a part counted as failed takes one (§6.4)', async () => {
+    const h = await begin({ kind: 'free', seed: 7, segments: [segment('pzmr', 2 * MIN)] });
+    await toPart(h);
+    // Esc in the first 30 %, a focus loss, a drawing error: the same part again, no number taken.
+    for (const [reason, progress] of [['user', 0.3], ['focus_lost', 0.9], ['error', 0.6]] as const) {
+      expect(await h.c.discardBlock(reason, progress)).toEqual({ kind: 'restarted' });
+      expectStep(h.c, 'reaction_block');
+    }
+    // A part with nothing to score is played again without a write too (as a drawing error).
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    await h.c.continueAfterSummary();
-    expectStep(h.c, 'done');
+    expect(expectStep(h.c, 'rest')).toMatchObject({ part: 2, of: 3 });
+    // Esc after 30 %: the part is stored as failed and takes number 2.
+    await toPart(h);
+    expect(await h.c.discardBlock('user', 0.5)).toMatchObject({ kind: 'counted' });
+    expect(expectStep(h.c, 'rest')).toMatchObject({ part: 3, of: 3 });
+    await toPart(h);
+    await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
+    expectStep(h.c, 'summary');
+    const rows = await h.repo.listBlocks();
+    expect(rows.map((b) => b.flags.includes('discarded'))).toEqual([false, true, false]);
+    expect(h.c.discards.map((d) => d.reason)).toEqual(['user', 'focus_lost', 'error']);
+    // The part counted as 0 has no summary; the other two have.
+    expect(h.c.summaries).toHaveLength(2);
+  });
+
+  it('a diagnostic replay because of the timing takes no number either (I1)', async () => {
+    const h = await begin({ ...planDiagnostic(1), segments: [planDiagnostic(1).segments[4] as Segment] });
+    expect(expectStep(h.c, 'instruction').view).toMatchObject({ exercise: 'gorbov', partLabel: null, partsLine: '3 части' });
+    const dg = await begin({ ...planDiagnostic(1), segments: [planDiagnostic(1).segments[0] as Segment] });
+    dg.c.ackInstruction();
+    // Five of the 50 scored onsets dropped (the first 5 trials are practice).
+    await dg.c.submitReaction(playTimeline(expectStep(dg.c, 'reaction_block').specs, perfectPlayer, { dropped: (idx) => idx >= 5 && idx < 10 }));
+    expectStep(dg.c, 'notice');
+    dg.c.ackNotice();
+    await dg.c.submitReaction(playTimeline(expectStep(dg.c, 'reaction_block').specs, perfectPlayer));
+    // One part of one: the summary, then the end.
+    expectStep(dg.c, 'summary');
+    expect(await dg.repo.listBlocks()).toHaveLength(1);
   });
 
   it('a training or free segment without a budget plays its runs (1 without), however long they take (§6.3)', async () => {
-    // Free «Красно-чёрная таблица»: three parts on one table, as in the diagnostic, long past 5 minutes.
+    // Free «Красно-чёрная таблица»: three parts on one table, as in the diagnostic, long past 5 minutes. Three tasks,
+    // three rules, no rest between them (§8.4, §7.8).
     const free = await begin(planFree('gorbov', 4));
-    expect(await drive(free, { blockMs: 10 * MIN })).toEqual([
+    const views: InstructionView[] = [];
+    const seen = await drive(free, { blockMs: 10 * MIN });
+    expect(seen).toEqual([
       'instruction:gorbov',
       'table_block:gorbov:black_up',
-      'summary',
       'instruction:gorbov',
       'table_block:gorbov:red_down',
-      'summary',
       'instruction:gorbov',
       'table_block:gorbov:alternate',
       'summary',
       'done',
     ]);
+    const again = await begin(planFree('gorbov', 4));
+    for (let i = 0; i < 3; i++) {
+      views.push(expectStep(again.c, 'instruction').view);
+      again.c.ackInstruction();
+      await again.c.submitTable(perfectTableRun(expectStep(again.c, 'table_block')));
+    }
+    expect(views.map((v) => [v.partLabel, v.partsLine])).toEqual([
+      [null, '3 части'],
+      ['Часть 2 из 3', '3 части'],
+      ['Часть 3 из 3', '3 части'],
+    ]);
+    expect(new Set(views.map((v) => v.rule)).size).toBe(3);
     const tables = (await free.repo.listBlocks()).map((b) => JSON.parse(b.paramsJson) as { table: string; tableSeed: number });
     expect(tables.map((t) => [t.table, t.tableSeed])).toEqual(Array.from({ length: 3 }, () => ['series', trainingBlockSeed(4, 0, 0, 0)]));
     // The table as the short exercise of a training: its three parts, then the next segment; a segment without runs plays one.
@@ -415,60 +545,70 @@ describe('SessionController — flow', () => {
         { module: 'schulte', budgetMs: 0, purpose: 'attention' },
       ],
     });
-    const seen = await drive(training, { blockMs: 1 });
-    expect(seen.filter((s) => s.startsWith('table_block'))).toEqual([
+    const trained = await drive(training, { blockMs: 1 });
+    expect(trained.filter((s) => s.startsWith('table_block'))).toEqual([
       'table_block:gorbov:black_up',
       'table_block:gorbov:red_down',
       'table_block:gorbov:alternate',
       'table_block:schulte:schulte',
     ]);
-    expect(seen.slice(-2)).toEqual(['wellbeing', 'done']);
+    expect(trained.filter((s) => s.startsWith('rest'))).toEqual([]);
+    expect(trained.slice(-2)).toEqual(['wellbeing', 'done']);
     // Free number series: one block.
     const series = await drive(await begin(planFree('numseries', 1)), { blockMs: 1 });
     expect(series.filter((s) => s === 'numseries_block')).toHaveLength(1);
   });
 
-  it('instruction texts and key hints', async () => {
+  it('the instruction step carries its view: rule, keys, parts, badges (§8.4)', async () => {
     const t = await begin(firstDayPlan(await new MemoryRepository().getModuleStates(), T0, 1));
-    expect(expectStep(t.c, 'instruction')).toEqual({
-      kind: 'instruction',
-      module: 'pzmr',
-      text: pzmr.instruction('keyboard', pzmr.params(0)) + ' Нагрузка: красный круг.',
-      keysHint: 'Пробел',
+    expect(expectStep(t.c, 'instruction').view).toEqual({
+      exercise: 'pzmr',
+      title: 'Простая реакция',
+      world: 'device',
+      partLabel: null,
+      partsLine: '3 части, около 2 минут',
+      // The rule only: no load line (§8.4).
+      rule: pzmr.instruction('keyboard', pzmr.params(0)),
+      keys: [{ key: 'Пробел', meaning: null }],
+      keysNote: null,
+      badges: ['Разминка'],
+      alias: 'На отборе это называют: простая зрительно-моторная реакция (ПЗМР).',
     });
 
     const sz = await begin(planFree('szmr', 1), { layout: 'pult' });
-    expect(expectStep(sz.c, 'instruction')).toMatchObject({
-      text: szmr.instruction('pult', szmrSegment(0, 1)) + ' Нагрузка: 2 цвета на 2 клавиши.',
-      keysHint: '←, →',
-    });
+    const szView = expectStep(sz.c, 'instruction').view;
+    expect(szView).toMatchObject({ rule: szmr.instruction('pult', szmrSegment(0, 1)), partsLine: '7 частей, около 5 минут', badges: [] });
+    expect(szView.keys.map((k) => k.key)).toEqual(['←', '→']);
+    expect(szView.keys.every((k) => k.meaning !== null)).toBe(true);
     sz.c.ackInstruction();
     expect(expectStep(sz.c, 'reaction_block')).toMatchObject({ keys: ['ArrowLeft', 'ArrowRight'], layout: 'pult' });
 
     const gb = await begin(planFree('gorbov', 1));
-    expect(expectStep(gb.c, 'instruction')).toEqual({
-      kind: 'instruction',
-      module: 'gorbov',
-      text: 'Находи и нажимай чёрные числа по порядку от 1 до 24.',
-      keysHint: 'Мышь',
+    expect(expectStep(gb.c, 'instruction').view).toMatchObject({
+      exercise: 'gorbov',
+      rule: 'Находи и нажимай чёрные числа по порядку от 1 до 24.',
+      keys: [],
+      keysNote: 'Мышь',
+      partsLine: '3 части',
     });
 
     const sc = await begin(planFree('schulte', 1));
-    expect(expectStep(sc.c, 'instruction')).toMatchObject({ text: 'Нажимай числа по порядку от 1 до 25.', keysHint: 'Мышь' });
+    expect(expectStep(sc.c, 'instruction').view).toMatchObject({ rule: 'Нажимай числа по порядку от 1 до 25.', keysNote: 'Мышь', partsLine: '8 частей, около 5 минут' });
 
     const ns = await begin(planFree('numseries', 1));
-    expect(expectStep(ns.c, 'instruction')).toEqual({
-      kind: 'instruction',
-      module: 'numseries',
-      text:
+    expect(expectStep(ns.c, 'instruction').view).toMatchObject({
+      exercise: 'numseries',
+      rule:
         'Найди закономерность и введи следующее число. На задачу до 30 секунд, на трудных уровнях меньше: остаток времени показывает полоса. ' +
         'Пробел — пропустить задачу (засчитается как неверная).',
-      keysHint: 'Цифры и Enter',
+      keysNote: 'Цифры и Enter',
+      partsLine: null,
     });
 
     const dg = await begin({ ...planDiagnostic(1), segments: [planDiagnostic(1).segments[5] as SessionPlan['segments'][number]] });
-    expect(expectStep(dg.c, 'instruction')).toMatchObject({
-      text: '20 задач, общее время — 10 минут. Найди закономерность и введи следующее число. Пробел — пропустить задачу (засчитается как неверная).',
+    expect(expectStep(dg.c, 'instruction').view).toMatchObject({
+      rule: '20 задач, общее время — 10 минут. Найди закономерность и введи следующее число. Пробел — пропустить задачу (засчитается как неверная).',
+      partsLine: null,
     });
   });
 
@@ -476,33 +616,48 @@ describe('SessionController — flow', () => {
     const repo = new MemoryRepository();
     await repo.saveModuleState(stateWith('szmr', { lSaved: 17, lastTrainedAt: T0, lifetimeBlocks: 10 }));
     const h = await begin(planFree('szmr', 1), { repo, layout: 'mouse' });
-    const instr = expectStep(h.c, 'instruction');
-    expect(instr.keysHint).toBe('D, F, J, K');
-    expect(instr.text).toBe(szmr.instruction('mouse', szmrSegment(16, 1)) + ' Нагрузка: 4 цвета на 4 клавиши, отвлекающая форма.');
+    const { view } = expectStep(h.c, 'instruction');
+    expect(view.keys.map((k) => k.key)).toEqual(['D', 'F', 'J', 'K']);
+    expect(view.rule).toBe(szmr.instruction('mouse', szmrSegment(16, 1)));
     h.c.ackInstruction();
     expect(expectStep(h.c, 'reaction_block')).toMatchObject({ L: 16, keys: ['KeyD', 'KeyF', 'KeyJ', 'KeyK'], layout: 'keyboard' });
   });
 
-  it('shows the instruction again when the rules change mid-segment (СЗМР gets a third color)', async () => {
+  it('shows the instruction again, with «Часть k из n», when the rule changes mid-segment (СЗМР gets a third color)', async () => {
     const repo = new MemoryRepository();
     await repo.saveModuleState(stateWith('szmr', { lSaved: 8, lastTrainedAt: T0, lifetimeBlocks: 10 }));
     const h = await begin(planFree('szmr', 1), { repo });
     h.c.ackInstruction();
-    const start = h.clock.ms;
     expect(expectStep(h.c, 'reaction_block').L).toBe(7);
-    h.clock.advance(4 * MIN);
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
     // The segment's first block: g = 2 (F6).
-    expect(expectStep(h.c, 'summary').view.lAfter).toBe(9);
-    await h.c.continueAfterSummary();
-    // The segment's key mapping for three colours on two keys, from the segment's seed (F9).
-    expect(expectStep(h.c, 'instruction').text).toBe(szmr.instruction('keyboard', szmrSegment(9, 1)) + ' Нагрузка: 3 цвета на 2 клавиши.');
-    h.c.ackInstruction(); // does not restart the segment clock
+    expect(partView(h).lAfter).toBe(9);
+    // The segment's key mapping for three colours on two keys, from the segment's seed (F9): no rest, the rule instead.
+    expect(expectStep(h.c, 'instruction').view).toMatchObject({
+      rule: szmr.instruction('keyboard', szmrSegment(9, 1)),
+      partLabel: 'Часть 2 из 7',
+      partsLine: '7 частей, около 5 минут',
+    });
+    h.c.ackInstruction();
     expect(expectStep(h.c, 'reaction_block').L).toBe(9);
-    h.clock.ms = start + 5 * MIN;
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    await h.c.continueAfterSummary();
-    expectStep(h.c, 'done');
+    // The same rule at the next level: the rest, not the rule.
+    expect(expectStep(h.c, 'rest')).toMatchObject({ part: 3, of: 7 });
+  });
+
+  it('a new load band with the same rule brings no instruction: the rest (§8.4)', async () => {
+    const h = await begin(planFree('gonogo', 2));
+    const bands: unknown[] = [];
+    const screens: string[] = [];
+    for (let part = 1; part <= 3; part++) {
+      if (part > 1) screens.push(label(h.c.step));
+      await toPart(h);
+      await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
+      bands.push((JSON.parse((await h.repo.listBlocks()).at(-1)?.paramsJson ?? '{}') as { band?: unknown }).band);
+    }
+    // Levels 0, 2, 4: band 0, 0, then band 1 with another load and the same rule.
+    expect(bands).toEqual([0, 0, 1]);
+    expect(screens).toEqual(['rest:2/7', 'rest:3/7']);
   });
 
   it('calls in the wrong step are rejected', async () => {
@@ -543,7 +698,7 @@ describe('SessionController — levels and persistence', () => {
     let st = (await h.repo.getModuleStates()).pzmr;
     expect(st).toMatchObject({ lifetimeBlocks: 1, lSaved: first.view.lAfter, lastTrainedAt: new Date(T0).toISOString() });
 
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const second = await playReaction(h);
     expect(second.view.lBefore).toBe(first.view.lAfter);
     expect(second.view.lAfter).toBeGreaterThan(second.view.lBefore);
@@ -592,7 +747,7 @@ describe('SessionController — levels and persistence', () => {
       return idx <= 2 ? { ...r, key: otherKey(r.key) } : r;
     };
     await h.c.submitReaction(playTimeline(block.specs, respond));
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     const row = (await repo.listBlocks()).at(-1);
     const summary = JSON.parse(row?.summaryJson ?? '{}') as {
       counts: unknown;
@@ -629,18 +784,18 @@ describe('SessionController — levels and persistence', () => {
     expect(first.view.lines[0]).toBe('Ошибки: неверная клавиша — 0, фальстарты — 1. Штраф −2 из 20, балл 0,85.');
     // The first block of the segment: g = 1 on the penalised s 0.85 (below 0.9), although the share is 0.95.
     expect(first.view.lAfter - first.view.lBefore).toBe(0.25);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const second = await playReaction(h, player(0, 300));
     expect(second.view.lBefore).toBe(first.view.lAfter);
     expect(second.view.lAfter - second.view.lBefore).toBe(1);
     // Then 2 blocks at 400 ms with 2 false starts each: share 0.9, s 0.7. Against the first two blocks s fell by
     // 0.925 − 0.7 = 0.225 ≥ 0.15 (the share only by 0.975 − 0.9 = 0.075), and the median RT rose by a third: fatigue.
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     await playReaction(h, player(2, 400));
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const fourth = await playReaction(h, player(2, 400));
     expect(fourth.view.score).toBe(0.9);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     expect(h.c.step).toEqual({ kind: 'fatigue_prompt', module: 'szmr' });
   });
 
@@ -716,7 +871,7 @@ describe('SessionController — levels and persistence', () => {
     const block = expectStep(h.c, 'reaction_block');
     expect(block).toMatchObject({ L: 18, layers: { audio: { layers: ['hum', 'beeps'], gain: 0.6 }, gate: 'noisy' } });
     await h.c.submitReaction({ ...playTimeline(block.specs, perfectPlayer), audioPlayed: false });
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view.lines.at(-1)).toBe(AUDIO_NOT_PLAYED);
     // The level follows the visible task as usual.
     expect(view.score).toBe(1);
@@ -724,11 +879,11 @@ describe('SessionController — levels and persistence', () => {
     const [row] = await h.repo.listBlocks();
     expect(JSON.parse(row?.summaryJson ?? '{}')).toHaveProperty('audioPlayed', false);
 
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     if (h.c.step.kind === 'instruction') h.c.ackInstruction();
     const next = expectStep(h.c, 'reaction_block');
     await h.c.submitReaction({ ...playTimeline(next.specs, perfectPlayer), audioPlayed: true });
-    expect(expectStep(h.c, 'summary').view.lines).not.toContain(AUDIO_NOT_PLAYED);
+    expect(partView(h).lines).not.toContain(AUDIO_NOT_PLAYED);
     expect(JSON.parse((await h.repo.listBlocks())[1]?.summaryJson ?? '{}')).toHaveProperty('audioPlayed', true);
   });
 
@@ -790,7 +945,7 @@ describe('SessionController — levels and persistence', () => {
     expect(hasLine(weak.view)).toBe(false);
     expect(storedSummary(await repo.listBlocks()).stability).toMatchObject({ lapses: 4, held: false, cap: null });
     // s 0.9 (one wrong key) gives +0.5: the CV cap fires but lowers nothing.
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const capped = await playReaction(
       h,
       uneven((idx) => idx === 0, () => false),
@@ -799,7 +954,7 @@ describe('SessionController — levels and persistence', () => {
     expect(hasLine(capped.view)).toBe(false);
     expect(storedSummary(await repo.listBlocks()).stability).toMatchObject({ lapses: 0, held: false, cap: 0.5 });
     // s 1, every answer at 300 ms: the rule does not fire.
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const steady = await playReaction(h);
     expect(steady.view.lAfter - steady.view.lBefore).toBe(1);
     expect(hasLine(steady.view)).toBe(false);
@@ -818,7 +973,7 @@ describe('SessionController — levels and persistence', () => {
     const lateTs = (tl.onsets[5] as number) + late.windowMs + 300;
     expect(lateTs).toBeLessThan(tl.onsets[6] as number);
     await h.c.submitReaction({ ...tl, presses: [...tl.presses, { key: late.expected.key, ts: lateTs }] });
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     const stored = storedSummary(await repo.listBlocks());
     expect(stored.cvRt).toBe(0);
     expect(stored.stability.cvAll).toBeGreaterThan(0.22);
@@ -874,10 +1029,10 @@ describe('SessionController — levels and persistence', () => {
     const first = await playReaction(h, (spec, idx) => (idx === 0 ? null : perfectPlayer(spec, idx)));
     expect(first.view.lBefore).toBe(5);
     h.clock.advance(1);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     await playReaction(h);
     h.clock.advance(1);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     // The module comes back at its level in the session, without a drop: s 1.0 gets g = 1.
     const again = await playReaction(h);
     expect(again.view.lBefore).toBe(first.view.lAfter);
@@ -890,7 +1045,7 @@ describe('SessionController — levels and persistence', () => {
     const flags: string[][] = [];
     for (let i = 0; i < 3; i++) {
       flags.push((await playReaction(h)).view.flags);
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
     expect(flags).toEqual([['calibration'], ['calibration'], []]);
   });
@@ -898,7 +1053,7 @@ describe('SessionController — levels and persistence', () => {
   it('blocks persist before session end', async () => {
     const h = await begin(planFree('gonogo', 1));
     await playReaction(h);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     await playReaction(h);
     expect(await h.repo.listBlocks()).toHaveLength(2);
     const [session] = await h.repo.listSessions();
@@ -939,7 +1094,7 @@ describe('SessionController — levels and persistence', () => {
     await h.c.submitReaction({ ...playTimeline(first.specs, perfectPlayer), frameMs: 8.333 });
     expect(await frameMsOf()).toEqual([8.333]);
     h.clock.advance(30_000);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     if (h.c.step.kind === 'instruction') h.c.ackInstruction();
     const second = expectStep(h.c, 'reaction_block');
     await h.c.submitReaction(playTimeline(second.specs, perfectPlayer));
@@ -954,14 +1109,14 @@ describe('SessionController — levels and persistence', () => {
     await h.c.discardBlock('focus_lost', 0.5);
     expect(unjittered(expectStep(h.c, 'reaction_block').specs)).toEqual(gen('0:0:1', 0));
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     expect(unjittered(expectStep(h.c, 'reaction_block').specs)).toEqual(gen('0:1:0', 2));
   });
 
   it('discardBlock keeps level and writes nothing', async () => {
     const h = await begin(planFree('szmr', 5));
     await playReaction(h);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const before = expectStep(h.c, 'reaction_block');
     const blocksBefore = await h.repo.listBlocks();
     const stateBefore = await h.repo.getModuleStates();
@@ -975,7 +1130,7 @@ describe('SessionController — levels and persistence', () => {
     expect(h.c.discards).toEqual([{ module: 'szmr', reason: 'focus_lost' }]);
     // The replacement counts as the same block: its result moves the level once.
     await h.c.submitReaction(playTimeline(after.specs, perfectPlayer));
-    expect(expectStep(h.c, 'summary').view.lBefore).toBe(before.L);
+    expect(partView(h).lBefore).toBe(before.L);
     expect(await h.repo.listBlocks()).toHaveLength(2);
   });
 
@@ -1010,12 +1165,12 @@ describe('SessionController — levels and persistence', () => {
 
     // The unreliable s = 1 does not count as the previous score, and it measured nothing, so it does not use up the
     // segment's first-block boost (T-R35): the next block, s 14/15 ≥ 0.9, gets g = 2 as the first one.
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const next = await playReaction(h, (spec, idx) => (idx === 0 ? null : perfectPlayer(spec, idx)));
     expect(next.view.score).toBeCloseTo(14 / 15, 12);
     expect(next.view.lAfter).toBeCloseTo(9 + (2 * (14 / 15 - 0.8)) / 0.2, 9);
     // That block was stored: the one after it is not the first any more (s 14/15 again, g = 1).
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const third = await playReaction(h, (spec, idx) => (idx === 0 ? null : perfectPlayer(spec, idx)));
     expect(third.view.lAfter - third.view.lBefore).toBeCloseTo((14 / 15 - 0.8) / 0.2, 9);
   });
@@ -1063,7 +1218,8 @@ describe('SessionController — levels and persistence', () => {
     const a = await begin(planFree('pzmr', 1), { repo, clock });
     await drive(a, { blockMs: 150_000 });
     const afterA = (await repo.getModuleStates()).pzmr;
-    expect(afterA.lifetimeBlocks).toBe(2);
+    // 5 minutes of «Простая реакция» at 15 signals: 9 parts (§6.4).
+    expect(afterA.lifetimeBlocks).toBe(9);
 
     clock.advance(30 * MIN);
     const b = await begin(planFree('pzmr', 2), { repo, clock });
@@ -1076,7 +1232,7 @@ describe('SessionController — levels and persistence', () => {
     expect(sessions.map((s) => s.id)).toEqual([a.c.sessionId, b.c.sessionId]);
     expect(sessions.every((s) => s.endedAt !== null)).toBe(true);
     const st = (await repo.getModuleStates()).pzmr;
-    expect(st.lifetimeBlocks).toBe(4);
+    expect(st.lifetimeBlocks).toBe(18);
     expect(st.sessionEndLevels).toHaveLength(2);
     expect(st.savedHistory).toHaveLength(2);
   });
@@ -1085,10 +1241,10 @@ describe('SessionController — levels and persistence', () => {
     const h = await begin({ kind: 'free', seed: 3, segments: [segment('pzmr', 1), segment('rdo', 1), segment('pzmr', 1)] });
     const first = await playReaction(h);
     h.clock.advance(1);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     await playReaction(h);
     h.clock.advance(1);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     h.c.ackInstruction();
     expect(expectStep(h.c, 'reaction_block').L).toBe(first.view.lAfter);
   });
@@ -1098,13 +1254,13 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
   const daysAgo = (d: number): string => new Date(new Date(T0).getTime() - d * DAY).toISOString();
   const warmup = (minutes: number): Segment => ({ module: 'pzmr', budgetMs: minutes * MIN, purpose: 'warmup' });
   const training = (...segments: Segment[]): SessionPlan => ({ kind: 'training', seed: 1, phase: 'base', segments });
-  /** Plays the blocks of the segment on screen, `blockMs` each, until it is over (its level never changes the instruction). */
+  /** Plays the parts of the segment on screen, `blockMs` each, until it is over (its level never changes the instruction). */
   async function playSegment(h: Harness, respond: Respond = perfectPlayer, blockMs = 30_000): Promise<BlockSummaryView[]> {
     const views: BlockSummaryView[] = [];
     do {
       views.push((await playReaction(h, respond)).view);
       h.clock.advance(blockMs);
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     } while (h.c.step.kind === 'reaction_block');
     return views;
   }
@@ -1123,14 +1279,15 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
     const h = await begin(training(warmup(2)), { repo });
     const views = await playSegment(h);
     expect(h.c.step.kind).toBe('wellbeing');
-    expect(views).toHaveLength(4);
+    // 2 minutes at 15 signals: 3 parts (§6.4).
+    expect(views).toHaveLength(3);
     for (const view of views) {
       expect(view).toMatchObject({ lBefore: 5, lAfter: 5, flags: ['warmup'], showLevel: false, levelNote: WARMUP_LEVEL_NOTE });
       expect(view.lines[1]).toBe('Форма дня: мало данных — нужно 3 разминки за 14 дней на этой нагрузке.');
     }
     const rows = (await repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId);
-    expect(rows.map((b) => [b.lBefore, b.lAfter, b.flags])).toEqual(Array(4).fill([5, 5, ['warmup']]));
-    expect((await repo.getModuleStates()).pzmr).toMatchObject({ lSaved: 6, lastTrainedAt: daysAgo(1), lifetimeBlocks: 5 });
+    expect(rows.map((b) => [b.lBefore, b.lAfter, b.flags])).toEqual(Array(3).fill([5, 5, ['warmup']]));
+    expect((await repo.getModuleStates()).pzmr).toMatchObject({ lSaved: 6, lastTrainedAt: daysAgo(1), lifetimeBlocks: 4 });
   });
 
   it('the form of the day compares with three earlier warm-up days on the same band', async () => {
@@ -1155,7 +1312,7 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
     const first = await playReaction(h, (spec, idx) => perfectPlayer(spec, idx));
     expect(first.view.lines[1]).toMatch(/^Форма дня: медиана 300 мс \(обычно 300\)/);
     h.clock.advance(30_000);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const at340: Respond = (spec, idx) => {
       const r = perfectPlayer(spec, idx);
       return r === null ? null : { ...r, rtMs: 340 };
@@ -1198,7 +1355,7 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
     // One miss: s 14/15 is below 0.95.
     const first = await playReaction(h, (spec, idx) => (idx === 0 ? null : perfectPlayer(spec, idx)));
     h.clock.advance(1);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const warm = await playSegment(h);
     expect(warm.map((v) => v.score)).toEqual([1, 1]);
     // The third segment comes back at the module's level, so no first-block boost; the warm-up's s 1.0 is not the
@@ -1218,7 +1375,7 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
     for (let i = 0; i < 2; i++) {
       await playReaction(fresh, slow);
       fresh.clock.advance(30_000);
-      await fresh.c.continueAfterSummary();
+      await afterPart(fresh);
     }
     expect(fresh.c.step.kind).toBe('reaction_block');
   });
@@ -1231,7 +1388,7 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
     for (let i = 0; i < 4; i++) {
       flags.push((await playReaction(h)).view.flags);
       h.clock.advance(30_000);
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
     expect(flags).toEqual([['calibration'], ['calibration'], ['calibration'], []]);
   });
@@ -1243,7 +1400,7 @@ describe('SessionController — warm-up and the form of the day (F5)', () => {
     for (let i = 0; i < n; i++) {
       flags.push((await playReaction(h)).view.flags);
       h.clock.advance(30_000);
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
     return flags;
   }
@@ -1369,7 +1526,12 @@ describe('SessionController — test-format runs (F4)', () => {
     expect((await repo.getModuleStates()).pzmr).toMatchObject({ lSaved: 6, lastTrainedAt: daysAgo(1), lifetimeBlocks: 1 });
     // A budget the run never looks at: one block, then the next segment.
     const h = await begin(training({ ...run('pzmr'), budgetMs: 10 * MIN }, { module: 'szmr', budgetMs: 10 * MIN, purpose: 'reaction' }), { repo });
-    expect(expectStep(h.c, 'instruction').text).toBe(testFormatInstruction(50) + reactionModules.pzmr.instruction('keyboard', DIAGNOSTIC_PARAMS.pzmr));
+    // The rule of the frozen parameters; the long series is a badge, not an opening of the rule (§8.4). One part.
+    expect(expectStep(h.c, 'instruction').view).toMatchObject({
+      rule: reactionModules.pzmr.instruction('keyboard', DIAGNOSTIC_PARAMS.pzmr),
+      badges: ['Длинная серия: 50 сигналов подряд, как на отборе. Первые 5 — пробные.'],
+      partsLine: null,
+    });
     h.c.ackInstruction();
     const step = expectStep(h.c, 'reaction_block');
     expect(step.L).toBe(6);
@@ -1377,7 +1539,7 @@ describe('SessionController — test-format runs (F4)', () => {
     expect(new Set(step.specs.map((t) => t.windowMs))).toEqual(new Set([1000]));
     h.clock.advance(MIN);
     await h.c.submitReaction(playTimeline(step.specs, perfectPlayer));
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view).toMatchObject({
       module: 'pzmr',
       title: 'Прогон в формате теста · ПЗМР',
@@ -1400,8 +1562,9 @@ describe('SessionController — test-format runs (F4)', () => {
       thirds: [300, 300, 300],
     });
     expect(JSON.parse(row?.paramsJson ?? '{}')).toEqual({ ...DIAGNOSTIC_PARAMS.pzmr, trials: 50, layout: 'keyboard' });
-    await h.c.continueAfterSummary();
-    expect(expectStep(h.c, 'instruction').module).toBe('szmr');
+    expectStep(h.c, 'summary');
+    await afterPart(h);
+    expect(expectStep(h.c, 'instruction').view.exercise).toBe('szmr');
     // L_saved and the training date stay; the block counts in lifetimeBlocks.
     expect((await repo.getModuleStates()).pzmr).toMatchObject({ lSaved: 6, lastTrainedAt: daysAgo(1), lifetimeBlocks: 2 });
   });
@@ -1421,7 +1584,7 @@ describe('SessionController — test-format runs (F4)', () => {
       'Новый лучший результат: SD, ошибки',
     ]);
     // One block, then the session goes on (here: to its end).
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     expect(h.c.step.kind).toBe('wellbeing');
   });
 
@@ -1468,7 +1631,7 @@ describe('SessionController — test-format runs (F4)', () => {
     let seed = 1;
     while (!isSwappedSegment(seed, 0)) seed++;
     const h = await begin({ kind: 'training', seed, phase: 'development', segments: [run('gonogo')] });
-    expect(expectStep(h.c, 'instruction').text).toBe(testFormatInstruction(60) + reactionModules.gonogo.instruction('keyboard', DIAGNOSTIC_PARAMS.gonogo));
+    expect(expectStep(h.c, 'instruction').view.rule).toBe(reactionModules.gonogo.instruction('keyboard', DIAGNOSTIC_PARAMS.gonogo));
     h.c.ackInstruction();
     const block = expectStep(h.c, 'reaction_block');
     const go = new Set(block.specs.flatMap((t) => (t.expected.kind === 'press' && t.stimulus.kind === 'shape' ? [t.stimulus.color] : [])));
@@ -1481,7 +1644,7 @@ describe('SessionController — test-format runs (F4)', () => {
     const h = await begin(training(run('szmr'), { module: 'szmr', budgetMs: 1, purpose: 'reaction' }), { repo });
     const first = await playReaction(h);
     expect([first.view.lBefore, first.view.lAfter]).toEqual([6, 6]);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const next = await playReaction(h);
     // startLevel(6, 1 day) = 5; a perfect first block of the segment takes g = 2 (F6): the run did not use it up.
     expect(next.view.lBefore).toBe(5);
@@ -1507,7 +1670,6 @@ describe('SessionController — the personal window floor and the load bands (F3
     await rebuildCaches(repo);
     return repo;
   }
-  const loadLine = (label: string): string => ` Нагрузка: ${label}.`;
 
   it('the floor comes from the history read at start', async () => {
     const repo = new MemoryRepository();
@@ -1523,7 +1685,7 @@ describe('SessionController — the personal window floor and the load bands (F3
     expect(pzmr.params(9)).toMatchObject({ band: 2, windowMs: 299 });
     expect(step.specs[0]?.windowMs).toBe(360);
     await h.c.submitReaction(playTimeline(step.specs, perfectPlayer));
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     const floor = 'Окно ответа: 360 мс — твой минимум для этой нагрузки (по уровню — 299 мс).';
     // After the RT lines, before the condition lines.
     expect(view.lines.slice(-2)).toEqual(['Пропуски: 0', floor]);
@@ -1549,7 +1711,7 @@ describe('SessionController — the personal window floor and the load bands (F3
     const nominal = pzmr.params(10).windowMs;
     expect(step.specs[0]?.windowMs).toBe(360);
     await h.c.submitReaction(playTimeline(step.specs, perfectPlayer));
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view.flags).toContain('overload');
     expect(view.lines).toContain(`Окно ответа: 360 мс — твой минимум в обычном блоке этого уровня (по уровню — ${String(nominal)} мс).`);
     expect(view.lines.some((l) => l.includes('для этой нагрузки'))).toBe(false);
@@ -1571,7 +1733,7 @@ describe('SessionController — the personal window floor and the load bands (F3
     // L_saved 8, a day's break: L 7, band 1, floor 1.2 × 500 above the nominal 548.
     expect([first.L, szmr.params(7).windowMs, first.specs[0]?.windowMs]).toEqual([7, 548, 600]);
     await h.c.submitReaction(playTimeline(first.specs, perfectPlayer));
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     // A perfect first block: +2, into band 2, whose floor is band 1's × 1.1 (its own hits at 300 ms keep band 1 at 600).
     expect(view.lAfter).toBe(9);
     expect(view.changes).toEqual([
@@ -1579,8 +1741,8 @@ describe('SessionController — the personal window floor and the load bands (F3
       { label: 'Нагрузка', from: '2 цвета на 2 клавиши', to: '3 цвета на 2 клавиши' },
     ]);
     h.clock.advance(30_000);
-    await h.c.continueAfterSummary();
-    expect(expectStep(h.c, 'instruction').text.endsWith(loadLine('3 цвета на 2 клавиши'))).toBe(true);
+    // Three colours: a new rule, so the instruction instead of the rest.
+    expect(expectStep(h.c, 'instruction').view).toMatchObject({ rule: szmr.instruction('keyboard', szmrSegment(9, 1)), partLabel: 'Часть 2 из 7' });
     h.c.ackInstruction();
     expect(expectStep(h.c, 'reaction_block').specs[0]?.windowMs).toBe(660);
   });
@@ -1596,14 +1758,14 @@ describe('SessionController — the personal window floor and the load bands (F3
     expect(first.specs[0]?.windowMs).toBe(1000);
     await h.c.submitReaction(playTimeline(first.specs, slow));
     // A perfect calibration block: L 0 → 2, still band 0, whose 15 hits give the floor 1.2 × 700 above the nominal 727.
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view.lAfter).toBe(2);
     // The summary names the window the next block plays, on the floor of the hits just played (T-R50); so does the
     // goal: band 1 takes that floor through its chain, so the window does not change up to the next step.
     expect(view.changes).toEqual([{ label: 'Окно ответа', from: '1000 мс', to: '840 мс' }]);
     expect(view.assessment?.goal).toBe('До ступени 2 «на подходе к формату теста»: уровень 4 (+2)');
     h.clock.advance(30_000);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const second = expectStep(h.c, 'reaction_block');
     expect([pzmr.params(2).windowMs, second.specs[0]?.windowMs]).toEqual([727, 840]);
   });
@@ -1612,11 +1774,14 @@ describe('SessionController — the personal window floor and the load bands (F3
     const repo = await calibratedRepo(stateWith('szmr', { lSaved: 9, lastTrainedAt: YESTERDAY, lifetimeBlocks: 3 }));
     const plan: SessionPlan = { kind: 'training', seed: 21, segments: [{ module: 'szmr', budgetMs: 80_000, purpose: 'finisher', overload: 'finisher' }] };
     const h = await begin(plan, { repo });
-    const { text } = expectStep(h.c, 'instruction');
-    expect(text.startsWith(overloadBandPrefix('4 цвета на 4 клавиши'))).toBe(true);
-    expect(text.endsWith(loadLine('4 цвета на 4 клавиши'))).toBe(true);
+    const { view } = expectStep(h.c, 'instruction');
+    // The rule of the load it plays, 4 colours on 4 keys; «Усиленное» and the sound are badges, not an opening (§8.4).
+    expect(view.keys.map((k) => k.key)).toEqual(['D', 'F', 'J', 'K']);
+    expect(view.badges).toEqual(['Усиленное', 'Со звуком — надень наушники']);
+    // 80 s at 20 signals: 2 parts.
+    expect(view.partsLine).toBe('2 части, около 1 минуты');
     const views: BlockSummaryView[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       if (h.c.step.kind === 'instruction') h.c.ackInstruction();
       const step = expectStep(h.c, 'reaction_block');
       // The load of band 3 (4 colours on 4 keys) at the window of band 2.
@@ -1624,14 +1789,14 @@ describe('SessionController — the personal window floor and the load bands (F3
       expect(step.specs[0]?.windowMs).toBe(szmr.params(9).windowMs);
       h.clock.advance(30_000);
       await h.c.submitReaction(playTimeline(step.specs, perfectPlayer));
-      views.push(expectStep(h.c, 'summary').view);
-      await h.c.continueAfterSummary();
+      views.push(partView(h));
+      await afterPart(h);
     }
-    expect(views.map((v) => [v.lBefore, v.lAfter, v.flags, v.changes])).toEqual(Array(3).fill([9, 9, ['overload'], []]));
+    expect(views.map((v) => [v.lBefore, v.lAfter, v.flags, v.changes])).toEqual(Array(2).fill([9, 9, ['overload'], []]));
     expect(views[0]?.assessment?.step).toMatch(/\(уровень 9; формат теста — 8; перегрузка: нагрузка полосы 3\)$/);
     expectStep(h.c, 'wellbeing');
     const stored = (await repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId);
-    expect(stored.map((b) => [b.lBefore, b.lAfter])).toEqual(Array(3).fill([9, 9]));
+    expect(stored.map((b) => [b.lBefore, b.lAfter])).toEqual(Array(2).fill([9, 9]));
     expect(JSON.parse(stored[0]?.paramsJson ?? '')).toMatchObject({
       band: 2,
       bandLabel: '3 цвета на 2 клавиши',
@@ -1642,11 +1807,11 @@ describe('SessionController — the personal window floor and the load bands (F3
     expect((await repo.getModuleStates()).szmr.lSaved).toBe(9);
   });
 
-  it('the instruction ends with the load line', async () => {
+  it('the instruction shows the rule only: the load line stays out (§8.4)', async () => {
     const h = await begin(planFree('szmr', 1));
-    const { text } = expectStep(h.c, 'instruction');
-    expect(text).toBe(szmr.instruction('keyboard', szmrSegment(0, 1)) + loadLine('2 цвета на 2 клавиши'));
-    expect(text.endsWith('как можно быстрее. Нагрузка: 2 цвета на 2 клавиши.')).toBe(true);
+    const { rule } = expectStep(h.c, 'instruction').view;
+    expect(rule).toBe(szmr.instruction('keyboard', szmrSegment(0, 1)));
+    expect(rule).not.toContain('Нагрузка');
   });
 
   it('paramsJson keeps band, bandLabel, nominalWindowMs, windowMs, floorMs', async () => {
@@ -1699,7 +1864,7 @@ describe('SessionController — the personal window floor and the load bands (F3
     expect(new Set(step.specs.map((t) => t.windowMs))).toEqual(new Set([330]));
     // A steady 260 ms player hits every signal.
     await h.c.submitReaction(playTimeline(step.specs, at260));
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view.score).toBe(1);
     expect(view.lines).toContain('Окно ответа: 330 мс — твой минимум для этой нагрузки (по уровню — 153 мс).');
     // The next block rests on the same floor, so «what changed» names no narrower window.
@@ -1773,10 +1938,10 @@ describe('SessionController — assessment', () => {
     expect(first.view.assessment?.history).toBe('Первый такой блок — будет с чем сравнивать');
     // Blocks 1–3 play the other three speeds: each is the first of its variant.
     for (let i = 1; i < 4; i++) {
-      await h.c.continueAfterSummary();
+      await afterPart(h);
       expect((await playReaction(h)).view.assessment?.history, `block ${String(i)}`).toBe('Первый такой блок — будет с чем сравнивать');
     }
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const fifth = await playReaction(h);
     expect(fifth.view.assessment?.history).toMatch(/^Раньше в этом блоке: прошлый раз \d+ мс \(ур\. [\d,]+\) · лучший \d+ мс · в среднем за 7 дней \d+ мс/);
   });
@@ -1784,7 +1949,7 @@ describe('SessionController — assessment', () => {
   it('an РДО block plays the speed of its slot, stores it and names it in the speed line (F14, T-R61)', async () => {
     const h = await begin(planFree('rdo', 1));
     for (let i = 0; i < 4; i++) {
-      if (i > 0) await h.c.continueAfterSummary();
+      if (i > 0) await afterPart(h);
       const { view } = await playReaction(h);
       const periodMs = rdoCyclePeriod(i);
       const seconds = String(periodMs / 1000).replace('.', ',');
@@ -1838,7 +2003,7 @@ describe('SessionController — assessment', () => {
     expect(log).toMatchObject({ level: 'error', message: 'session: block assessment failed' });
     expect(JSON.parse(log?.detail ?? '')).toEqual({ sessionId: h.c.sessionId, module: 'pzmr', error: 'levelStep: bad level' });
     // The next block is assessed again, and the stored one is in its history.
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const next = await playReaction(h);
     expect(next.view.assessment?.history).toMatch(/^Раньше в этом блоке: прошлый раз 300 мс/);
   });
@@ -1863,7 +2028,7 @@ describe('SessionController — assessment', () => {
     });
     await drive(h, { blockMs: 100_000 });
     // Calibration covers the first three blocks of a module: block 1 counted twice would end it at block 3.
-    expect((await h.repo.listBlocks()).map((b) => b.flags)).toEqual([['calibration'], ['calibration'], ['calibration']]);
+    expect((await h.repo.listBlocks()).map((b) => b.flags)).toEqual([...Array.from({ length: 3 }, () => ['calibration']), ...Array.from({ length: 5 }, () => [])]);
   });
 
   it('a throw inside the commit goes to the log instead of vanishing on the retry', async () => {
@@ -1897,7 +2062,7 @@ describe('SessionController — assessment', () => {
     const h = await begin(planFree('numseries', 1));
     h.c.ackInstruction();
     await h.c.submitNumSeries(perfectSeriesAnswers(expectStep(h.c, 'numseries_block').items));
-    expect(expectStep(h.c, 'summary').view.assessment?.step).toMatch(/^Ступень \d( из 5\+)? — .+ \(рейтинг \d+; формат теста — 1376\)$/);
+    expect(partView(h).assessment?.step).toMatch(/^Ступень \d( из 5\+)? — .+ \(рейтинг \d+; формат теста — 1376\)$/);
   });
 });
 
@@ -1913,29 +2078,33 @@ describe('SessionController — the РДО speed cycle (T-R61)', () => {
   it('the cycle goes on across sessions: a session of 3 blocks, then one of 5, play it in turn', async () => {
     const repo = new MemoryRepository();
     const clock = new Clock();
-    await drive(await begin(planFree('rdo', 1), { repo, clock }), { blockMs: 100_000 });
+    // 2 and 5 minutes of «Поймай момент» at 20 signals: 3 and 8 parts.
+    await drive(await begin({ kind: 'free', seed: 1, segments: [segment('rdo', 2 * MIN)] }, { repo, clock }), { blockMs: 100_000 });
     expect(await periods(repo)).toEqual([0, 1, 2].map(rdoCyclePeriod));
     clock.advance(DAY);
-    await drive(await begin(planFree('rdo', 2), { repo, clock }), { blockMs: 60_000 });
+    await drive(await begin({ kind: 'free', seed: 2, segments: [segment('rdo', 200_000)] }, { repo, clock }), { blockMs: 60_000 });
     expect(await periods(repo)).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map(rdoCyclePeriod));
   });
 
   it('each instruction names its block\'s speed, so a new speed brings the instruction back', async () => {
     const h = await begin(planFree('rdo', 1));
-    expect(expectStep(h.c, 'instruction').text.endsWith(` ${rdoSpeedNote(rdoCyclePeriod(0))}`)).toBe(true);
+    expect(expectStep(h.c, 'instruction').view.rule.endsWith(` ${rdoSpeedNote(rdoCyclePeriod(0))}`)).toBe(true);
     await playReaction(h);
-    await h.c.continueAfterSummary();
-    expect(expectStep(h.c, 'instruction').text.endsWith(` ${rdoSpeedNote(rdoCyclePeriod(1))}`)).toBe(true);
+    // The speed is in the rule: a new speed is a new rule, so the instruction instead of the rest (§8.4).
+    expect(expectStep(h.c, 'instruction').view).toMatchObject({ partLabel: 'Часть 2 из 8' });
+    expect(expectStep(h.c, 'instruction').view.rule.endsWith(` ${rdoSpeedNote(rdoCyclePeriod(1))}`)).toBe(true);
   });
 
   it('a block counted as 0 after Esc leaves the cycle where it was: the next block plays its speed again', async () => {
     const h = await begin(planFree('rdo', 1));
     await playReaction(h);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     h.c.ackInstruction();
     expect(speedOf(expectStep(h.c, 'reaction_block'))).toBe(rdoCyclePeriod(1));
     expect(await h.c.discardBlock('user', 0.5)).toMatchObject({ kind: 'counted' });
-    // The same speed: the same instruction, so the block comes at once.
+    // The same speed: the same rule, so the rest, then the part at that speed.
+    expect(expectStep(h.c, 'rest')).toMatchObject({ part: 3, of: 8 });
+    await h.c.continueAfterRest();
     expect(speedOf(expectStep(h.c, 'reaction_block'))).toBe(rdoCyclePeriod(1));
   });
 
@@ -1951,7 +2120,7 @@ describe('SessionController — the РДО speed cycle (T-R61)', () => {
     };
     const h = await begin(plan, { scale: 0.1 });
     await playReaction(h);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     h.c.ackInstruction();
     expect(speedOf(expectStep(h.c, 'reaction_block'))).toBe(rdoCyclePeriod(0));
     expect(await periods(h.repo)).toEqual([3000]);
@@ -1961,7 +2130,7 @@ describe('SessionController — the РДО speed cycle (T-R61)', () => {
     const repo = new MemoryRepository();
     vi.spyOn(repo, 'listBlocks').mockRejectedValueOnce(new Error('disk I/O error'));
     await drive(await begin(planFree('rdo', 7), { repo }), { blockMs: 100_000 });
-    expect(await periods(repo)).toEqual([0, 1, 2].map((i) => rdoPeriod(7, 0, i)));
+    expect(await periods(repo)).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map((i) => rdoPeriod(7, 0, i)));
   });
 });
 
@@ -1987,7 +2156,7 @@ describe('SessionController — re-adaptation after a setup change (F9)', () => 
   /** Plays the first two blocks of the session. */
   async function twoBlocks(h: Harness): Promise<void> {
     await playReaction(h);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     await playReaction(h);
   }
 
@@ -2028,7 +2197,7 @@ describe('SessionController — re-adaptation after a setup change (F9)', () => 
     // Dropped frames first: that block keeps the level and its setup, and the next one is marked.
     const dropped = await begin(planFree('szmr', SEED), { repo: await withPast(changed) });
     expect((await playReaction(dropped, perfectPlayer, (idx) => idx < 2)).view.flags).toContain('timing_unreliable');
-    await dropped.c.continueAfterSummary();
+    await afterPart(dropped);
     await playReaction(dropped);
     expect(await marks(dropped)).toEqual([undefined, true]);
     // Counted as 0 after Esc first: the next block is marked.
@@ -2040,7 +2209,7 @@ describe('SessionController — re-adaptation after a setup change (F9)', () => 
     // The same setup as the last segment: a block with dropped frames first changes nothing.
     const same = await begin(planFree('szmr', SEED), { repo: await withPast(JSON.stringify({ layout: 'keyboard', mapping: today() })) });
     await playReaction(same, perfectPlayer, (idx) => idx < 2);
-    await same.c.continueAfterSummary();
+    await afterPart(same);
     await playReaction(same);
     expect(await marks(same)).toEqual([undefined, undefined]);
   });
@@ -2056,42 +2225,44 @@ describe('SessionController — re-adaptation after a setup change (F9)', () => 
 
 describe('SessionController — the layout of the day (F9)', () => {
   const YESTERDAY = new Date(new Date(T0).getTime() - DAY).toISOString();
-  const PULT_DAY = 'Сегодня раскладка: пульт (стрелки и цифры). Основная — клавиатура. ';
+  /** The badge of the keys of the day on an instruction (§8.4, row 4); null: none. */
+  const dayBadge = (step: StepOf<'instruction'>): string | null => step.view.badges.find((b) => b.startsWith('Сегодня кнопки')) ?? null;
+  const keysOf = (step: StepOf<'instruction'>): string[] => step.view.keys.map((k) => k.key);
   const free = (module: ModuleId, layout: LayoutId, seed = 3): SessionPlan => ({ ...planFree(module, seed), layout });
   /** The paramsJson.layout of the blocks this session stored, in order. */
   const storedLayouts = async (h: Harness): Promise<unknown[]> =>
     (await h.repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId).map((b) => (JSON.parse(b.paramsJson) as { layout?: unknown }).layout);
 
-  it('a remote-control day plays the arrows; only the session’s first instruction names the day', async () => {
-    const plan: SessionPlan = { kind: 'free', seed: 3, layout: 'pult', segments: [segment('pzmr', 5 * MIN), segment('gonogo', 5 * MIN)] };
+  it('a remote-control day plays the arrows; only the session’s first instruction of a reaction exercise has the badge', async () => {
+    // 70 s of «Простая реакция»: 2 parts.
+    const plan: SessionPlan = { kind: 'free', seed: 3, layout: 'pult', segments: [segment('pzmr', 70_000), segment('gonogo', 5 * MIN)] };
     const h = await begin(plan, { layout: 'keyboard' });
     const first = expectStep(h.c, 'instruction');
-    expect(first.text.startsWith(PULT_DAY)).toBe(true);
-    expect(first.text).toContain('нажми ↓');
-    expect(first.keysHint).toBe('↓');
+    expect(dayBadge(first)).toBe('Сегодня кнопки: стрелки и цифры');
+    expect(first.view.rule).toContain('нажми ↓');
+    expect(keysOf(first)).toEqual(['↓']);
     h.c.ackInstruction();
     expect(expectStep(h.c, 'reaction_block')).toMatchObject({ keys: ['ArrowDown'], layout: 'pult' });
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    await h.c.continueAfterSummary();
-    // The same rules: the next block of the segment comes without an instruction (the day line is no change of rules).
-    expectStep(h.c, 'reaction_block');
-    h.clock.advance(5 * MIN);
+    // The same rule: the rest before the next part, no instruction (the badge is no change of rules).
+    expectStep(h.c, 'rest');
+    await afterPart(h);
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const second = expectStep(h.c, 'instruction');
-    expect(second.module).toBe('gonogo');
-    expect(second.text).not.toContain('Сегодня раскладка');
-    expect(second.keysHint).toBe('↓');
+    expect(second.view.exercise).toBe('gonogo');
+    expect(dayBadge(second)).toBeNull();
+    expect(keysOf(second)).toEqual(['↓']);
     expect(await storedLayouts(h)).toEqual(['pult', 'pult']);
   });
 
-  it('the primary layout of the day: no day line', async () => {
+  it('the primary layout of the day: no badge', async () => {
     const h = await begin(free('pzmr', 'keyboard'), { layout: 'keyboard' });
-    expect(expectStep(h.c, 'instruction').text).not.toContain('Сегодня раскладка');
+    expect(dayBadge(expectStep(h.c, 'instruction'))).toBeNull();
     // A plan without a layout plays the user’s own.
     const own = await begin(planFree('pzmr', 3), { layout: 'pult' });
-    expect(expectStep(own.c, 'instruction')).toMatchObject({ keysHint: '↓' });
-    expect(expectStep(own.c, 'instruction').text).not.toContain('Сегодня раскладка');
+    expect(keysOf(expectStep(own.c, 'instruction'))).toEqual(['↓']);
+    expect(dayBadge(expectStep(own.c, 'instruction'))).toBeNull();
   });
 
   it('the mouse day falls back to the keyboard for more than two keys', async () => {
@@ -2099,8 +2270,8 @@ describe('SessionController — the layout of the day (F9)', () => {
     const repo = await calibratedRepo(stateWith('szmr', { lSaved: 14, lastTrainedAt: T0, lifetimeBlocks: 10 }));
     const h = await begin(free('szmr', 'mouse'), { repo, layout: 'keyboard' });
     const step = expectStep(h.c, 'instruction');
-    expect(step.text.startsWith('Сегодня раскладка: мышь. Основная — клавиатура. ')).toBe(true);
-    expect(step.text).toContain(' Для этого уровня нужны клавиши: D, F, J, K.');
+    expect(dayBadge(step)).toBe('Сегодня кнопки: мышь');
+    expect(step.view.rule).toContain(' Для этого уровня нужны клавиши: D, F, J, K.');
     h.c.ackInstruction();
     expect(expectStep(h.c, 'reaction_block')).toMatchObject({ keys: ['KeyD', 'KeyF', 'KeyJ', 'KeyK'], layout: 'keyboard' });
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
@@ -2116,52 +2287,53 @@ describe('SessionController — the layout of the day (F9)', () => {
     const plan: SessionPlan = { kind: 'training', seed: 3, phase: 'development', layout: 'pult', segments: [run, { module: 'gonogo', budgetMs: 5 * MIN, purpose: 'reaction' }] };
     const h = await begin(plan, { layout: 'keyboard' });
     const runStep = expectStep(h.c, 'instruction');
-    expect(runStep.text).not.toContain('Сегодня раскладка');
-    expect(runStep.keysHint).toBe('Пробел');
+    expect(dayBadge(runStep)).toBeNull();
+    expect(keysOf(runStep)).toEqual(['Пробел']);
     h.c.ackInstruction();
     expect(expectStep(h.c, 'reaction_block')).toMatchObject({ keys: ['Space'], layout: 'keyboard' });
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    await h.c.continueAfterSummary();
-    // The first instruction on the day's layout names it.
+    await afterPart(h);
+    // The first instruction on the day's layout has the badge.
     const next = expectStep(h.c, 'instruction');
-    expect(next.text.startsWith(PULT_DAY)).toBe(true);
-    expect(next.keysHint).toBe('↓');
+    expect(dayBadge(next)).toBe('Сегодня кнопки: стрелки и цифры');
+    expect(keysOf(next)).toEqual(['↓']);
     expect(await storedLayouts(h)).toEqual(['keyboard']);
 
     const diag = await begin({ ...planDiagnostic(1, 1), layout: 'pult' }, { layout: 'keyboard' });
     const first = expectStep(diag.c, 'instruction');
-    expect(first.text).not.toContain('Сегодня раскладка');
-    expect(first.keysHint).toBe('Пробел');
+    expect(dayBadge(first)).toBeNull();
+    expect(keysOf(first)).toEqual(['Пробел']);
   });
 
-  it('a warm-up on a mouse day plays the primary layout; the day line opens the first reaction block after it (T-R65)', async () => {
+  it('a warm-up on a mouse day plays the primary layout; the badge marks the first reaction exercise after it (T-R65)', async () => {
     const warmup: Segment = { module: 'pzmr', budgetMs: 2 * MIN, purpose: 'warmup' };
     const plan: SessionPlan = { kind: 'training', seed: 3, phase: 'development', layout: 'mouse', segments: [warmup, { module: 'gonogo', budgetMs: 5 * MIN, purpose: 'reaction' }] };
     const h = await begin(plan, { layout: 'keyboard' });
     const first = expectStep(h.c, 'instruction');
-    expect(first.text).not.toContain('Сегодня раскладка');
-    expect(first.keysHint).toBe('Пробел');
+    expect(dayBadge(first)).toBeNull();
+    expect(first.view.badges).toEqual(['Разминка']);
+    expect(keysOf(first)).toEqual(['Пробел']);
     h.c.ackInstruction();
     do {
       expect(expectStep(h.c, 'reaction_block')).toMatchObject({ keys: ['Space'], layout: 'keyboard' });
       await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
       h.clock.advance(30_000);
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     } while (h.c.step.kind === 'reaction_block');
     const warmups = await storedLayouts(h);
-    expect(warmups.length).toBeGreaterThan(0);
+    expect(warmups).toHaveLength(3);
     expect(new Set(warmups)).toEqual(new Set(['keyboard']));
-    // The warm-up was on the keyboard: the first block on the mouse names the day.
+    // The warm-up was on the keyboard: the first exercise on the mouse has the badge.
     const next = expectStep(h.c, 'instruction');
-    expect(next.module).toBe('gonogo');
-    expect(next.text.startsWith('Сегодня раскладка: мышь. Основная — клавиатура. ')).toBe(true);
+    expect(next.view.exercise).toBe('gonogo');
+    expect(dayBadge(next)).toBe('Сегодня кнопки: мышь');
     h.c.ackInstruction();
     expect(expectStep(h.c, 'reaction_block')).toMatchObject({ keys: ['MouseLeft'], layout: 'mouse' });
   });
 
-  it('tables do not use the layout: a free Горбов session on a remote-control day has no day line (T-R65)', async () => {
+  it('tables do not use the layout: a free Горбов session on a remote-control day has no badge (T-R65)', async () => {
     const h = await begin(free('gorbov', 'pult'), { layout: 'keyboard' });
-    expect(expectStep(h.c, 'instruction').text).not.toContain('Сегодня раскладка');
+    expect(dayBadge(expectStep(h.c, 'instruction'))).toBeNull();
   });
 
   it('a diagnostic on the user’s mouse names its layout for the results table (T-R23)', async () => {
@@ -2177,7 +2349,7 @@ describe('SessionController — the layout of the day (F9)', () => {
     await repo.addBlock(block('b0', 's0', YESTERDAY, { module: 'pzmr', paramsJson: JSON.stringify({ layout: 'keyboard' }) }), [], []);
     const h = await begin(free('pzmr', 'pult'), { repo, layout: 'keyboard' });
     await playReaction(h);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     await playReaction(h);
     const marks = (await h.repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId).map((b) => (JSON.parse(b.summaryJson) as { readapt?: unknown }).readapt);
     expect(marks).toEqual([true, undefined]);
@@ -2205,22 +2377,26 @@ describe('SessionController — fatigue', () => {
       return e.kind === 'press' ? { key: e.key, rtMs: 400 } : perfectPlayer(spec, idx);
     };
   };
-  const plan: SessionPlan = { kind: 'training', seed: 11, segments: [segment('szmr', 5 * MIN), segment('gorbov', 6 * MIN)] };
+  /** 5 minutes of «Реакция с выбором» at 20 signals: 7 parts; then the table. */
+  const plan: SessionPlan = { kind: 'training', seed: 11, segments: [segment('szmr', 5 * MIN), { module: 'gorbov', budgetMs: 0, purpose: 'attention', runs: 3 }] };
 
   async function playUntilPrompt(h: Harness, respond: Respond): Promise<void> {
     for (let i = 0; i < 4; i++) {
       h.clock.advance(30_000);
       await playReaction(h, respond);
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
   }
 
-  it('fatigue prompt appears and stop skips segment', async () => {
+  it('the fatigue question comes instead of the rest; stop ends the segment before its parts, with the summary of the last one', async () => {
     const h = await begin(plan);
     await playUntilPrompt(h, tiring());
     expect(h.c.step).toEqual({ kind: 'fatigue_prompt', module: 'szmr' });
     await h.c.answerFatigue(true);
-    expect(expectStep(h.c, 'instruction').module).toBe('gorbov');
+    // 4 of the 7 parts played: the segment is over (§6.4), its last part's summary comes as after its last part.
+    expect(expectStep(h.c, 'summary').view).toBe(partView(h));
+    await h.c.continueAfterSummary();
+    expect(expectStep(h.c, 'instruction').view.exercise).toBe('gorbov');
     expect(await h.repo.listBlocks()).toHaveLength(4);
   });
 
@@ -2233,7 +2409,7 @@ describe('SessionController — fatigue', () => {
     await h.c.answerFatigue(false);
     const fifth = await playReaction(h, respond);
     expect(fifth.view.flags).toEqual(['fatigued']);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     expectStep(h.c, 'reaction_block'); // asked once per module
     const sixth = await playReaction(h, respond);
     expect(sixth.view.flags).toEqual(['fatigued']);
@@ -2243,24 +2419,30 @@ describe('SessionController — fatigue', () => {
     expect((await h.repo.getModuleStates()).szmr.lSaved).toBe(lSavedBefore);
   });
 
-  it('no prompt when the segment time is already over', async () => {
-    const h = await begin(plan);
+  it('no prompt after the last part: the segment is over', async () => {
+    // 3 minutes at 20 signals: 4 parts; the tiring player would be asked after the 4th.
+    const h = await begin({ ...plan, segments: [segment('szmr', 3 * MIN), ...plan.segments.slice(1)] });
     const respond = tiring();
     for (let i = 0; i < 4; i++) {
-      h.clock.advance(i === 3 ? 5 * MIN : 20_000);
       await playReaction(h, respond);
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
-    expect(expectStep(h.c, 'instruction').module).toBe('gorbov');
+    expect(expectStep(h.c, 'instruction').view.exercise).toBe('gorbov');
   });
 
-  it('continue re-checks the budget: a long pause on the prompt ends the segment', async () => {
+  it('a long pause on the prompt changes nothing: «Продолжить» plays every planned part', async () => {
     const h = await begin(plan);
-    await playUntilPrompt(h, tiring());
+    const respond = tiring();
+    await playUntilPrompt(h, respond);
     expectStep(h.c, 'fatigue_prompt');
-    h.clock.advance(5 * MIN);
+    h.clock.advance(30 * MIN);
     await h.c.answerFatigue(false);
-    expect(expectStep(h.c, 'instruction').module).toBe('gorbov');
+    for (let part = 5; part <= 7; part++) {
+      await playReaction(h, respond);
+      await afterPart(h);
+    }
+    expect(expectStep(h.c, 'instruction').view.exercise).toBe('gorbov');
+    expect((await h.repo.listBlocks()).filter((b) => b.module === 'szmr')).toHaveLength(7);
   });
 
   it('a diagnostic segment of several blocks never prompts or flags fatigue', async () => {
@@ -2306,7 +2488,7 @@ describe('SessionController — overload', () => {
     for (let i = 0; i < n; i++) {
       h.clock.advance(30_000);
       views.push((await playReaction(h, respond)).view);
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
     return views;
   }
@@ -2347,8 +2529,9 @@ describe('SessionController — overload', () => {
 
   it('mix alternates normal and overload blocks', async () => {
     const repo = await trainedRepo('szmr', 10);
-    // A later plain segment of the module continues from the last normal level, not from an overload block.
-    const h = await begin(training(overloadSegment('szmr', 'mix', 90_000), segment('rdo', 1), segment('szmr', 1)), { repo });
+    // A later plain segment of the module continues from the last normal level, not from an overload block. 3 minutes at
+    // 20 signals: 4 parts.
+    const h = await begin(training(overloadSegment('szmr', 'mix', 3 * MIN), segment('rdo', 1), segment('szmr', 1)), { repo });
     const views = await playSegment(h, 4);
     expect(views.map((v) => v.flags)).toEqual([[], ['overload'], [], ['overload']]);
     const [b0, b1, b2, b3] = views as [BlockSummaryView, BlockSummaryView, BlockSummaryView, BlockSummaryView];
@@ -2362,7 +2545,7 @@ describe('SessionController — overload', () => {
     expect((await repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId).map((b) => b.lAfter)).toEqual(views.map((v) => v.lAfter));
     await playReaction(h);
     h.clock.advance(1);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     h.c.ackInstruction();
     expect(expectStep(h.c, 'reaction_block').L).toBe(b2.lAfter);
   });
@@ -2376,7 +2559,7 @@ describe('SessionController — overload', () => {
     expect(expectStep(h.c, 'reaction_block').layers).toMatchObject({ noise: null, audio: FINISHER_AUDIO, gate: 'all' });
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
     h.clock.advance(1);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     h.c.ackInstruction();
     const pomehBlock = expectStep(h.c, 'reaction_block');
     // A band module's finisher plays L_saved with the next band's load (F3): L 17 is band 4, the load band 5's.
@@ -2406,19 +2589,21 @@ describe('SessionController — overload', () => {
     const repo = new MemoryRepository();
     await repo.saveModuleState(stateWith('pomeh', { lSaved: 17, lastTrainedAt: YESTERDAY, lifetimeBlocks: 10 }));
     const h = await begin(training(overloadSegment('pomeh', 'finisher', 1)), { repo });
-    const { text } = expectStep(h.c, 'instruction');
-    // L 17 is band 4; the block plays band 5's load (F3).
+    const { view } = expectStep(h.c, 'instruction');
+    // L 17 is band 4; the block plays band 5's load (F3). Its rule leaves its own sound line out (M2): the sound is
+    // announced once, by the badge.
     const played = pomeh.params(17, 5);
-    expect(text).toBe(overloadBandPrefix(played.bandLabel) + pomeh.instruction('keyboard', played, true) + ` Нагрузка: ${played.bandLabel}.`);
-    expect(text).not.toContain('В части блока');
+    expect(view.rule).toBe(pomeh.instruction('keyboard', played, true));
+    expect(view.rule).not.toContain('наушник');
+    expect(view.badges).toEqual(['Усиленное', 'Со звуком — надень наушники']);
     // The window at L 17 is 199 ms.
     expect(pomeh.params(17).windowMs).toBe(199);
     const slowerOnNoisy: Respond = (spec, idx) => {
       const r = perfectPlayer(spec, idx);
       return r === null ? null : { ...r, rtMs: spec.cond === 'noisy' ? 170 : 135 };
     };
-    const { view } = await playReaction(h, slowerOnNoisy);
-    expect(view.lines.slice(-3)).toEqual(['Без отвлекающих фигур: 135 мс', 'С отвлекающими фигурами: 170 мс', 'Разница: +35 мс']);
+    const part = await playReaction(h, slowerOnNoisy);
+    expect(part.view.lines.slice(-3)).toEqual(['Без отвлекающих фигур: 135 мс', 'С отвлекающими фигурами: 170 мс', 'Разница: +35 мс']);
   });
 
   it('overload blocks are left out of fatigue and the g = 2 rule', async () => {
@@ -2455,30 +2640,31 @@ describe('SessionController — overload', () => {
     const first = expectStep(h.c, 'table_block');
     expect(first.L).toBe(4);
     await h.c.submitTable(perfectTableRun(first));
-    const firstView = expectStep(h.c, 'summary').view;
-    await h.c.continueAfterSummary();
-    h.c.ackInstruction();
+    const firstView = partView(h);
+    await afterPart(h);
+    await toPart(h);
     const over = expectStep(h.c, 'table_block');
     expect(over.L).toBe(firstView.lAfter + 3);
     expect(over).not.toHaveProperty('layers');
     await h.c.submitTable(perfectTableRun(over));
-    expect(expectStep(h.c, 'summary').view.flags).toEqual(['overload']);
+    expect(partView(h).flags).toEqual(['overload']);
   });
 
-  it('the instruction announces an overload block', async () => {
+  it('the instruction of an overload part has the badge «Усиленное»', async () => {
     const repo = await trainedRepo('szmr', 10);
     const h = await begin(training(overloadSegment('szmr', 'mix')), { repo });
-    const texts: string[] = [];
+    const views: InstructionView[] = [];
     for (let i = 0; i < 3; i++) {
-      texts.push(expectStep(h.c, 'instruction').text);
+      views.push(expectStep(h.c, 'instruction').view);
       h.clock.advance(30_000);
       await playReaction(h);
-      await h.c.continueAfterSummary();
     }
-    // Block 1 at L 11 (band 2) plays band 3's load (Р16).
-    expect(texts[0]?.startsWith('Блок с перегрузкой')).toBe(false);
-    expect(texts[1]?.startsWith(overloadBandPrefix('4 цвета на 4 клавиши'))).toBe(true);
-    expect(texts[2]?.startsWith('Блок с перегрузкой')).toBe(false);
+    // Block 1 at L 11 (band 2) plays band 3's load, 4 colours on 4 keys (Р16): a new rule, so its instruction comes.
+    expect(views.map((v) => [v.partLabel, v.badges.includes('Усиленное'), v.keys.length])).toEqual([
+      [null, false, 2],
+      ['Часть 2 из 7', true, 4],
+      ['Часть 3 из 7', false, 2],
+    ]);
   });
 });
 
@@ -2542,12 +2728,15 @@ describe('SessionController — save errors', () => {
     const repo = new FlakyRepo();
     const h = await begin(planFree('pzmr', 1), { repo });
     await playReaction(h); // block 1 stored: L 0 → 2
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const second = expectStep(h.c, 'reaction_block');
     repo.failures.addBlock = 3;
     await h.c.submitReaction(playTimeline(second.specs, perfectPlayer));
     expect(expectStep(h.c, 'save_error')).toMatchObject({ canAbandon: true, what: 'block' });
     await h.c.abandonPending();
+    // The part given up on keeps its number, as it kept its index in 0.3.0: the rest before part 3.
+    expect(expectStep(h.c, 'rest')).toMatchObject({ part: 3, of: 9 });
+    await afterPart(h);
 
     const third = expectStep(h.c, 'reaction_block');
     expect(third.L).toBe(2);
@@ -2564,10 +2753,10 @@ describe('SessionController — save errors', () => {
     // The dropped block left no trace: block 4 is still calibration (lifetime 0 + blocks 1 and 3 < 3).
     await h.c.submitReaction(playTimeline(third.specs, perfectPlayer));
     // Nor did it enter the history: block 3 compares with block 1 (with block 2 it would read «(ур. 2)»).
-    expect(expectStep(h.c, 'summary').view.assessment?.history).toBe(
+    expect(partView(h).assessment?.history).toBe(
       'Раньше в этом блоке: прошлый раз 300 мс (ур. 0) · лучший 300 мс · в среднем за 7 дней 300 мс',
     );
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const fourth = await playReaction(h);
     expect(fourth.view.flags).toEqual(['calibration']);
     expect((await repo.getModuleStates()).pzmr.lifetimeBlocks).toBe(3);
@@ -2581,6 +2770,8 @@ describe('SessionController — save errors', () => {
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
     expect(expectStep(h.c, 'save_error')).toMatchObject({ canAbandon: true, what: 'block_cache' });
     await h.c.abandonPending();
+    expect(expectStep(h.c, 'rest')).toMatchObject({ part: 2, of: 9 });
+    await afterPart(h);
     const next = expectStep(h.c, 'reaction_block');
     expect(next.L).toBe(2); // the stored block counts, and the next block has the next index
     expect(unjittered(next.specs)).toEqual(pzmr.generateBlock(pzmr.params(2), createRng(deriveSeed(1, '0:1:0')), 'keyboard', 15));
@@ -2599,6 +2790,7 @@ describe('SessionController — save errors', () => {
     repo.failures.appendLog = 1;
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
     await h.c.abandonPending();
+    await afterPart(h);
     expect(expectStep(h.c, 'reaction_block').L).toBe(0);
     expect(await repo.listLog(10)).toEqual([]);
   });
@@ -2631,7 +2823,7 @@ describe('SessionController — save errors', () => {
     repo.failures.addBlock = 3;
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
     await h.c.abandonPending();
-    expect(expectStep(h.c, 'instruction').module).toBe('szmr');
+    expect(expectStep(h.c, 'instruction').view.exercise).toBe('szmr');
     await drive(h);
     const done = expectStep(h.c, 'done');
     expect(done.diagnostic).toMatchObject({ pzmrMedianRt: null, szmrMedianRt: 300 });
@@ -2650,8 +2842,9 @@ describe('SessionController — save errors', () => {
     expect(await repo.listBlocks()).toEqual([]);
 
     await h.c.retrySave();
-    const summary = expectStep(h.c, 'summary');
-    expect(summary.view.lAfter).toBe(2);
+    // Stored: the rest before the next part.
+    expectStep(h.c, 'rest');
+    expect(partView(h).lAfter).toBe(2);
     expect(await repo.listBlocks()).toHaveLength(1);
     expect((await repo.getModuleStates()).pzmr.lifetimeBlocks).toBe(1);
   });
@@ -2669,10 +2862,10 @@ describe('SessionController — save errors', () => {
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, rt(300)));
     expectStep(h.c, 'save_error');
     await h.c.retrySave();
-    expectStep(h.c, 'summary');
-    await h.c.continueAfterSummary();
+    expectStep(h.c, 'rest');
+    await afterPart(h);
     await playReaction(h, rt(360));
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const third = await playReaction(h, rt(450));
     // (300 + 360) / 2 = 330; block 1 counted twice would make it (300 + 300 + 360) / 3 = 320.
     expect(third.view.assessment?.history).toMatch(
@@ -2692,7 +2885,7 @@ describe('SessionController — save errors', () => {
     expectStep(h.c, 'save_error');
     expect(h.sleeps).toEqual([100, 500, 100, 500]);
     await h.c.retrySave();
-    expectStep(h.c, 'summary');
+    expectStep(h.c, 'rest');
     expect(repo.calls.filter((c) => c === 'addBlock')).toHaveLength(1);
     expect(await repo.listBlocks()).toHaveLength(1);
     expect((await repo.getModuleStates()).pzmr.lifetimeBlocks).toBe(1);
@@ -2716,7 +2909,7 @@ describe('SessionController — save errors', () => {
     const h = await begin(planFree('pzmr', 1), { repo });
     h.c.ackInstruction();
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    expectStep(h.c, 'summary');
+    expectStep(h.c, 'rest');
     expect(repo.addCalls).toBe(1);
     expect(repo.hasCalls).toBe(1);
     expect(await repo.listBlocks()).toHaveLength(1);
@@ -2729,7 +2922,7 @@ describe('SessionController — save errors', () => {
     repo.failures.addBlock = 1;
     h.c.ackInstruction();
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    expectStep(h.c, 'summary');
+    expectStep(h.c, 'rest');
     expect(h.sleeps).toEqual([100]);
   });
 
@@ -2756,7 +2949,7 @@ describe('SessionController — save errors', () => {
     const h = await begin({ kind: 'training', seed: 1, segments: [segment('pzmr', 1)] }, { repo });
     await playReaction(h);
     h.clock.advance(1);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     expectStep(h.c, 'wellbeing');
     repo.failures.addWellbeing = 3;
     await h.c.submitWellbeing({ sleepH: 6.5, caffeine: false, mood: 3 });
@@ -2772,7 +2965,7 @@ describe('SessionController — wellbeing', () => {
     const h = await begin({ kind: 'training', seed: 1, segments: [segment('pzmr', 1)] }, { clock: new Clock('2026-10-14T23:30:00') });
     await playReaction(h);
     h.clock.advance(1);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     expectStep(h.c, 'wellbeing');
     await h.c.submitWellbeing({ sleepH: 7.5, caffeine: true, mood: 4 });
     expectStep(h.c, 'done');
@@ -2790,25 +2983,21 @@ describe('SessionController — wellbeing', () => {
 });
 
 describe('SessionController — tables', () => {
-  /** A Горбов segment of 5 minutes: more blocks than the three of the series (the time loop, until U4a2). */
-  const tableMinutes = (seed: number): SessionPlan => ({ kind: 'free', seed, segments: [segment('gorbov', 5 * MIN)] });
+  /** A Горбов segment of 5 parts: more blocks than the three of the series. */
+  const tableMinutes = (seed: number): SessionPlan => ({ kind: 'free', seed, segments: [{ module: 'gorbov', budgetMs: 0, purpose: 'free', runs: 5 }] });
 
-  it('gorbov runs cycle the tasks with an instruction before each; table rows keep clicks', async () => {
+  it('gorbov runs cycle the tasks with an instruction before each (the task is the rule); table rows keep clicks', async () => {
     const h = await begin(tableMinutes(4));
     const seen = await drive(h, { blockMs: 70_000 });
     expect(seen).toEqual([
       'instruction:gorbov',
       'table_block:gorbov:black_up',
-      'summary',
       'instruction:gorbov',
       'table_block:gorbov:red_down',
-      'summary',
       'instruction:gorbov',
       'table_block:gorbov:alternate',
-      'summary',
       'instruction:gorbov',
       'table_block:gorbov:black_up',
-      'summary',
       'instruction:gorbov',
       'table_block:gorbov:red_down',
       'summary',
@@ -2832,7 +3021,7 @@ describe('SessionController — tables', () => {
     const run = perfectTableRun(step, 1000);
     run.clicks.splice(3, 0, { cell: { value: 9, color: 'black' }, ts: 3500 });
     await h.c.submitTable(run);
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view).toMatchObject({
       module: 'schulte',
       title: 'Таблицы Шульте',
@@ -2853,7 +3042,7 @@ describe('SessionController — tables', () => {
     };
     const finish = async (step: StepOf<'table_block'>): Promise<void> => {
       await h.c.submitTable(perfectTableRun(step));
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     };
     const first = next();
     expect(first.cells).toEqual(generateGorbovTable(createRng(trainingBlockSeed(4, 0, 0, 0))));
@@ -2910,13 +3099,13 @@ describe('SessionController — tables', () => {
     const step = expectStep(h.c, 'table_block');
     expect(step.params.reshuffleEvery).toBeNull();
     await h.c.submitTable(perfectTableRun(step));
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view.lBefore).toBe(14);
     expect(view.lAfter).toBeGreaterThanOrEqual(15);
     expect(gorbovParams(view.lAfter, 'black_up').reshuffleEvery).not.toBeNull();
     expect(view.changes.map((ch) => ch.label)).toEqual(['Лимит времени']);
     // The next block of the series plays as the summary says: no reshuffle.
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     if (h.c.step.kind === 'instruction') h.c.ackInstruction();
     expect(expectStep(h.c, 'table_block').params.reshuffleEvery).toBeNull();
   });
@@ -2930,8 +3119,8 @@ describe('SessionController — tables', () => {
       const step = expectStep(h.c, 'table_block');
       expect(step.params.reshuffleEvery).toBeNull();
       await h.c.submitTable(perfectTableRun(step));
-      views.push(expectStep(h.c, 'summary').view);
-      await h.c.continueAfterSummary();
+      views.push(partView(h));
+      await afterPart(h);
     }
     const [, second, third] = views;
     // Block 1 → block 2: both of the series, no reshuffle on either side.
@@ -2964,16 +3153,19 @@ describe('SessionController — memory', () => {
 
   it('memory block in free training raises the level for a perfect player', async () => {
     const h = await begin(planFree('memory', 3));
-    expect(expectStep(h.c, 'instruction')).toMatchObject({
-      module: 'memory',
-      text: memoryInstruction('digits', memoryParams(0, 'digits')),
-      keysHint: 'Цифры, Backspace, Enter',
+    expect(expectStep(h.c, 'instruction').view).toMatchObject({
+      exercise: 'memory',
+      rule: memoryInstruction('digits', memoryParams(0, 'digits')),
+      keys: [],
+      keysNote: 'Цифры, Backspace, Enter',
+      // 5 minutes: round(300 000 / 75 000) = 4 parts (§6.4).
+      partsLine: '4 части, около 5 минут',
     });
     const block = memoryBlock(h);
     expect(block).toMatchObject({ kind: 'memory_block', L: 0, mode: 'digits', params: memoryParams(0, 'digits'), protocol: 'fixed', audio: null });
     expect(block.trials).toEqual(generateMemoryTrials(memoryParams(0, 'digits'), 'digits', 10, createRng(deriveSeed(3, '0:0:0'))));
     await h.c.submitMemory(perfectMemoryAnswers(block.trials));
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view).toMatchObject({
       module: 'memory',
       title: 'Память',
@@ -3016,7 +3208,7 @@ describe('SessionController — memory', () => {
       timeMs: 3000,
     }));
     await h.c.submitMemory(answers);
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view.score).toBeCloseTo(0.8, 12);
     expect(view.lines).toEqual(['Верных позиций: 80 % · точных рядов: 4 из 10 · длина 7 (цифры)']);
     const [row] = (await h.repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId);
@@ -3037,16 +3229,17 @@ describe('SessionController — memory', () => {
       expect(block.params).toEqual(memoryParams(block.L, block.mode));
       h.clock.advance(10_000);
       await h.c.submitMemory(perfectMemoryAnswers(block.trials));
-      const { view } = expectStep(h.c, 'summary');
+      const view = partView(h);
       expect(view.lBefore).toBe(block.L);
       expect(view.changes).toEqual(describeMemoryChanges(block.mode, block.L, nextMemoryMode(block.mode), view.lAfter));
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
     expect(modes).toEqual(['digits', 'positions', 'card3x3', 'letters']);
   });
 
   it('the strategy lesson comes once, before the first 3×3 card', async () => {
-    const h = await begin(planFree('memory', 5));
+    // 7 parts: two cycles of the modes.
+    const h = await begin({ kind: 'free', seed: 5, segments: [segment('memory', 7 * 75_000)] });
     const seen: string[] = [];
     for (let i = 0; i < 3; i++) {
       const s = h.c.step;
@@ -3059,11 +3252,11 @@ describe('SessionController — memory', () => {
         h.c.ackLesson();
         seen.push(h.c.step.kind);
       }
-      expect(expectStep(h.c, 'instruction').text.endsWith(i === 2 ? ' Стратегия: читай строки как трёхзначные числа.' : 'Enter.')).toBe(true);
+      expect(expectStep(h.c, 'instruction').view.rule.endsWith(i === 2 ? ' Стратегия: читай строки как трёхзначные числа.' : 'Enter.')).toBe(true);
       const block = memoryBlock(h);
       h.clock.advance(10_000);
       await h.c.submitMemory(perfectMemoryAnswers(block.trials));
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
     expect(seen).toEqual(['instruction', 'instruction', 'lesson', 'instruction']);
     expect(() => {
@@ -3075,13 +3268,13 @@ describe('SessionController — memory', () => {
       const block = memoryBlock(h);
       h.clock.advance(10_000);
       await h.c.submitMemory(perfectMemoryAnswers(block.trials));
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
     const again = await begin(planFree('memory', 5), { repo: h.repo });
     for (let i = 0; i < 3; i++) {
       expectStep(again.c, 'instruction');
       await again.c.submitMemory(perfectMemoryAnswers(memoryBlock(again).trials));
-      await again.c.continueAfterSummary();
+      await afterPart(again);
     }
     expectStep(again.c, 'instruction');
   });
@@ -3099,9 +3292,9 @@ describe('SessionController — memory', () => {
       const h = await begin(planFree('memory', 5), { repo });
       for (let i = 0; i < 2; i++) {
         await h.c.submitMemory(perfectMemoryAnswers(memoryBlock(h).trials));
-        await h.c.continueAfterSummary();
+        await afterPart(h);
       }
-      expect(expectStep(h.c, 'instruction').text).toMatch(/^На карточке/);
+      expect(expectStep(h.c, 'instruction').view.rule).toMatch(/^На карточке/);
     }
   });
 
@@ -3119,7 +3312,7 @@ describe('SessionController — memory', () => {
         expect(b.trials.every((t) => t.sound && t.cardMs === 5000)).toBe(true);
         // 7 of the 9 positions of every row right (s ≈ 0.78): the level stays where the card has its sound.
         await h.c.submitMemory(b.trials.map((t) => ({ given: t.items.slice(0, 7), timeMs: 3000 })));
-        const { view } = expectStep(h.c, 'summary');
+        const view = partView(h);
         expect(view.lines[0]).toMatch(/ · длина 9 \(карточка 3×3, 5 с, со звуком\)$/);
         const row = (await h.repo.listBlocks()).filter((r) => r.sessionId === h.c.sessionId).at(-1);
         expect(JSON.parse(row?.summaryJson ?? '')).toMatchObject({ mode: 'card3x3', length: 9, exposureMs: 5000, sound: true });
@@ -3127,7 +3320,7 @@ describe('SessionController — memory', () => {
         // Answers 0.8 of each row right: the level stays at 21.
         await h.c.submitMemory(b.trials.map((t) => ({ given: t.items.map((x, k) => (k < Math.round(0.8 * t.items.length) ? x : '')), timeMs: 3000 })));
       }
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
     expect(audios).toEqual([null, null, CARD_AUDIO]);
   });
@@ -3142,8 +3335,8 @@ describe('SessionController — memory', () => {
       const given = (t: (typeof b.trials)[number]) => t.items.map((x, k) => (k < Math.round(0.8 * t.items.length) ? x : ''));
       if (b.mode === 'card3x3') await h.c.submitMemory(b.trials.map((t) => ({ given: given(t), timeMs: 3000 })), false);
       else await h.c.submitMemory(b.trials.map((t) => ({ given: given(t), timeMs: 3000 })));
-      lines.push(expectStep(h.c, 'summary').view.lines);
-      await h.c.continueAfterSummary();
+      lines.push(partView(h).lines);
+      await afterPart(h);
     }
     const card = lines[2] ?? [];
     expect(card[0]).toMatch(/ · длина 9 \(карточка 3×3, 5 с\)$/);
@@ -3165,20 +3358,20 @@ describe('SessionController — memory', () => {
       const answers = b.trials.map((t) => ({ given: t.items.map((x, k) => (k < Math.round(0.8 * t.items.length) ? x : '')), timeMs: 3000 }));
       await h.c.submitMemory(answers, b.mode === 'card3x3' ? true : undefined);
       if (b.mode === 'card3x3') {
-        const { view } = expectStep(h.c, 'summary');
+        const view = partView(h);
         expect(view.lines).toEqual([expect.stringMatching(/ · длина 9 \(карточка 3×3, 5 с, со звуком\)$/)]);
         const row = (await h.repo.listBlocks()).filter((r) => r.sessionId === h.c.sessionId).at(-1);
         expect(JSON.parse(row?.summaryJson ?? '')).toMatchObject({ sound: true });
       }
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
   });
 
   it('discardBlock keeps the memory level', async () => {
     const h = await begin(planFree('memory', 5));
     await h.c.submitMemory(perfectMemoryAnswers(memoryBlock(h).trials));
-    const lAfter = expectStep(h.c, 'summary').view.lAfter;
-    await h.c.continueAfterSummary();
+    const lAfter = partView(h).lAfter;
+    await afterPart(h);
     const before = memoryBlock(h);
     expect(before.L).toBe(lAfter);
     const blocksBefore = await h.repo.listBlocks();
@@ -3206,7 +3399,7 @@ describe('SessionController — memory', () => {
     const block = memoryBlock(h);
     expect(block.trials).toHaveLength(3);
     await h.c.submitMemory(perfectMemoryAnswers(block.trials));
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view.score).toBe(1);
     expect(view.lines[0]).toBe('Верных позиций: 100 % · точных рядов: 3 из 3 · длина 4 (цифры)');
   });
@@ -3229,7 +3422,7 @@ describe('SessionController — number series', () => {
     answers[2] = { itemId: block.items[2]?.id ?? '', given: null, timeMs: 30_000 };
     await h.c.submitNumSeries(answers);
 
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view).toMatchObject({ module: 'numseries', title: 'Числовые ряды', lBefore: 0, lAfter: 0, changes: [], score: 0.7, flags: [], showLevel: false });
     // (31 + 9 + 30 + 7 · 5) / 10 = 10,5 s; every limit is 30 s, so no limit part.
     expect(view.lines).toEqual(['Верно 7 из 10 · пропущено 0 · среднее время 10,5 с']);
@@ -3258,7 +3451,7 @@ describe('SessionController — number series', () => {
     answers[3] = { itemId: skipped?.id ?? '', given: null, timeMs: 6500, skipped: true };
     await h.c.submitNumSeries(answers);
 
-    expect(expectStep(h.c, 'summary').view.lines).toEqual([expect.stringMatching(/^Верно 9 из 10 · пропущено 1 · среднее время \d+,\d с$/)]);
+    expect(partView(h).lines).toEqual([expect.stringMatching(/^Верно 9 из 10 · пропущено 1 · среднее время \d+,\d с$/)]);
     const [row] = await h.repo.listBlocks();
     const summary = JSON.parse(row?.summaryJson ?? '{}') as { correct: number; items: { skipped?: boolean; given: unknown; timeMs: number }[] };
     expect(summary.correct).toBe(9);
@@ -3292,7 +3485,7 @@ describe('SessionController — number series', () => {
 
     const shortest = Math.min(...limits) / 1000;
     const seconds = Number.isInteger(shortest) ? String(shortest) : shortest.toFixed(1).replace('.', ',');
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     expect(view.lines).toEqual([`Верно 10 из 10 · пропущено 0 · среднее время 5,0 с · самый короткий лимит ${seconds} с`]);
     expect((await h.repo.listLogicItems()).map((i) => i.timeLimitMs)).toEqual(limits);
     const [stored] = await h.repo.listBlocks();
@@ -3300,11 +3493,11 @@ describe('SessionController — number series', () => {
   });
 
   it('later blocks are generated from the updated ratings', async () => {
-    // A number-series segment of 5 minutes (free number series play one block now, §6.3).
-    const h = await begin({ kind: 'free', seed: 21, segments: [segment('numseries', 5 * MIN)] });
+    // A number-series segment of two parts (free number series play one, §6.3; with a budget it has no nominal part).
+    const h = await begin({ kind: 'free', seed: 21, segments: [{ module: 'numseries', budgetMs: 0, purpose: 'free', runs: 2 }] });
     h.c.ackInstruction();
     await h.c.submitNumSeries(perfectSeriesAnswers(expectStep(h.c, 'numseries_block').items));
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const second = expectStep(h.c, 'numseries_block');
     const ratings = await h.repo.getRatings();
     const { generateBlockItems } = await import('../modules/numseries/generate');
@@ -3374,7 +3567,7 @@ describe('SessionController — diagnostics', () => {
         }
         h.clock.advance(MIN);
         await h.c.submitReaction(playTimeline(s.specs, skipsPractice));
-        expect(expectStep(h.c, 'summary').view.score).toBe(1); // practice misses do not count
+        expect(partView(h).score).toBe(1); // practice misses do not count
       } else if (s.kind === 'table_block') {
         levels.push([`${s.module}:${s.task}`, s.L]);
         await h.c.submitTable(perfectTableRun(s));
@@ -3386,7 +3579,7 @@ describe('SessionController — diagnostics', () => {
         expect(s.totalLimitMs).toBe(600_000);
         expect(s.items.every((it) => it.timeLimitMs === null)).toBe(true);
         await h.c.submitNumSeries(perfectSeriesAnswers(s.items, 20_000));
-      } else if (s.kind === 'summary') await h.c.continueAfterSummary();
+      } else if (s.kind === 'summary') await afterPart(h);
       else throw new Error(`unexpected ${s.kind}`);
     }
     expect(levels).toEqual([
@@ -3399,6 +3592,20 @@ describe('SessionController — diagnostics', () => {
       ['gorbov:alternate', 0],
     ]);
     expect(seen).not.toContain('wellbeing');
+    // As in 0.3.0: the summary after every block and the next task's instruction (§11.4, task U4a2); no rest.
+    const gorbov = seen.indexOf('instruction:gorbov');
+    expect(seen.slice(gorbov, gorbov + 9)).toEqual([
+      'instruction:gorbov',
+      'table_block:gorbov:black_up',
+      'summary',
+      'instruction:gorbov',
+      'table_block:gorbov:red_down',
+      'summary',
+      'instruction:gorbov',
+      'table_block:gorbov:alternate',
+      'summary',
+    ]);
+    expect(seen.filter((x) => x.startsWith('rest'))).toEqual([]);
 
     const expected: DiagnosticResults = {
       ...EMPTY_RESULTS,
@@ -3546,7 +3753,7 @@ describe('SessionController — diagnostics', () => {
         expect(s.totalLimitMs).toBe(12_000);
         await h.c.submitNumSeries(perfectSeriesAnswers(s.items).map((a, idx) => ({ ...a, timeMs: idx === 2 ? 3001 : 4500 })));
       } else if (s.kind === 'memory_block') await h.c.submitMemory(perfectMemoryAnswers(s.trials));
-      else if (s.kind === 'summary') await h.c.continueAfterSummary();
+      else if (s.kind === 'summary') await afterPart(h);
       else throw new Error(`unexpected ${s.kind}`);
     }
     const done = expectStep(h.c, 'done');
@@ -3578,7 +3785,7 @@ describe('SessionController — diagnostics', () => {
       return { ...r, rtMs: idx === 10 || idx === 20 ? 50 : 280 + 10 * (idx % 5) };
     };
     await playReaction(h, uneven);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const done = expectStep(h.c, 'done');
     // 50 trials after 5 practice ones: 48 hits, 280 ms eight times (two of its trials were false starts), the rest ten.
     const hits = [...Array<number>(8).fill(280), ...[290, 300, 310, 320].flatMap((rt) => Array<number>(10).fill(rt))];
@@ -3618,9 +3825,9 @@ describe('SessionController — diagnostics', () => {
         const answers = spanPlayer(s.trials, 7).slice(0, 12);
         expect(spanProtocolStops(s.trials, answers)).toBe(true);
         await h.c.submitMemory(answers);
-        const { view } = expectStep(h.c, 'summary');
+        const view = partView(h);
         expect(view).toMatchObject({ module: 'memory', score: 10 / 12, lines: ['Верно воспроизведено: 10 из 12', 'Объём памяти: 7 цифр'], showLevel: false });
-      } else if (s.kind === 'summary') await h.c.continueAfterSummary();
+      } else if (s.kind === 'summary') await afterPart(h);
       else throw new Error(`unexpected ${s.kind}`);
     }
     expect(blocks).toEqual([
@@ -3710,8 +3917,8 @@ describe('SessionController — diagnostics', () => {
     expect(expectStep(h.c, 'notice').module).toBe('stroop');
     h.c.ackNotice();
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer, { dropped: droppedFive }));
-    expect(expectStep(h.c, 'summary').view.flags).toEqual(['timing_unreliable']);
-    await h.c.continueAfterSummary();
+    expect(partView(h).flags).toEqual(['timing_unreliable']);
+    await afterPart(h);
     const done = expectStep(h.c, 'done');
     // The value is kept (from the trials whose onset frame was not dropped) and marked.
     expect(done.diagnostic).toMatchObject({ stroopCongruentRt: 300, stroopIncongruentRt: 300, stroopInterferenceMs: 0, unreliable: ['stroop'] });
@@ -3719,7 +3926,7 @@ describe('SessionController — diagnostics', () => {
 
   it('span protocol answers must stop where the protocol stops', async () => {
     const h = await begin(only('memory'));
-    expect(expectStep(h.c, 'instruction')).toMatchObject({ module: 'memory', text: MEMORY_SPAN_INSTRUCTION });
+    expect(expectStep(h.c, 'instruction').view).toMatchObject({ exercise: 'memory', rule: MEMORY_SPAN_INSTRUCTION, partsLine: null });
     h.c.ackInstruction();
     const step = expectStep(h.c, 'memory_block');
     expect(step.protocol).toBe('span');
@@ -3733,8 +3940,8 @@ describe('SessionController — diagnostics', () => {
     expectStep(h.c, 'memory_block');
     expect(await h.repo.listBlocks()).toEqual([]);
     await h.c.submitMemory(answers.slice(0, 6));
-    expect(expectStep(h.c, 'summary').view.lines).toEqual(['Верно воспроизведено: 4 из 6', 'Объём памяти: 4 цифры']);
-    await h.c.continueAfterSummary();
+    expect(partView(h).lines).toEqual(['Верно воспроизведено: 4 из 6', 'Объём памяти: 4 цифры']);
+    await afterPart(h);
     expect(expectStep(h.c, 'done').diagnostic).toMatchObject({ memorySpan: 4, unreliable: [] });
   });
 
@@ -3743,8 +3950,8 @@ describe('SessionController — diagnostics', () => {
     h.c.ackInstruction();
     const step = expectStep(h.c, 'memory_block');
     await h.c.submitMemory(perfectMemoryAnswers(step.trials));
-    expect(expectStep(h.c, 'summary').view).toMatchObject({ score: 1, lines: ['Верно воспроизведено: 20 из 20', 'Объём памяти: 12 цифр'] });
-    await h.c.continueAfterSummary();
+    expect(partView(h)).toMatchObject({ score: 1, lines: ['Верно воспроизведено: 20 из 20', 'Объём памяти: 12 цифр'] });
+    await afterPart(h);
     expect(expectStep(h.c, 'done').diagnostic?.memorySpan).toBe(12);
   });
 
@@ -3760,7 +3967,7 @@ describe('SessionController — diagnostics', () => {
         seeds.push(s.seed);
         tables.add(JSON.stringify(s.cells));
         await h.c.submitTable(perfectTableRun(s));
-      } else await h.c.continueAfterSummary();
+      } else await afterPart(h);
     }
     const seg = diagnosticSegmentSeed(4, 'gorbov');
     // The task seeds drive nothing but reshuffles, which the diagnostic never has.
@@ -3791,7 +3998,7 @@ describe('SessionController — diagnostics', () => {
     const counted = diagnosticBlockSeed(4, 'gorbov', 0, 2);
     expect(third.cells).toEqual(generateGorbovTable(createRng(counted)));
     await h.c.submitTable(perfectTableRun(third));
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const task2 = next();
     expect(task2.cells).toEqual(third.cells);
     await h.c.discardBlock('user', 0.5);
@@ -3799,7 +4006,7 @@ describe('SessionController — diagnostics', () => {
     expect(task2Again.seed).toBe(diagnosticBlockSeed(4, 'gorbov', 1, 1));
     expect(task2Again.cells).toEqual(third.cells);
     await h.c.submitTable(perfectTableRun(task2Again));
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     expect(next().cells).toEqual(third.cells);
     await drive(h);
     const params = (await h.repo.listBlocks()).map((b) => JSON.parse(b.paramsJson) as { table: string; tableSeed: number });
@@ -3851,8 +4058,8 @@ describe('SessionController — diagnostics', () => {
     const seed = deriveSeed(diagnosticSegmentSeed(1, 'pzmr'), 'retry:1');
     expect(again.specs.slice(5)).toEqual(pzmr.generateBlock(pzmr.params(0), createRng(seed), 'keyboard', 50));
     await h.c.submitReaction(playTimeline(again.specs, perfectPlayer));
-    expect(expectStep(h.c, 'summary').view.flags).toEqual([]);
-    await h.c.continueAfterSummary();
+    expect(partView(h).flags).toEqual([]);
+    await afterPart(h);
     const done = expectStep(h.c, 'done');
     expect(done.diagnostic).toMatchObject({ pzmrMedianRt: 300, unreliable: [] });
     expect(await h.repo.listBlocks()).toHaveLength(1);
@@ -3866,7 +4073,7 @@ describe('SessionController — diagnostics', () => {
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer, { dropped: droppedFive }));
     const summary = expectStep(h.c, 'summary');
     expect(summary.view.flags).toEqual(['timing_unreliable']);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     const done = expectStep(h.c, 'done');
     expect(done.diagnostic).toMatchObject({ pzmrMedianRt: 300, unreliable: ['pzmr'] });
     const [row] = await h.repo.listDiagnostics();
@@ -3890,7 +4097,7 @@ describe('SessionController — diagnostics', () => {
     const seed = diagnosticSegmentSeed(2, 'pzmr');
     expect(block.specs.slice(5)).toEqual(pzmr.generateBlock(pzmr.params(0), createRng(seed), 'keyboard', 50));
     await h.c.submitReaction(playTimeline(block.specs, perfectPlayer));
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     expect((await h.repo.listDiagnostics())[0]?.number).toBe(1);
   });
 
@@ -3904,7 +4111,7 @@ describe('SessionController — diagnostics', () => {
     // One press 300 ms into a no-go trial (inside its window): a no-go press.
     const respond: Respond = (spec, idx) => (idx === noGo ? { key: block.keys[0] as InputKey, rtMs: 300 } : perfectPlayer(spec, idx));
     await h.c.submitReaction(playTimeline(block.specs, respond));
-    const { view } = expectStep(h.c, 'summary');
+    const view = partView(h);
     const [row] = await h.repo.listBlocks();
     const summary = JSON.parse(row?.summaryJson ?? '{}') as { counts: unknown; score: number; penalizedScore: number };
     expect(summary.counts).toMatchObject({ commission: 1, false_start: 0, wrong: 0 });
@@ -3912,7 +4119,7 @@ describe('SessionController — diagnostics', () => {
     expect(summary.penalizedScore).toBeCloseTo(57 / 60, 12);
     expect(row?.score).toBe(summary.penalizedScore);
     expect(view.score).toBe(summary.score);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     expect(expectStep(h.c, 'done').diagnostic?.gonogoScore).toBe(summary.score * 100);
   });
 
@@ -3920,7 +4127,7 @@ describe('SessionController — diagnostics', () => {
     const h = await begin(pzmrOnly());
     h.c.ackInstruction();
     await h.c.submitReaction(playTimeline(expectStep(h.c, 'reaction_block').specs, perfectPlayer));
-    expect(expectStep(h.c, 'summary').view.showLevel).toBe(false);
+    expect(partView(h).showLevel).toBe(false);
   });
 
   it('a diagnostic plan needs its number', async () => {
@@ -4003,10 +4210,9 @@ describe('SessionController — scale (e2e)', () => {
     const t = await begin(planFree('pzmr', 1), { scale: 0.02 });
     t.c.ackInstruction();
     expect(expectStep(t.c, 'reaction_block').specs).toHaveLength(3);
-    t.clock.advance(5 * MIN * 0.02);
     await t.c.submitReaction(playTimeline(expectStep(t.c, 'reaction_block').specs, perfectPlayer));
-    await t.c.continueAfterSummary();
-    expectStep(t.c, 'done'); // 5 min × 0.02 = 6 s budget used up
+    await afterPart(t);
+    expectStep(t.c, 'done'); // 5 min × 0.02 = 6 s: round(6 000 / 35 000) is 0, so one part (§6.4)
 
     const n = await begin(planFree('numseries', 1), { scale: 0.02 });
     n.c.ackInstruction();
@@ -4014,7 +4220,7 @@ describe('SessionController — scale (e2e)', () => {
 
     const series: SessionPlan = { ...planDiagnostic(1), segments: [planDiagnostic(1).segments[5] as Segment] };
     const ds = await begin(series, { scale: 0.02 });
-    expect(expectStep(ds.c, 'instruction').text).toBe(
+    expect(expectStep(ds.c, 'instruction').view.rule).toBe(
       '3 задачи, общее время — 12 секунд. Найди закономерность и введи следующее число. Пробел — пропустить задачу (засчитается как неверная).',
     );
     ds.c.ackInstruction();
@@ -4068,7 +4274,9 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(h.c.discards).toHaveLength(1);
     // It counts for the level like any block: the session's end level so far (the old session ended at 6).
     expect((await repo.getModuleStates()).szmr.sessionEndLevels).toEqual([6, 3]);
-    // The next step is the next block, at the level the Esc left.
+    // The next part follows (it took the number), at the level the Esc left.
+    await afterPart(h);
+    await toPart(h);
     const next = expectStep(h.c, 'reaction_block');
     expect(next.L).toBe(3);
     await h.c.submitReaction(playTimeline(next.specs, perfectPlayer));
@@ -4087,13 +4295,15 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(await warm.c.discardBlock('user', 0.5)).toEqual(counted(5));
     expect((await storedRows(warm))[0]).toMatchObject({ lBefore: 5, lAfter: 5, score: 0, flags: ['warmup', 'discarded'] });
     expect((await warmRepo.getModuleStates()).pzmr.lSaved).toBe(6);
+    expect(expectStep(warm.c, 'rest')).toMatchObject({ part: 2, of: 3, line: null });
+    await afterPart(warm);
     expect(expectStep(warm.c, 'reaction_block').L).toBe(5);
 
     // The overload block of a band module's plateau mix (its second block) plays the segment level and keeps it.
     const mixRepo = await calibratedRepo(stateWith('szmr', { lSaved: 9, lastTrainedAt: YESTERDAY, lifetimeBlocks: 10 }));
     const mix = await begin(training({ module: 'szmr', budgetMs: 5 * MIN, purpose: 'reaction', overload: 'mix' }), { repo: mixRepo });
     const normal = await playReaction(mix);
-    await mix.c.continueAfterSummary();
+    await afterPart(mix);
     if (mix.c.step.kind === 'instruction') mix.c.ackInstruction();
     expect(expectStep(mix.c, 'reaction_block').L).toBe(normal.view.lAfter);
     expect(await mix.c.discardBlock('user', 0.5)).toEqual(counted(normal.view.lAfter));
@@ -4105,6 +4315,8 @@ describe('SessionController — Esc policy (F11)', () => {
     fin.c.ackInstruction();
     expect(await fin.c.discardBlock('user', 0.5)).toEqual(counted(13));
     expect((await storedRows(fin))[0]).toMatchObject({ flags: ['overload', 'discarded'], lBefore: 13, lAfter: 13 });
+    await afterPart(fin);
+    await toPart(fin);
     expect(expectStep(fin.c, 'reaction_block').L).toBe(13);
 
     // A test-format run is one block: the next segment follows.
@@ -4117,7 +4329,8 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(runRow).toMatchObject({ module: 'pzmr', flags: ['test_format', 'discarded'], lBefore: 6, lAfter: 6, score: 0 });
     // No metrics: the run is never anyone's best.
     expect(summaryOf(runRow)).toEqual({ discarded: { reason: 'user', progress: 0.5 } });
-    expect(expectStep(run.c, 'instruction').module).toBe('szmr');
+    // No summary for a part counted as 0: the next segment straight away.
+    expect(expectStep(run.c, 'instruction').view.exercise).toBe('szmr');
   });
 
   it('number series: the answered items count, the rest are skipped', async () => {
@@ -4183,7 +4396,8 @@ describe('SessionController — Esc policy (F11)', () => {
     expect(row).toMatchObject({ module: 'memory', flags: ['discarded'], score: 0, lBefore: 9, lAfter: 7 });
     expect(summaryOf(row)).toEqual({ discarded: { reason: 'user', progress: 0.4 }, restarts: [{ reason: 'user', progress: 0.3 }] });
     // The next block follows: the next mode, with its instruction.
-    expect(expectStep(h.c, 'instruction').text).toMatch(/^Клетки загораются/);
+    expect(expectStep(h.c, 'instruction').view).toMatchObject({ partLabel: 'Часть 2 из 4' });
+    expect(expectStep(h.c, 'instruction').view.rule).toMatch(/^Клетки загораются/);
   });
 
   it('focus loss and drawing errors restart for free and are recorded', async () => {
@@ -4221,7 +4435,7 @@ describe('SessionController — Esc policy (F11)', () => {
     const h = await begin(planFree('pzmr', 1), { repo });
     const first = await playReaction(h);
     expect(first.view.score).toBe(1);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     if (h.c.step.kind === 'instruction') h.c.ackInstruction();
     expect(await h.c.discardBlock('user', 0.5)).toMatchObject({ kind: 'counted', lBefore: first.view.lAfter, lAfter: first.view.lAfter - 2 });
     // The previous block of the module is the s = 1 one: s 14/15 gets g = 2.
@@ -4241,12 +4455,13 @@ describe('SessionController — Esc policy (F11)', () => {
     for (let i = 0; i < 3; i++) {
       h.clock.advance(30_000);
       await playReaction(h, slowThird);
-      await h.c.continueAfterSummary();
+      await afterPart(h);
     }
     h.clock.advance(30_000);
     if (h.c.step.kind === 'instruction') h.c.ackInstruction();
     expect(await h.c.discardBlock('user', 0.5)).toMatchObject({ kind: 'counted' });
-    expectStep(h.c, 'reaction_block');
+    // No fatigue question: the screen between parts is the rest.
+    expectStep(h.c, 'rest');
   });
 
   it('a share outside [0, 1] or a step without a block is rejected', async () => {
@@ -4307,7 +4522,7 @@ describe('SessionController — Esc in a diagnostic (F11)', () => {
       { reason: 'focus_lost', progress: 0.5 },
       { reason: 'user', progress: 0.2 },
     ]);
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     // The next task has its own restart.
     expectStep(h.c, 'instruction');
     expect(h.c.escAllowed).toBe(true);
@@ -4328,7 +4543,7 @@ describe('SessionController — Esc in a diagnostic (F11)', () => {
     h.c.ackNotice();
     expect(await h.c.discardBlock('user', 0.5)).toEqual({ kind: 'refused' });
     await h.c.submitTable(perfectTableRun(expectStep(h.c, 'table_block')));
-    await h.c.continueAfterSummary();
+    await afterPart(h);
     h.c.ackInstruction();
     expect(h.c.escAllowed).toBe(true);
     expect(await h.c.discardBlock('user', 0.5)).toEqual({ kind: 'restarted' });

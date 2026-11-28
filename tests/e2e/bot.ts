@@ -115,7 +115,7 @@ export type Screen = ScreenId | 'none' | 'unknown';
  * Screens the driver acts on; it waits through the others (`checking`, `loading`, `reaction`). A `notice` is acted on
  * only for a diagnostic replay (`data-reason` `timing` or `restart`).
  */
-const ACTIONABLE: readonly Screen[] = ['warn', 'instruction', 'table', 'series', 'memory', 'lesson', 'summary', 'fatigue', 'notice', 'wellbeing', 'done'];
+const ACTIONABLE: readonly Screen[] = ['warn', 'instruction', 'rest', 'table', 'series', 'memory', 'lesson', 'summary', 'fatigue', 'notice', 'wellbeing', 'done'];
 /** Notices a perfect player still meets: a diagnostic block replayed after dropped frames or restarted by the first Esc. */
 const PASSED_NOTICES: readonly string[] = ['timing', 'restart'];
 /** Screens a perfect player never sees: the bot fails on them. */
@@ -446,6 +446,7 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Scre
     switch (kind) {
       case 'warn':
       case 'instruction':
+      case 'rest':
       case 'lesson':
       case 'summary':
       case 'notice':

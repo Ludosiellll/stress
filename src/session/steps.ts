@@ -18,12 +18,14 @@ import type { TimedSeriesItem } from '../modules/numseries/generate';
 import type { TableCell, TableParams, TableTaskId } from '../modules/tables/gorbov';
 import type { TableRunResult } from '../modules/tables/score';
 import type { BlockAssessment } from './assessment';
+import type { InstructionView } from './instructionView';
 
 export { plural };
 
 /** What the session screen shows now; the UI renders `controller.step` and reports back through the controller. */
 export type Step =
-  | { kind: 'instruction'; module: ModuleId; text: string; keysHint: string }
+  /** The rule of the next part (spec §8.4): before a segment's first part, and between parts when the rule changed. */
+  | { kind: 'instruction'; view: InstructionView }
   | {
       kind: 'reaction_block';
       module: ReactionModuleId;
@@ -69,6 +71,12 @@ export type Step =
     }
   /** A one-time lesson before a new kind of block (F13: the strategy before the first 3×3 card); ackLesson() goes on. */
   | { kind: 'lesson'; lines: readonly string[] }
+  /**
+   * Between two parts of an exercise (spec §7.8): `part` is the number of the next one, `of` the parts the segment plays
+   * (plannedParts); `line` is about the part just finished (restLine), null: none. continueAfterRest() starts the part.
+   */
+  | { kind: 'rest'; module: ModuleId; part: number; of: number; line: string | null }
+  /** Until task U4b1: after the last part of a segment, and after every block of a diagnostic. */
   | { kind: 'summary'; view: BlockSummaryView }
   /**
    * Diagnostics: the block is played again, and this says why; ackNotice() starts it. A reaction block that was

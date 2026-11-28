@@ -303,6 +303,43 @@ function segmentMappingSeed(ctx: Pick<PlanContext, 'planSeed' | 'segmentIndex'>)
   return deriveSeed(ctx.planSeed, 'map:' + String(ctx.segmentIndex));
 }
 
+/**
+ * The length of a part of `blockSize` signals (a table, a memory part), for the number of parts of a segment with a time
+ * budget (spec §6.4). «Красно-чёрная таблица» and number series have none: they play a fixed number of parts.
+ */
+export const NOMINAL_PART_MS: Readonly<Partial<Record<ModuleId, number>>> = {
+  pzmr: 35_000,
+  szmr: 45_000,
+  gonogo: 45_000,
+  rdo: 40_000,
+  pomeh: 45_000,
+  stroop: 45_000,
+  taskswitch: 50_000,
+  schulte: 40_000,
+  memory: 75_000,
+};
+export const MAX_PARTS = 12;
+
+/**
+ * The parts a segment plays, fixed when it starts from its first block's plan (§6.4): a long series plays one; a
+ * segment without a budget its `runs` (1 without); otherwise clamp(round(budgetMs · scale / (NOMINAL_PART_MS[module] ·
+ * sizeFactor)), 1, MAX_PARTS), where sizeFactor = mod.trials(first.params) / mod.blockSize for a reaction exercise — the
+ * signals of the level without the e2e scale — and 1 for the tables and memory. RangeError for a budget on an exercise
+ * without NOMINAL_PART_MS.
+ */
+export function plannedParts(segment: Segment, first: BlockPlan, scale: number): number {
+  if (segment.purpose === 'test_format') return 1;
+  if (segment.budgetMs === 0) return segment.runs ?? 1;
+  const nominalMs = NOMINAL_PART_MS[segment.module];
+  if (nominalMs === undefined) throw new RangeError(`plannedParts: ${segment.module} has no nominal part, so its segment cannot have a time budget`);
+  let sizeFactor = 1;
+  if (first.kind === 'reaction') {
+    const mod = reactionModules[first.module];
+    sizeFactor = mod.trials(first.params) / mod.blockSize;
+  }
+  return Math.min(MAX_PARTS, Math.max(1, Math.round((segment.budgetMs * scale) / (nominalMs * sizeFactor))));
+}
+
 /** Every block of a finisher; the odd blocks (1, 3, …) of a plateau mix. */
 export function isOverloadBlock(segment: Segment, blockIndex: number): boolean {
   return segment.overload === 'finisher' || (segment.overload === 'mix' && blockIndex % 2 === 1);

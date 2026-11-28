@@ -6,7 +6,6 @@ import { planFree, type SessionPlan } from '../../engine/planner';
 import { CARD_AUDIO, CARD_LESSON } from '../../modules/memory/params';
 import type { TimedSeriesItem } from '../../modules/numseries/generate';
 import { NO_STRESSORS } from '../../modules/reaction/common';
-import { moduleTitles } from '../../modules/registry';
 import type { BlockTimeline, TrialSpec } from '../../engine/reaction/types';
 import type { DiscardOutcome, SessionStartOptions } from '../../session/controller';
 import { DIAGNOSTIC_RESTART_NOTICE, UNRELIABLE_REPLAY_NOTICE, type BlockSummaryView, type Step, type StepOf } from '../../session/steps';
@@ -39,10 +38,21 @@ const REACTION: StepOf<'reaction_block'> = {
 
 const INSTRUCTION: StepOf<'instruction'> = {
   kind: 'instruction',
-  module: 'pzmr',
-  text: 'Как только появится красный круг, жми пробел.',
-  keysHint: 'Пробел',
+  view: {
+    exercise: 'pzmr',
+    title: 'Простая реакция',
+    world: 'device',
+    partLabel: null,
+    partsLine: '9 частей, около 5 минут',
+    rule: 'Как только появится красный круг, жми пробел.',
+    keys: [{ key: 'Пробел', meaning: null }],
+    keysNote: null,
+    badges: [],
+    alias: 'На отборе это называют: ПЗМР.',
+  },
 };
+
+const REST: StepOf<'rest'> = { kind: 'rest', module: 'pzmr', part: 2, of: 9, line: 'Без ошибок.' };
 
 const SUMMARY: BlockSummaryView = {
   module: 'pzmr',
@@ -94,8 +104,8 @@ const SERIES: StepOf<'numseries_block'> = {
 };
 
 /** A controller double: each test scripts what the calls do to `step`. */
-type FakeDriver = { step: Step; escAllowed: boolean } & {
-  [K in Exclude<keyof SessionDriver, 'step' | 'escAllowed'>]: Mock<SessionDriver[K]>;
+type FakeDriver = { step: Step; escAllowed: boolean; summaries: readonly BlockSummaryView[] } & {
+  [K in Exclude<keyof SessionDriver, 'step' | 'escAllowed' | 'summaries'>]: Mock<SessionDriver[K]>;
 };
 
 const RESTARTED: DiscardOutcome = { kind: 'restarted' };
@@ -109,6 +119,7 @@ function fakeDriver(first: Step): FakeDriver {
   return {
     step: first,
     escAllowed: true,
+    summaries: [],
     ackInstruction: vi.fn(),
     submitReaction: vi.fn(() => Promise.resolve()),
     submitTable: vi.fn(() => Promise.resolve()),
@@ -116,6 +127,7 @@ function fakeDriver(first: Step): FakeDriver {
     submitMemory: vi.fn(() => Promise.resolve()),
     discardBlock: vi.fn(() => Promise.resolve(RESTARTED)),
     continueAfterSummary: vi.fn(() => Promise.resolve()),
+    continueAfterRest: vi.fn(() => Promise.resolve()),
     answerFatigue: vi.fn(() => Promise.resolve()),
     retrySave: vi.fn(() => Promise.resolve()),
     retryHistory: vi.fn(() => Promise.resolve()),
@@ -207,7 +219,7 @@ describe('Session start', () => {
     expect(options).toMatchObject({ repo, plan: PLAN, layout: 'pult', appVersion: '9.9.9', scale: 1 });
     expect(options.now()).toBeInstanceOf(Date);
     expect(screen.getByRole('region', { name: 'Сессия' })).toBeTruthy();
-    expect(screen.getByText(INSTRUCTION.text)).toBeTruthy();
+    expect(screen.getByText(INSTRUCTION.view.rule)).toBeTruthy();
   });
 
   it('a slow controller start: «Загрузка…» until the first step is on screen', async () => {
@@ -221,7 +233,7 @@ describe('Session start', () => {
     expect(loadingSeen).toBe(true);
     // renderSession returns once the first step has replaced «Загрузка…».
     expect(screen.queryByText('Загрузка…')).toBeNull();
-    expect(screen.getByText(INSTRUCTION.text)).toBeTruthy();
+    expect(screen.getByText(INSTRUCTION.view.rule)).toBeTruthy();
   });
 
   it('the key that starts a block with sound applies the saved volume and unlocks the audio in that key press (M4)', async () => {
@@ -376,6 +388,7 @@ describe('Session hooks (spec §8.14)', () => {
     const done: Step = { kind: 'done', sessionId: 's', diagnostic: null, seriesTotal: null, indexDeferred: false, comparison: null, layout: 'keyboard' };
     const cases: Array<[Step, string, Record<string, string>]> = [
       [INSTRUCTION, 'instruction', { 'Начать (Enter)': 'primary' }],
+      [REST, 'rest', { 'Дальше (Enter)': 'primary' }],
       [REACTION, 'reaction', {}],
       [TABLE, 'table', {}],
       [SERIES, 'series', {}],
@@ -422,7 +435,8 @@ describe('Session hooks (spec §8.14)', () => {
 describe('Session steps', () => {
   it('renders the view of each step kind', async () => {
     const cases: Array<[Step, () => HTMLElement]> = [
-      [INSTRUCTION, () => screen.getByText('Нажми Enter, чтобы начать. Esc — пауза.')],
+      [INSTRUCTION, () => screen.getByText('Esc — пауза')],
+      [REST, () => screen.getByRole('heading', { name: 'Часть 2 из 9' })],
       [REACTION, () => document.querySelector('canvas') as HTMLElement],
       [TABLE, () => screen.getByRole('group', { name: 'Таблица' })],
       [SERIES, () => screen.getByRole('textbox', { name: 'Ответ' })],
@@ -472,6 +486,7 @@ describe('Session steps', () => {
     const c = fakeDriver(INSTRUCTION);
     c.ackInstruction.mockImplementation(() => {
       c.step = { kind: 'summary', view: SUMMARY };
+      c.summaries = [SUMMARY];
     });
     c.continueAfterSummary.mockImplementation(() => {
       c.step = { kind: 'fatigue_prompt', module: 'pzmr' };
@@ -497,7 +512,7 @@ describe('Session steps', () => {
     await click('Пропустить');
     expect(c.submitWellbeing).toHaveBeenCalledWith(null);
     expect(screen.getByText('Сессия завершена')).toBeTruthy();
-    // The block summaries seen during the session.
+    // The summaries of the parts stored in the session.
     expect(screen.getByText('ПЗМР: блоков 1, уровень 2,0 → 3,5')).toBeTruthy();
     await waitFor(() => {
       expect(platform.fullscreen).toEqual([true, false]);
@@ -518,9 +533,8 @@ describe('Session steps', () => {
     await renderSession(c);
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'ПЗМР' }));
     await press('Enter');
-    expect(document.activeElement?.textContent).toBe(moduleTitles.pzmr);
-    expect(document.activeElement?.tagName).toBe('H2');
-    expect(document.activeElement).not.toBe(document.body);
+    // The instruction's main button has the focus: the heading does not take it away.
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Начать (Enter)' }));
     await click('Начать (Enter)');
     // The answer field has autofocus; the heading does not take it away.
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Ответ' }));
@@ -538,7 +552,7 @@ describe('Session steps', () => {
     expect(document.activeElement?.tagName).toBe('H2');
     await press('Enter');
     expect(c.ackLesson).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(INSTRUCTION.text)).toBeTruthy();
+    expect(screen.getByText(INSTRUCTION.view.rule)).toBeTruthy();
 
     cleanup();
     const clicked = fakeDriver({ kind: 'lesson', lines: CARD_LESSON });
@@ -548,7 +562,7 @@ describe('Session steps', () => {
     await renderSession(clicked);
     await click('Понятно (Enter)');
     expect(clicked.ackLesson).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(INSTRUCTION.text)).toBeTruthy();
+    expect(screen.getByText(INSTRUCTION.view.rule)).toBeTruthy();
   });
 
   it('Escape on the lesson pauses; going on brings the lesson back', async () => {
@@ -560,6 +574,56 @@ describe('Session steps', () => {
     expect(c.discardBlock).not.toHaveBeenCalled();
     await click('Продолжить');
     expect(document.querySelector('.lesson')).not.toBeNull();
+  });
+
+  it('the rest between parts: Enter starts the next part, a part with sound unlocks the audio in that key press (§7.8, M4)', async () => {
+    const order: string[] = [];
+    const audio: AudioOut = {
+      available: true,
+      unlock: vi.fn<AudioOut['unlock']>(() => {
+        order.push('unlock');
+        return Promise.resolve();
+      }),
+      setVolume: vi.fn<AudioOut['setVolume']>(),
+      prepare: vi.fn<AudioOut['prepare']>(() => null),
+      hold: vi.fn<AudioOut['hold']>(() => () => undefined),
+    };
+    const c = fakeDriver(REST);
+    c.continueAfterRest.mockImplementation(() => {
+      order.push('continue');
+      c.step = { ...REACTION, layers: { noise: null, audio: { layers: ['hum'], gain: 0.5 }, gate: 'all', noiseGate: 'noisy', seed: 1 } };
+      return Promise.resolve();
+    });
+    await renderSession(c, { audio });
+    expect(screen.getByText('Без ошибок.')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Дальше (Enter)' }));
+    let inKeyPress: string[] = [];
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+      inKeyPress = [...order];
+      await Promise.resolve();
+    });
+    await nextTask();
+    expect(inKeyPress).toEqual(['continue', 'unlock']);
+    expect(c.continueAfterRest).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('canvas')).not.toBeNull();
+  });
+
+  it('Escape on the rest pauses; going on brings the rest back, the button goes on', async () => {
+    const c = fakeDriver(REST);
+    c.continueAfterRest.mockImplementation(() => {
+      c.step = REACTION;
+      return Promise.resolve();
+    });
+    await renderSession(c);
+    await press('Escape');
+    expect(screen.getByRole('heading', { name: 'Пауза' })).toBeTruthy();
+    expect(c.discardBlock).not.toHaveBeenCalled();
+    await click('Продолжить');
+    expect(shownScreen()).toBe('rest');
+    await click('Дальше (Enter)');
+    expect(c.continueAfterRest).toHaveBeenCalledTimes(1);
+    expect(shownScreen()).toBe('reaction');
   });
 
   it('a diagnostic replay notice: Enter starts the replayed block (I1)', async () => {
@@ -1165,7 +1229,7 @@ describe('Session save errors and failures', () => {
     expect(screen.queryByRole('heading', { name: 'Пауза' })).toBeNull();
     await click('Повторить');
     expect(c.retryHistory).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Нажми Enter, чтобы начать. Esc — пауза.')).toBeTruthy();
+    expect(screen.getByText('Esc — пауза')).toBeTruthy();
     expect(onExit).not.toHaveBeenCalled();
   });
 
