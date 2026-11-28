@@ -8,7 +8,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { describePattern, type Params, type PatternChecks } from '../../../tests/kit/patternKit';
-import { createRng, deriveSeed, type Rng } from '../../engine/rng';
+import { createRng, deriveSeed } from '../../engine/rng';
 import { showAnswer } from '../tasks/answer';
 import { generateTask } from '../tasks/select';
 import type { PatternDef, TaskItem } from '../tasks/types';
@@ -18,12 +18,16 @@ import {
   DEFS,
   ORDER_FORMS,
   REL_FORMS,
+  CAT_TEXT_LIMIT,
+  catBuild,
+  catFits,
   firstFitting,
   sameWords,
   verdictByModels,
   verdictByOrders,
   type CatStatement,
   type OrderStatement,
+  type RelStatement,
 } from './syllogism';
 
 type V = 'true' | 'false' | 'unknown';
@@ -74,32 +78,44 @@ const ALL = (x: G, y: G): S => ['all', x, y];
 const NO = (x: G, y: G): S => ['none', x, y];
 const SOME = (x: G, y: G): S => ['some', x, y];
 const SOME_NOT = (x: G, y: G): S => ['someNot', x, y];
-/** The slots of the spec's explanations take the case the sentence needs: «входят в {B}» is «входят в число {B.genPl}». */
+/**
+ * The table of L-R31 (review-L11-findings.md), in its order. The slots of the explanations take the case the sentence
+ * needs («среди {B.genPl}», «входят в число {B.genPl}»); C1, C2, C9, C4, C8, U3 and U8 are worded shorter than in the
+ * findings so that every explanation fits 90 characters with any three nouns of the list.
+ */
 const BOTH_IN_B = ({ B }: Nouns): string => `Обе группы входят в число ${B.genPl}, но друг о друге ничего не сказано.`;
+const NONE_OF_C_IN_B = ({ A, B, C }: Nouns): string => `Все ${A.nomPl} — среди ${B.genPl}, а среди ${B.genPl} нет ${C.genPl}.`;
 const CAT: Readonly<Record<string, CatRow>> = {
-  C1: { p: [ALL('A', 'B'), ALL('B', 'C')], c: ALL('A', 'C'), verdict: 'true', d: 950, why: ({ A, B, C }) => `Все ${A.nomPl} входят в число ${B.genPl}, а все ${B.nomPl} — в число ${C.genPl}.` },
-  C2: { p: [ALL('A', 'B'), NO('B', 'C')], c: NO('A', 'C'), verdict: 'true', d: 1050, why: ({ A, B, C }) => `Все ${A.nomPl} — среди ${B.genPl}, а среди ${B.genPl} нет ни одного из ${C.genPl}.` },
+  C1: { p: [ALL('A', 'B'), ALL('B', 'C')], c: ALL('A', 'C'), verdict: 'true', d: 1050, why: ({ A, B, C }) => `Все ${A.nomPl} — среди ${B.genPl}, а все ${B.nomPl} — среди ${C.genPl}.` },
+  C2: { p: [ALL('A', 'B'), NO('B', 'C')], c: NO('A', 'C'), verdict: 'true', d: 1050, why: NONE_OF_C_IN_B },
   C3: { p: [SOME('A', 'B'), ALL('B', 'C')], c: SOME('A', 'C'), verdict: 'true', d: 1050, why: ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, входят и в число ${C.genPl}.` },
-  C4: { p: [SOME('A', 'B'), NO('B', 'C')], c: SOME_NOT('A', 'C'), verdict: 'true', d: 1150, why: ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, в число ${C.genPl} входить не могут.` },
-  C5: { p: [ALL('B', 'A'), ALL('B', 'C')], c: SOME('A', 'C'), verdict: 'true', d: 1300, why: ({ A, B, C }) => `Каждый из ${B.genPl} — и ${A.nomSg}, и ${C.nomSg} сразу.` },
-  C6: { p: [ALL('A', 'B'), ALL('B', 'C')], c: SOME('A', 'C'), verdict: 'true', d: 1200, why: ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}, значит, некоторые — тем более.` },
+  C9: { p: [ALL('A', 'B'), NO('B', 'C')], c: NO('C', 'A'), verdict: 'true', d: 1100, why: NONE_OF_C_IN_B },
+  C4: { p: [SOME('A', 'B'), NO('B', 'C')], c: SOME_NOT('A', 'C'), verdict: 'true', d: 1150, why: ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, не могут быть среди ${C.genPl}.` },
   C7: { p: [ALL('A', 'B'), NO('C', 'B')], c: NO('A', 'C'), verdict: 'true', d: 1150, why: ({ A, B, C }) => `Все ${A.nomPl} — среди ${B.genPl}, а из ${C.genPl} там никого нет.` },
-  C8: { p: [ALL('A', 'B'), ALL('B', 'C')], c: SOME('C', 'A'), verdict: 'true', d: 1300, why: ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}: эти люди и есть ${C.nomPl}, которые ${A.nomPl}.` },
+  C6: { p: [ALL('A', 'B'), ALL('B', 'C')], c: SOME('A', 'C'), verdict: 'true', d: 1200, why: ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}, значит, некоторые — тем более.` },
+  C5: { p: [ALL('B', 'A'), ALL('B', 'C')], c: SOME('A', 'C'), verdict: 'true', d: 1300, why: ({ A, B, C }) => `Каждый из ${B.genPl} — и ${A.nomSg}, и ${C.nomSg} сразу.` },
+  C8: { p: [ALL('A', 'B'), ALL('B', 'C')], c: SOME('C', 'A'), verdict: 'true', d: 1350, why: ({ A, C }) => `Все ${A.nomPl} — ${C.nomPl}: эти люди и есть ${C.nomPl}, которые ${A.nomPl}.` },
   F1: { p: [ALL('A', 'B'), ALL('B', 'C')], c: NO('A', 'C'), verdict: 'false', d: 1050, why: ({ A, C }) => `Наоборот: все ${A.nomPl} входят в число ${C.genPl}.` },
+  F4: { p: [ALL('A', 'B'), NO('B', 'C')], c: ALL('A', 'C'), verdict: 'false', d: 1050, why: ({ A, C }) => `Ни один из ${A.genPl} не входит в число ${C.genPl}.` },
+  F9: { p: [ALL('A', 'B'), NO('B', 'C')], c: SOME('C', 'A'), verdict: 'false', d: 1100, why: ({ A, C }) => `Ни один из ${C.genPl} не может входить в число ${A.genPl}.` },
   F2: { p: [ALL('A', 'B'), ALL('B', 'C')], c: SOME_NOT('A', 'C'), verdict: 'false', d: 1150, why: ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}, исключений нет.` },
   F3: { p: [ALL('A', 'B'), NO('B', 'C')], c: SOME('A', 'C'), verdict: 'false', d: 1150, why: ({ A, C }) => `Ни один из ${A.genPl} не может входить в число ${C.genPl}.` },
-  F4: { p: [ALL('A', 'B'), NO('B', 'C')], c: ALL('A', 'C'), verdict: 'false', d: 1100, why: ({ A, C }) => `Ни один из ${A.genPl} не входит в число ${C.genPl}.` },
+  F7: { p: [SOME('A', 'B'), NO('B', 'C')], c: ALL('A', 'C'), verdict: 'false', d: 1150, why: ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, в число ${C.genPl} не входят.` },
   F5: { p: [SOME('A', 'B'), ALL('B', 'C')], c: NO('A', 'C'), verdict: 'false', d: 1200, why: ({ A, C }) => `Некоторые ${A.nomPl} точно входят в число ${C.genPl}.` },
-  F6: { p: [ALL('B', 'A'), ALL('B', 'C')], c: NO('A', 'C'), verdict: 'false', d: 1300, why: ({ A, B, C }) => `Каждый из ${B.genPl} — и ${A.nomSg}, и ${C.nomSg}.` },
+  F8: { p: [NO('A', 'B'), ALL('C', 'B')], c: SOME('A', 'C'), verdict: 'false', d: 1250, why: ({ A, B, C }) => `Все ${C.nomPl} — среди ${B.genPl}, а ${A.genPl} среди них нет.` },
+  F10: { p: [ALL('B', 'A'), NO('B', 'C')], c: ALL('A', 'C'), verdict: 'false', d: 1300, why: ({ A, B, C }) => `Каждый из ${B.genPl} — ${A.nomSg}, но не ${C.nomSg}.` },
+  F6: { p: [ALL('B', 'A'), ALL('B', 'C')], c: NO('A', 'C'), verdict: 'false', d: 1350, why: ({ A, B, C }) => `Каждый из ${B.genPl} — и ${A.nomSg}, и ${C.nomSg}.` },
+  U10: { p: [ALL('A', 'B'), ALL('A', 'C')], c: ALL('B', 'C'), verdict: 'unknown', d: 1050, why: ({ A, B }) => `Про ${B.genPl}, которые не ${A.nomPl}, ничего не сказано.` },
+  U7: { p: [SOME('A', 'B'), ALL('B', 'C')], c: ALL('A', 'C'), verdict: 'unknown', d: 1100, why: ({ A }) => `Про остальных ${A.genPl} ничего не известно.` },
   U1: { p: [ALL('A', 'B'), ALL('C', 'B')], c: ALL('A', 'C'), verdict: 'unknown', d: 1200, why: BOTH_IN_B },
-  U2: { p: [ALL('A', 'B'), ALL('C', 'B')], c: SOME('A', 'C'), verdict: 'unknown', d: 1300, why: BOTH_IN_B },
-  U3: { p: [ALL('A', 'B'), ALL('B', 'C')], c: ALL('C', 'A'), verdict: 'unknown', d: 1200, why: ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}, но среди ${C.genPl} могут быть и другие.` },
-  U4: { p: [SOME('A', 'B'), SOME('B', 'C')], c: SOME('A', 'C'), verdict: 'unknown', d: 1250, why: ({ B }) => `Это могут быть разные ${B.nomPl}.` },
+  U3: { p: [ALL('A', 'B'), ALL('B', 'C')], c: ALL('C', 'A'), verdict: 'unknown', d: 1200, why: ({ A, C }) => `Все ${A.nomPl} — ${C.nomPl}, но среди ${C.genPl} могут быть и другие.` },
+  U11: { p: [SOME('A', 'B'), NO('B', 'C')], c: SOME('A', 'C'), verdict: 'unknown', d: 1200, why: ({ A, B }) => `Про ${A.genPl}, которые не ${B.nomPl}, ничего не сказано.` },
+  U4: { p: [SOME('A', 'B'), SOME('B', 'C')], c: SOME('A', 'C'), verdict: 'unknown', d: 1250, why: ({ A, B, C }) => `Это могут быть разные ${B.nomPl}: одни — ${A.nomPl}, другие — ${C.nomPl}.` },
   U5: { p: [ALL('A', 'B'), SOME('B', 'C')], c: SOME('A', 'C'), verdict: 'unknown', d: 1250, why: ({ A, B, C }) => `${cap(C.nomPl)} могут оказаться среди тех ${B.genPl}, которые не ${A.nomPl}.` },
+  U2: { p: [ALL('A', 'B'), ALL('C', 'B')], c: SOME('A', 'C'), verdict: 'unknown', d: 1300, why: BOTH_IN_B },
   U6: { p: [NO('A', 'B'), NO('B', 'C')], c: NO('A', 'C'), verdict: 'unknown', d: 1300, why: ({ A, C }) => `О связи ${A.genPl} и ${C.genPl} не сказано ничего.` },
-  U7: { p: [SOME('A', 'B'), ALL('B', 'C')], c: ALL('A', 'C'), verdict: 'unknown', d: 1200, why: ({ A }) => `Про остальных ${A.genPl} ничего не известно.` },
-  U8: { p: [ALL('A', 'B'), NO('C', 'A')], c: NO('C', 'B'), verdict: 'unknown', d: 1350, why: ({ A, B, C }) => `Среди ${B.genPl} могут быть люди, которые не ${A.nomPl}; среди них могут быть ${C.nomPl}.` },
   U9: { p: [SOME('A', 'B'), ALL('B', 'C')], c: SOME_NOT('A', 'C'), verdict: 'unknown', d: 1300, why: ({ A, C }) => `Остальные ${A.nomPl} могут тоже входить в число ${C.genPl}, а могут и нет.` },
+  U8: { p: [ALL('A', 'B'), NO('C', 'A')], c: NO('C', 'B'), verdict: 'unknown', d: 1350, why: ({ A, B, C }) => `Среди ${B.genPl} могут быть не только ${A.nomPl}, но и ${C.nomPl}.` },
 };
 const CAT_NAMES = Object.keys(CAT);
 const catRow = (name: string): CatRow => {
@@ -154,7 +170,7 @@ function catVerdict(premises: readonly S[], conclusion: S, r: Reading = SPEC_REA
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// l_order: the table of §3.6.2, and places with ties
+// l_order: the table of L-R31, and places with ties
 
 type Rel = '>' | '<' | '=';
 type OS = readonly [string, Rel, string];
@@ -166,16 +182,24 @@ interface OrderRow {
 }
 const ORDER: Readonly<Record<string, OrderRow>> = {
   O1: { p: [['X', '>', 'Y'], ['Y', '>', 'Z']], c: ['X', '>', 'Z'], verdict: 'true', d: 850 },
-  O2: { p: [['X', '>', 'Y'], ['Y', '>', 'Z']], c: ['Z', '>', 'X'], verdict: 'false', d: 900 },
-  O3: { p: [['X', '>', 'Y'], ['Y', '>', 'Z']], c: ['X', '=', 'Z'], verdict: 'false', d: 950 },
+  O11: { p: [['X', '=', 'Y'], ['Z', '=', 'Y']], c: ['X', '=', 'Z'], verdict: 'true', d: 900 },
   O4: { p: [['X', '=', 'Y'], ['Y', '<', 'Z']], c: ['X', '<', 'Z'], verdict: 'true', d: 950 },
-  O5: { p: [['X', '>', 'Y'], ['X', '>', 'Z']], c: ['Y', '>', 'Z'], verdict: 'unknown', d: 1050 },
-  O6: { p: [['X', '>', 'Y'], ['Z', '>', 'Y']], c: ['X', '>', 'Z'], verdict: 'unknown', d: 1050 },
   O7: { p: [['X', '>', 'Y'], ['Z', '<', 'Y']], c: ['X', '>', 'Z'], verdict: 'true', d: 1000 },
   O8: { p: [['X', '>', 'Y'], ['Y', '>', 'Z'], ['Z', '>', 'W']], c: ['X', '>', 'W'], verdict: 'true', d: 1050 },
+  O16: { p: [['X', '>', 'Y'], ['Y', '=', 'Z'], ['Z', '>', 'W']], c: ['X', '>', 'W'], verdict: 'true', d: 1150 },
+  O19: { p: [['X', '>', 'Y'], ['Z', '<', 'Y'], ['Z', '>', 'W']], c: ['X', '>', 'W'], verdict: 'true', d: 1200 },
+  O2: { p: [['X', '>', 'Y'], ['Y', '>', 'Z']], c: ['Z', '>', 'X'], verdict: 'false', d: 850 },
+  O3: { p: [['X', '>', 'Y'], ['Y', '>', 'Z']], c: ['X', '=', 'Z'], verdict: 'false', d: 950 },
+  O13: { p: [['X', '=', 'Y'], ['Y', '>', 'Z']], c: ['Z', '>', 'X'], verdict: 'false', d: 1000 },
   O9: { p: [['X', '>', 'Y'], ['Y', '>', 'Z'], ['Z', '>', 'W']], c: ['W', '>', 'Y'], verdict: 'false', d: 1100 },
+  O18: { p: [['X', '>', 'Y'], ['Z', '<', 'Y'], ['W', '<', 'Z']], c: ['W', '>', 'Y'], verdict: 'false', d: 1200 },
+  O12: { p: [['X', '>', 'Y'], ['Z', '>', 'W']], c: ['X', '>', 'Z'], verdict: 'unknown', d: 850 },
+  O5: { p: [['X', '>', 'Y'], ['X', '>', 'Z']], c: ['Y', '>', 'Z'], verdict: 'unknown', d: 950 },
+  O6: { p: [['X', '>', 'Y'], ['Z', '>', 'Y']], c: ['X', '>', 'Z'], verdict: 'unknown', d: 1050 },
+  O14: { p: [['X', '>', 'Z'], ['Y', '>', 'Z']], c: ['X', '=', 'Y'], verdict: 'unknown', d: 1050 },
+  O15: { p: [['X', '>', 'Y'], ['Y', '<', 'Z']], c: ['X', '<', 'Z'], verdict: 'unknown', d: 1100 },
+  O17: { p: [['X', '=', 'Y'], ['Y', '>', 'Z'], ['W', '>', 'Z']], c: ['X', '>', 'W'], verdict: 'unknown', d: 1150 },
   O10: { p: [['X', '>', 'Y'], ['Y', '>', 'Z'], ['W', '>', 'Z']], c: ['X', '>', 'W'], verdict: 'unknown', d: 1200 },
-  O11: { p: [['X', '=', 'Y'], ['Z', '=', 'Y']], c: ['X', '=', 'Z'], verdict: 'true', d: 900 },
 };
 const ORDER_NAMES = Object.keys(ORDER);
 const orderRow = (name: string): OrderRow => {
@@ -214,24 +238,38 @@ function onlyOrder(premises: readonly OS[]): string | null {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// l_rel: the table of §3.6.3, and every relation between three neighbours
+// l_rel: the table of L-R31, and every relation between three neighbours
 
-type RS = readonly [string, string, boolean];
+/** [who, to whom, done (false: «не …»), written with the words the other way round («Соседу Б позвонил сосед А.»)]. */
+type RS = readonly [string, string, boolean, boolean];
 interface RelRow {
+  p: readonly RS[];
   c: RS;
   verdict: V;
   d: number;
 }
-const REL_PREMISES: readonly RS[] = [
-  ['X', 'Y', true],
-  ['Y', 'Z', true],
+/** P1: X R Y; Y R Z. P2: X R Y; Y не R Z. */
+const P1: readonly RS[] = [
+  ['X', 'Y', true, false],
+  ['Y', 'Z', true, false],
+];
+const P2: readonly RS[] = [
+  ['X', 'Y', true, false],
+  ['Y', 'Z', false, false],
 ];
 const REL: Readonly<Record<string, RelRow>> = {
-  R1: { c: ['X', 'Z', true], verdict: 'unknown', d: 1100 },
-  R2: { c: ['X', 'Z', false], verdict: 'unknown', d: 1150 },
-  R3: { c: ['Y', 'X', true], verdict: 'unknown', d: 1150 },
-  R4: { c: ['Y', 'Z', false], verdict: 'false', d: 950 },
-  R5: { c: ['X', 'Y', true], verdict: 'true', d: 900 },
+  R5: { p: P1, c: ['X', 'Y', true, false], verdict: 'true', d: 900 },
+  R7: { p: P1, c: ['X', 'Y', true, true], verdict: 'true', d: 1000 },
+  R10: { p: P2, c: ['Y', 'Z', false, true], verdict: 'true', d: 1100 },
+  R4: { p: P1, c: ['Y', 'Z', false, false], verdict: 'false', d: 900 },
+  R8: { p: P2, c: ['Y', 'Z', true, false], verdict: 'false', d: 1000 },
+  R11: { p: P2, c: ['X', 'Y', false, true], verdict: 'false', d: 1100 },
+  R6: { p: P1, c: ['Z', 'X', true, false], verdict: 'unknown', d: 900 },
+  R9: { p: P2, c: ['Z', 'X', false, false], verdict: 'unknown', d: 1000 },
+  R1: { p: P1, c: ['X', 'Z', true, false], verdict: 'unknown', d: 1100 },
+  R2: { p: P1, c: ['X', 'Z', false, false], verdict: 'unknown', d: 1100 },
+  R3: { p: P1, c: ['Y', 'X', true, false], verdict: 'unknown', d: 1100 },
+  R12: { p: P2, c: ['Y', 'X', true, true], verdict: 'unknown', d: 1100 },
 };
 const REL_NAMES = Object.keys(REL);
 const relRow = (name: string): RelRow => {
@@ -255,29 +293,43 @@ function relVerdict(premises: readonly RS[], conclusion: RS): V {
 // ---------------------------------------------------------------------------------------------------------------
 // The tables of the spec are claims: proved here
 
-describe('the form tables of §3.6 are proved by enumeration', () => {
-  it('l_cat: every one of the 23 verdicts holds in all 128 models with A, B, C non-empty and both statements true', () => {
+describe('the form tables of L-R31 (§3.6) are proved by enumeration', () => {
+  it('l_cat: every one of the 30 verdicts holds in all 128 models with A, B, C non-empty and both statements true', () => {
     const wrong = CAT_NAMES.filter((name) => catVerdict(catRow(name).p, catRow(name).c) !== catRow(name).verdict);
     expect(wrong).toEqual([]);
-    expect(CAT_NAMES).toHaveLength(23);
+    expect(CAT_NAMES).toHaveLength(30);
   });
 
-  it('l_order: every one of the 11 verdicts holds over all placings with ties', () => {
+  it('l_order: every one of the 19 verdicts holds over all placings with ties', () => {
     const wrong = ORDER_NAMES.filter((name) => orderVerdict(orderRow(name).p, orderRow(name).c) !== orderRow(name).verdict);
     expect(wrong).toEqual([]);
-    expect(ORDER_NAMES).toHaveLength(11);
+    expect(ORDER_NAMES).toHaveLength(19);
   });
 
-  it('l_rel: every one of the 5 verdicts holds over all relations between three neighbours', () => {
-    const wrong = REL_NAMES.filter((name) => relVerdict(REL_PREMISES, relRow(name).c) !== relRow(name).verdict);
+  it('l_rel: every one of the 12 verdicts holds over all relations between three neighbours', () => {
+    const wrong = REL_NAMES.filter((name) => relVerdict(relRow(name).p, relRow(name).c) !== relRow(name).verdict);
     expect(wrong).toEqual([]);
-    expect(REL_NAMES).toHaveLength(5);
+    expect(REL_NAMES).toHaveLength(12);
   });
 
   it('the forms «верно» and «неверно» of l_order leave exactly one order: the explanation can show it', () => {
     for (const name of ORDER_NAMES) {
       const row = orderRow(name);
       if (row.verdict !== 'unknown') expect(onlyOrder(row.p), name).not.toBeNull();
+    }
+  });
+
+  it('follow the rule of the tables: every verdict has a form at dMin and at dMax, its forms at most 100 apart', () => {
+    const tables: readonly (readonly { verdict: V; d: number }[])[] = [Object.values(CAT), Object.values(ORDER), Object.values(REL)];
+    for (const table of tables) {
+      const ds = table.map((r) => r.d);
+      const [dMin, dMax] = [Math.min(...ds), Math.max(...ds)];
+      for (const v of VERDICTS) {
+        const own = [...new Set(table.filter((r) => r.verdict === v).map((r) => r.d))].sort((x, y) => x - y);
+        expect(own[0], v).toBe(dMin);
+        expect(own.at(-1), v).toBe(dMax);
+        for (let i = 1; i < own.length; i++) expect((own[i] ?? 0) - (own[i - 1] ?? 0), v).toBeLessThanOrEqual(100);
+      }
     }
   });
 });
@@ -293,11 +345,14 @@ describe('the reading of §3.6.1 is pinned: groups are not empty, «некото
     expect(verdictByModels(c6.premises, c6.conclusion)).toBe('true');
   });
 
-  it('C5, C8, F1, F4, F6 rest on non-empty groups too (§3.6.1 rule 5): each flips when a group may be empty', () => {
-    for (const name of ['C5', 'C8', 'F1', 'F4', 'F6']) {
-      const { p, c, verdict } = catRow(name);
-      expect(catVerdict(p, c, { emptyGroups: true, some: 'atLeastOne' }), name).not.toBe(verdict);
-    }
+  it('the verdicts that rest on non-empty groups (§3.6.1 rule 5) are those of C5, C6, C8, F1, F4, F6, F10', () => {
+    const flips = CAT_NAMES.filter((name) => catVerdict(catRow(name).p, catRow(name).c, { emptyGroups: true, some: 'atLeastOne' }) !== catRow(name).verdict);
+    expect([...flips].sort()).toEqual(['C5', 'C6', 'C8', 'F1', 'F10', 'F4', 'F6']);
+  });
+
+  it('the verdicts that rest on «некоторые» being «maybe all» are those of C3, C4, C5, C6, C8', () => {
+    const flips = CAT_NAMES.filter((name) => catVerdict(catRow(name).p, catRow(name).c, { emptyGroups: false, some: 'notAll' }) !== catRow(name).verdict);
+    expect([...flips].sort()).toEqual(['C3', 'C4', 'C5', 'C6', 'C8']);
   });
 });
 
@@ -306,29 +361,32 @@ describe('the reading of §3.6.1 is pinned: groups are not empty, «некото
 
 const asTriple = (s: CatStatement): S => [s.q, s.x, s.y];
 const asOrder = (s: OrderStatement): OS => [s.a, s.rel, s.b];
+const asRel = (s: RelStatement): RS => [s.a, s.b, s.holds, s.reversed];
 
-describe('CAT_FORMS, ORDER_FORMS, REL_FORMS are the tables of the spec', () => {
-  it('CAT_FORMS: the 23 forms in the order of the table, with their statements, verdicts and D', () => {
+describe('CAT_FORMS, ORDER_FORMS, REL_FORMS are the tables of L-R31', () => {
+  it('CAT_FORMS: the 30 forms in the order of the table, with their statements, verdicts and D', () => {
     expect(CAT_FORMS.map((f) => [f.name, f.premises.map(asTriple), asTriple(f.conclusion), f.verdict, f.d])).toEqual(
       CAT_NAMES.map((name) => [name, [...catRow(name).p], catRow(name).c, catRow(name).verdict, catRow(name).d]),
     );
   });
 
-  it('ORDER_FORMS: the 11 forms with their statements, verdicts and D', () => {
+  it('ORDER_FORMS: the 19 forms with their statements, verdicts and D', () => {
     expect(ORDER_FORMS.map((f) => [f.name, f.premises.map(asOrder), asOrder(f.conclusion), f.verdict, f.d])).toEqual(
       ORDER_NAMES.map((name) => [name, [...orderRow(name).p], orderRow(name).c, orderRow(name).verdict, orderRow(name).d]),
     );
   });
 
-  it('REL_FORMS: the 5 forms, all on the statements «X R Y», «Y R Z»', () => {
-    expect(REL_FORMS.map((f) => [f.name, f.premises.map((s) => [s.a, s.b, s.holds]), [f.conclusion.a, f.conclusion.b, f.conclusion.holds], f.verdict, f.d])).toEqual(
-      REL_NAMES.map((name) => [name, [...REL_PREMISES], relRow(name).c, relRow(name).verdict, relRow(name).d]),
+  it('REL_FORMS: the 12 forms on the statements P1 or P2, conclusions with the words in order or reversed', () => {
+    expect(REL_FORMS.map((f) => [f.name, f.premises.map(asRel), asRel(f.conclusion), f.verdict, f.d])).toEqual(
+      REL_NAMES.map((name) => [name, [...relRow(name).p], relRow(name).c, relRow(name).verdict, relRow(name).d]),
     );
   });
 
-  it('the D ranges of the definitions are the lowest and the highest D of the tables (§3.6.1, §2.6 rule 5)', () => {
+  it('the D ranges of the definitions are the lowest and the highest D of the tables (L-R31)', () => {
     const range = (ds: readonly number[]): [number, number] => [Math.min(...ds), Math.max(...ds)];
-    expect([DEFS.l_cat.dMin, DEFS.l_cat.dMax]).toEqual([950, 1350]);
+    expect([DEFS.l_cat.dMin, DEFS.l_cat.dMax]).toEqual([1050, 1350]);
+    expect([DEFS.l_order.dMin, DEFS.l_order.dMax]).toEqual([850, 1200]);
+    expect([DEFS.l_rel.dMin, DEFS.l_rel.dMax]).toEqual([900, 1100]);
     expect([DEFS.l_cat.dMin, DEFS.l_cat.dMax]).toEqual(range(CAT_NAMES.map((n) => catRow(n).d)));
     expect([DEFS.l_order.dMin, DEFS.l_order.dMax]).toEqual(range(ORDER_NAMES.map((n) => orderRow(n).d)));
     expect([DEFS.l_rel.dMin, DEFS.l_rel.dMax]).toEqual(range(REL_NAMES.map((n) => relRow(n).d)));
@@ -448,12 +506,26 @@ describe('helpers of the generator', () => {
     expect(() => sameWords(ORDER_KINDS[3] as OrderKind)).toThrow(RangeError);
   });
 
-  it('l_cat gives up (null) when no draw of three nouns fits 240 characters: an rng that always takes the last, longest nouns', () => {
-    const last: Rng = { next: () => 0.999, int: (_min, max) => max, pick: (xs) => xs[xs.length - 1] as (typeof xs)[number], shuffle: (xs) => [...xs] };
-    expect(HOBBY_NOUNS.slice(-3).map((n) => n.nomPl.length)).toEqual([13, 12, 12]);
-    // The last verdict is «неопределённо»; at 1150 its nearest forms are U1, U3, U7, and the last of them, U7, has the note.
-    expect(defOf('l_cat').build?.(last, 1150)).toBeNull();
+  it('l_cat holds its limit as a guard: a build held to 100 characters gives null at any target', () => {
+    for (const targetD of [850, 1100, 1350]) expect(catBuild(100, 1)(createRng(targetD), targetD)).toBeNull();
   });
+
+  it.each(CAT_FORMS.map((form) => [form.name, form] as const))(
+    'every ordered triple of the 44 nouns fits l_cat form %s: stem with context within 290, explanation within 90',
+    (_, form) => {
+      const misses: string[] = [];
+      for (const A of HOBBY_NOUNS) {
+        for (const B of HOBBY_NOUNS) {
+          if (B === A) continue;
+          for (const C of HOBBY_NOUNS) {
+            if (C !== A && C !== B && !catFits(form, { A, B, C }, CAT_TEXT_LIMIT)) misses.push(`${A.nomPl}, ${B.nomPl}, ${C.nomPl}`);
+          }
+        }
+      }
+      expect(CAT_TEXT_LIMIT).toBe(290);
+      expect(misses.slice(0, 5)).toEqual([]);
+    },
+  );
 
   it('firstFitting draws until a draw fits, at most `tries` times, and gives null when none did', () => {
     const rng = createRng(7);
@@ -591,8 +663,14 @@ function orderWhy(name: string, row: OrderRow, letter: (v: string) => string, ki
   if (row.verdict === 'true') return `Выстрой по порядку: ${String(onlyOrder(lettered))}.`;
   if (row.verdict === 'false') return `По порядку выходит иначе: ${String(onlyOrder(lettered))}.`;
   const plural = cap(kind.plural);
-  if (name === 'O5') return `${plural} ${pair(letter('Y'), letter('Z'))} сравнивали только с ${letter('X')}, но не друг с другом.`;
-  if (name === 'O6') return `${plural} ${pair(letter('X'), letter('Z'))} сравнивали только с ${letter('Y')}, но не друг с другом.`;
+  const onlyWith = (x: string, y: string, hub: string): string => `${plural} ${pair(letter(x), letter(y))} сравнивали только с ${letter(hub)}, но не друг с другом.`;
+  if (name === 'O5') return onlyWith('Y', 'Z', 'X');
+  if (name === 'O6' || name === 'O15') return onlyWith('X', 'Z', 'Y');
+  if (name === 'O14') return onlyWith('X', 'Y', 'Z');
+  if (name === 'O12') {
+    const [first, second] = [letter('Z'), letter('W')].sort();
+    return `${plural} ${pair(letter('X'), letter('Y'))} не сравнивали ни с ${String(first)}, ни с ${String(second)}.`;
+  }
   return `${plural} ${pair(letter('X'), letter('W'))} не сравнивали друг с другом, а ${letter('W')} сравнивали только с ${letter('Z')}.`;
 }
 
@@ -621,16 +699,33 @@ function orderConditions(item: TaskItem): void {
   check(!lines.slice(0, -1).includes(lines.at(-1) as string), () => 'the conclusion repeats a statement');
 }
 
+/** «Сосед А (не) позвонил соседу Б.» and the same fact with the words reversed, «Соседу Б (не) позвонил сосед А.» */
 function readRel(sentence: string, verb: string): RS {
-  const m = new RegExp(`^Сосед ([АБВ]) (не )?${verb} соседу ([АБВ])\\.$`).exec(sentence);
-  if (m === null) throw new Error(`not «Сосед … ${verb} соседу …»: «${sentence}»`);
-  return [m[1] as string, m[3] as string, m[2] === undefined];
+  const plain = new RegExp(`^Сосед ([АБВ]) (не )?${verb} соседу ([АБВ])\\.$`).exec(sentence);
+  if (plain !== null) return [plain[1] as string, plain[3] as string, plain[2] === undefined, false];
+  const reversed = new RegExp(`^Соседу ([АБВ]) (не )?${verb} сосед ([АБВ])\\.$`).exec(sentence);
+  if (reversed !== null) return [reversed[3] as string, reversed[1] as string, reversed[2] === undefined, true];
+  throw new Error(`not «Сосед … ${verb} соседу …» nor «Соседу … ${verb} сосед …»: «${sentence}»`);
 }
 function relWhy(name: string, letter: (v: string) => string): string {
   const said = `Сказано только про соседей ${letter('X')} и ${letter('Y')} и про ${letter('Y')} и ${letter('Z')}.`;
-  if (name === 'R1' || name === 'R2') return `${said} Про ${letter('X')} и ${letter('Z')} — ничего.`;
-  if (name === 'R3') return `${said} Обратного не сказано.`;
-  return name === 'R4' ? 'Это прямо противоречит второму утверждению.' : 'Это просто первое утверждение.';
+  const lines: Readonly<Record<string, string>> = {
+    R1: `${said} Про ${letter('X')} и ${letter('Z')} — ничего.`,
+    R2: `${said} Про ${letter('X')} и ${letter('Z')} — ничего.`,
+    R6: `${said} Про ${letter('Z')} и ${letter('X')} — ничего.`,
+    R9: `${said} Про ${letter('Z')} и ${letter('X')} — ничего.`,
+    R3: `${said} Обратного не сказано.`,
+    R12: `${said} Обратного не сказано.`,
+    R4: 'Это прямо противоречит второму утверждению.',
+    R8: 'Это прямо противоречит второму утверждению.',
+    R5: 'Это просто первое утверждение.',
+    R7: 'Это первое утверждение, только слова переставлены.',
+    R10: 'Это второе утверждение, только слова переставлены.',
+    R11: 'Это противоречит первому утверждению, слова только переставлены.',
+  };
+  const line = lines[name];
+  if (line === undefined) throw new Error(`no explanation for ${name}`);
+  return line;
 }
 
 function relConditions(item: TaskItem): void {
@@ -646,9 +741,11 @@ function relConditions(item: TaskItem): void {
   const lines = numbered(choiceOf(item).context);
   const read = lines.map((line) => readRel(line, verb.yes));
   check(lines.every((line) => line.includes(` ${verb.no} `) || !line.includes(' не ')), () => 'a negation that is not the verb’s');
+  // The statements are always written with the words in order; only a conclusion may reverse them.
+  check(read.slice(0, 2).every(([, , , reversed]) => !reversed), () => 'a statement with the words reversed');
   const verdict = relVerdict(read.slice(0, 2), read[2] as RS);
   commonConditions(item, 2, relWhy(name, letter), verdict);
-  const written = [...REL_PREMISES, row.c].map(([a, b, yes]): RS => [letter(a), letter(b), yes]);
+  const written = [...row.p, row.c].map(([a, b, yes, reversed]): RS => [letter(a), letter(b), yes, reversed]);
   check(JSON.stringify(read) === JSON.stringify(written), () => `the statements read ${JSON.stringify(read)}, not form ${name}`);
   const repeats = lines.slice(0, 2).includes(lines[2] as string);
   check(repeats === (name === 'R5'), () => (repeats ? 'the conclusion repeats a statement outside R5' : 'R5 does not repeat the first statement'));
@@ -671,24 +768,28 @@ const frameOrder = (item: TaskItem): string => {
 };
 
 /**
- * The stages a target selects (Р3 at the scale of a form, §3.6.1): each verdict brings its nearest forms, and
- * generateTask keeps only candidates with D in [targetD − 150; targetD + 50] (TASK_WINDOW). Every form appears at some
- * target; at each target listed, every form that can come up there is listed.
+ * The stages a target selects (Р3 at the scale of a form, §3.6.1): at the D of each form, every verdict brings its
+ * nearest forms (ties all of them). By the rule of the tables those lie within 50 of the target, inside the window
+ * [targetD − 150; targetD + 50], so exactly they come up there; every form is listed at its own D at least.
  */
+function stagesOf(table: readonly { verdict: V; d: number }[]): { stage: number; target: number }[] {
+  const targets = [...new Set(table.map((r) => r.d))].sort((x, y) => x - y);
+  return targets.flatMap((target) =>
+    VERDICTS.flatMap((v) => {
+      const gap = Math.min(...table.filter((r) => r.verdict === v).map((r) => Math.abs(r.d - target)));
+      return table.flatMap((r, stage) => (r.verdict === v && Math.abs(r.d - target) === gap ? [{ stage, target }] : []));
+    }),
+  );
+}
+
 const CAT_CHECKS: PatternChecks = {
-  stages: [
-    { stage: 0, target: 950 }, // C1 only: the forms «неверно» and «неопределённо» are above the window
-    ...[1, 2, 8].map((stage) => ({ stage, target: 1050 })), // C2, C3, F1
-    ...[1, 2, 3, 6, 11].map((stage) => ({ stage, target: 1100 })), // C2, C3 and C4, C7 at equal distance; F4
-    ...[3, 6, 9, 10, 14, 16, 20].map((stage) => ({ stage, target: 1150 })), // C4, C7; F2, F3; U1, U3, U7
-    ...[4, 5, 7, 12, 13, 17, 18].map((stage) => ({ stage, target: 1250 })), // C6 and C5, C8; F5 and F6; U4, U5
-    ...[4, 7, 13, 15, 19, 22].map((stage) => ({ stage, target: 1300 })), // C5, C8; F6; U2, U6, U9
-    ...[4, 7, 13, 21].map((stage) => ({ stage, target: 1350 })), // C5, C8; F6; U8
-  ],
+  stages: stagesOf(Object.values(CAT)),
   reference: { models: (p) => ({ key: KEY[catVerdict(catRow(str(p, 'form')).p, catRow(str(p, 'form')).c)] }) },
   conditions: catConditions,
   difficulty: (p) => catRow(str(p, 'form')).d,
   limitMs: () => 30_000,
+  // L-R31: the frame, the note on «некоторые» and three statements need up to 288 characters with the longest nouns.
+  promptLimit: 290,
   mustSee: {
     ...byForm(CAT_NAMES),
     ...byVerdict,
@@ -699,20 +800,13 @@ const CAT_CHECKS: PatternChecks = {
 };
 
 const ORDER_CHECKS: PatternChecks = {
-  stages: [
-    ...[0, 1].map((stage) => ({ stage, target: 850 })), // O1; O2 (the forms «неопределённо» are above the window)
-    ...[10, 1].map((stage) => ({ stage, target: 900 })), // O11; O2
-    ...[3, 2].map((stage) => ({ stage, target: 950 })), // O4; O3
-    ...[6, 2, 4, 5].map((stage) => ({ stage, target: 1000 })), // O7; O3; O5, O6
-    ...[7, 8, 4, 5].map((stage) => ({ stage, target: 1050 })), // O8; O9; O5, O6
-    ...[7, 8, 9].map((stage) => ({ stage, target: 1200 })), // O8; O9; O10
-  ],
+  stages: stagesOf(Object.values(ORDER)),
   reference: { orders: (p) => ({ key: KEY[orderVerdict(orderRow(str(p, 'form')).p, orderRow(str(p, 'form')).c)] }) },
   conditions: orderConditions,
   difficulty: (p) => orderRow(str(p, 'form')).d,
   limitMs: () => 25_000,
-  // The four objects of the table are the wrappers (params.wrap): all of them come up.
-  wraps: 4,
+  // The eight objects of the table are the wrappers (params.wrap): all of them come up.
+  wraps: 8,
   mustSee: {
     ...byForm(ORDER_NAMES),
     ...byVerdict,
@@ -722,19 +816,19 @@ const ORDER_CHECKS: PatternChecks = {
 };
 
 const REL_CHECKS: PatternChecks = {
-  stages: [
-    ...[4, 3, 0].map((stage) => ({ stage, target: 1050 })), // R5, R4, R1: the only target with all three verdicts
-    ...[1, 2].map((stage) => ({ stage, target: 1150 })), // R2, R3: R5 and R4 are below the window
-  ],
-  reference: { relations: (p) => ({ key: KEY[relVerdict(REL_PREMISES, relRow(str(p, 'form')).c)] }) },
+  stages: stagesOf(Object.values(REL)),
+  reference: { relations: (p) => ({ key: KEY[relVerdict(relRow(str(p, 'form')).p, relRow(str(p, 'form')).c)] }) },
   conditions: relConditions,
   difficulty: (p) => relRow(str(p, 'form')).d,
   limitMs: () => 25_000,
-  // The four verbs of REL_VERBS are the wrappers (params.wrap): all of them come up.
-  wraps: 4,
-  // Each form has 24 tasks: 4 verbs × 6 orders of the letters А, Б, В (§3.6.3).
-  smallStage: { 0: 24, 1: 24, 2: 24, 3: 24, 4: 24 },
-  mustSee: { ...byForm(REL_NAMES), ...byVerdict },
+  // The eight verbs of REL_VERBS are the wrappers (params.wrap): all of them come up.
+  wraps: 8,
+  mustSee: {
+    ...byForm(REL_NAMES),
+    ...byVerdict,
+    'a conclusion with the words reversed': (item) => /^\d\. Соседу /.test(choiceOf(item).context[2] ?? ''),
+    'a negative statement': (item) => (choiceOf(item).context[1] ?? '').includes(' не '),
+  },
 };
 
 describePattern('l_cat', CAT_CHECKS);
@@ -749,10 +843,10 @@ type Id = (typeof IDS)[number];
 const defOf = (id: Id): PatternDef => DEFS[id];
 const verdictKey = (answer: TaskItem['answer']): number => (answer.kind === 'choice' ? answer.key : -1);
 
-/** The targets where every verdict has its nearest form inside the window, so generateTask keeps the draw. */
-const BALANCED: Readonly<Record<Id, readonly number[]>> = { l_cat: [1150, 1200, 1250, 1300, 1350], l_order: [1000, 1050, 1100, 1150, 1200], l_rel: [1050] };
+/** The targets of the inference exercise (§4.2: 850…1350), by 50: every kind at every one of them. */
+const TARGETS: readonly number[] = Array.from({ length: 11 }, (_, i) => 850 + 50 * i);
 
-describe('the verdict is drawn equally (§3.6.1, L-R23)', () => {
+describe('the verdict comes equally at every target (§3.6.1, L-R23, L-R31)', () => {
   it.each(IDS)('%s: build draws each verdict in 28–39 % of 1000 drafts at targets over [dMin; dMax]', (id) => {
     const def = defOf(id);
     const build = def.build;
@@ -768,17 +862,18 @@ describe('the verdict is drawn equally (§3.6.1, L-R23)', () => {
     for (const c of counts) expect(c).toBeLessThanOrEqual(390);
   });
 
-  it.each(IDS)('%s: generateTask keeps the draw where every verdict has a form in the window: 28–39 % of 1000 tasks each', (id) => {
-    for (const targetD of BALANCED[id]) {
+  it.each(IDS.flatMap((id) => TARGETS.map((targetD) => [id, targetD] as const)))(
+    '%s at targetD %i: generateTask gives each verdict 28–39 % of 1000 tasks',
+    (id, targetD) => {
       const counts = [0, 0, 0];
       for (let seed = 1; seed <= 1000; seed++) {
         const key = verdictKey(generateTask(id, seed, targetD).answer);
         counts[key] = (counts[key] ?? 0) + 1;
       }
-      for (const c of counts) expect(c, `${id} at ${String(targetD)}: ${counts.join(' / ')}`).toBeGreaterThanOrEqual(280);
-      for (const c of counts) expect(c, `${id} at ${String(targetD)}: ${counts.join(' / ')}`).toBeLessThanOrEqual(390);
-    }
-  });
+      for (const c of counts) expect(c, counts.join(' / ')).toBeGreaterThanOrEqual(280);
+      for (const c of counts) expect(c, counts.join(' / ')).toBeLessThanOrEqual(390);
+    },
+  );
 
   it('l_cat: the swap of the statements and the order of the frame do not depend on the verdict', () => {
     const swaps = new Map<number, number[]>();
@@ -798,49 +893,71 @@ describe('the verdict is drawn equally (§3.6.1, L-R23)', () => {
 
 const D_OF: Readonly<Record<Id, (name: string) => number>> = { l_cat: (n) => catRow(n).d, l_order: (n) => orderRow(n).d, l_rel: (n) => relRow(n).d };
 const EXAMPLES: readonly { id: Id; form: string; seed: number; text: readonly string[]; solution: readonly string[] }[] = [
-  { id: 'l_cat', form: 'C1', seed: 1, text: ['В одном посёлке есть дзюдоисты, краеведы и пловцы.', '1. Все дзюдоисты — пловцы.', '2. Все пловцы — краеведы.', '3. Все дзюдоисты — краеведы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все дзюдоисты входят в число пловцов, а все пловцы — в число краеведов.', 'Ответ: верно.'] },
-  { id: 'l_cat', form: 'C2', seed: 1, text: ['В одном посёлке есть дзюдоисты, краеведы и пловцы.', '1. Все дзюдоисты — пловцы.', '2. Ни один из пловцов не краевед.', '3. Ни один из дзюдоистов не краевед.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все дзюдоисты — среди пловцов, а среди пловцов нет ни одного из краеведов.', 'Ответ: верно.'] },
-  { id: 'l_cat', form: 'C3', seed: 2, text: ['В одном посёлке есть бегуны, киноманы и самбисты. „Некоторые“ — хотя бы один, а может, и все.', '1. Все бегуны — самбисты.', '2. Некоторые киноманы — бегуны.', '3. Некоторые киноманы — самбисты.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Те киноманы, что входят в число бегунов, входят и в число самбистов.', 'Ответ: верно.'] },
-  { id: 'l_cat', form: 'C4', seed: 1, text: ['В одном посёлке есть охотники, геймеры и бегуны. „Некоторые“ — хотя бы один, а может, и все.', '1. Некоторые охотники — бегуны.', '2. Ни один из бегунов не геймер.', '3. Некоторые охотники — не геймеры.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Те охотники, что входят в число бегунов, в число геймеров входить не могут.', 'Ответ: верно.'] },
-  { id: 'l_cat', form: 'C5', seed: 1, text: ['В одном посёлке есть дзюдоисты, краеведы и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все пловцы — дзюдоисты.', '2. Все пловцы — краеведы.', '3. Некоторые дзюдоисты — краеведы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Каждый из пловцов — и дзюдоист, и краевед сразу.', 'Ответ: верно.'] },
-  { id: 'l_cat', form: 'C6', seed: 1, text: ['В одном посёлке есть дзюдоисты, краеведы и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все дзюдоисты — пловцы.', '2. Все пловцы — краеведы.', '3. Некоторые дзюдоисты — краеведы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все дзюдоисты входят в число краеведов, значит, некоторые — тем более.', 'Ответ: верно.'] },
-  { id: 'l_cat', form: 'C7', seed: 3, text: ['В одном посёлке есть яхтсмены, садоводы и барабанщики.', '1. Все яхтсмены — садоводы.', '2. Ни один из барабанщиков не садовод.', '3. Ни один из яхтсменов не барабанщик.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все яхтсмены — среди садоводов, а из барабанщиков там никого нет.', 'Ответ: верно.'] },
-  { id: 'l_cat', form: 'C8', seed: 3, text: ['В одном посёлке есть баянисты, пловцы и гребцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все баянисты — пловцы.', '2. Все пловцы — гребцы.', '3. Некоторые гребцы — баянисты.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все баянисты входят в число гребцов: эти люди и есть гребцы, которые баянисты.', 'Ответ: верно.'] },
-  { id: 'l_cat', form: 'F1', seed: 4, text: ['В одном посёлке есть скалолазы, грибники и пловцы.', '1. Все грибники — скалолазы.', '2. Все пловцы — грибники.', '3. Ни один из пловцов не скалолаз.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Наоборот: все пловцы входят в число скалолазов.', 'Ответ: неверно.'] },
-  { id: 'l_cat', form: 'F2', seed: 10, text: ['В одном посёлке есть кофеманы, самбисты и фигуристы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все фигуристы — кофеманы.', '2. Все кофеманы — самбисты.', '3. Некоторые фигуристы — не самбисты.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все фигуристы входят в число самбистов, исключений нет.', 'Ответ: неверно.'] },
-  { id: 'l_cat', form: 'F3', seed: 4, text: ['В одном посёлке есть скалолазы, грибники и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Ни один из грибников не скалолаз.', '2. Все пловцы — грибники.', '3. Некоторые пловцы — скалолазы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Ни один из пловцов не может входить в число скалолазов.', 'Ответ: неверно.'] },
-  { id: 'l_cat', form: 'F4', seed: 4, text: ['В одном посёлке есть скалолазы, грибники и пловцы.', '1. Ни один из грибников не скалолаз.', '2. Все пловцы — грибники.', '3. Все пловцы — скалолазы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Ни один из пловцов не входит в число скалолазов.', 'Ответ: неверно.'] },
-  { id: 'l_cat', form: 'F5', seed: 4, text: ['В одном посёлке есть скалолазы, грибники и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все грибники — скалолазы.', '2. Некоторые пловцы — грибники.', '3. Ни один из пловцов не скалолаз.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Некоторые пловцы точно входят в число скалолазов.', 'Ответ: неверно.'] },
-  { id: 'l_cat', form: 'F6', seed: 4, text: ['В одном посёлке есть скалолазы, грибники и пловцы.', '1. Все грибники — скалолазы.', '2. Все грибники — пловцы.', '3. Ни один из пловцов не скалолаз.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Каждый из грибников — и пловец, и скалолаз.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'C1', seed: 28, text: ['В одном посёлке есть наездники, охотники и футболисты.', '1. Все наездники — футболисты.', '2. Все футболисты — охотники.', '3. Все наездники — охотники.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все наездники — среди футболистов, а все футболисты — среди охотников.', 'Ответ: верно.'] },
+  { id: 'l_cat', form: 'C2', seed: 1, text: ['В одном посёлке есть каратисты, яхтсмены и пловцы.', '1. Все каратисты — пловцы.', '2. Ни один из пловцов не яхтсмен.', '3. Ни один из каратистов не яхтсмен.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все каратисты — среди пловцов, а среди пловцов нет яхтсменов.', 'Ответ: верно.'] },
+  { id: 'l_cat', form: 'C3', seed: 33, text: ['В одном посёлке есть лучники, гребцы и садоводы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все лучники — садоводы.', '2. Некоторые гребцы — лучники.', '3. Некоторые гребцы — садоводы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Те гребцы, что входят в число лучников, входят и в число садоводов.', 'Ответ: верно.'] },
+  { id: 'l_cat', form: 'C9', seed: 1, text: ['В одном посёлке есть каратисты, яхтсмены и пловцы.', '1. Все каратисты — пловцы.', '2. Ни один из пловцов не яхтсмен.', '3. Ни один из яхтсменов не каратист.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все каратисты — среди пловцов, а среди пловцов нет яхтсменов.', 'Ответ: верно.'] },
+  { id: 'l_cat', form: 'C4', seed: 1, text: ['В одном посёлке есть каратисты, яхтсмены и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Некоторые каратисты — пловцы.', '2. Ни один из пловцов не яхтсмен.', '3. Некоторые каратисты — не яхтсмены.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Те каратисты, что входят в число пловцов, не могут быть среди яхтсменов.', 'Ответ: верно.'] },
+  { id: 'l_cat', form: 'C7', seed: 3, text: ['В одном посёлке есть кофеманы, садоводы и барабанщики.', '1. Все кофеманы — садоводы.', '2. Ни один из барабанщиков не садовод.', '3. Ни один из кофеманов не барабанщик.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все кофеманы — среди садоводов, а из барабанщиков там никого нет.', 'Ответ: верно.'] },
+  { id: 'l_cat', form: 'C6', seed: 1, text: ['В одном посёлке есть каратисты, яхтсмены и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все каратисты — пловцы.', '2. Все пловцы — яхтсмены.', '3. Некоторые каратисты — яхтсмены.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все каратисты входят в число яхтсменов, значит, некоторые — тем более.', 'Ответ: верно.'] },
+  { id: 'l_cat', form: 'C5', seed: 1, text: ['В одном посёлке есть каратисты, яхтсмены и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все пловцы — каратисты.', '2. Все пловцы — яхтсмены.', '3. Некоторые каратисты — яхтсмены.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Каждый из пловцов — и каратист, и яхтсмен сразу.', 'Ответ: верно.'] },
+  { id: 'l_cat', form: 'C8', seed: 1, text: ['В одном посёлке есть каратисты, яхтсмены и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все каратисты — пловцы.', '2. Все пловцы — яхтсмены.', '3. Некоторые яхтсмены — каратисты.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все каратисты — яхтсмены: эти люди и есть яхтсмены, которые каратисты.', 'Ответ: верно.'] },
+  { id: 'l_cat', form: 'F1', seed: 10, text: ['В одном посёлке есть парашютисты, каратисты и хоккеисты.', '1. Все хоккеисты — парашютисты.', '2. Все парашютисты — каратисты.', '3. Ни один из хоккеистов не каратист.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Наоборот: все хоккеисты входят в число каратистов.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'F4', seed: 4, text: ['В одном посёлке есть наездники, грибники и пловцы.', '1. Ни один из грибников не наездник.', '2. Все пловцы — грибники.', '3. Все пловцы — наездники.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Ни один из пловцов не входит в число наездников.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'F9', seed: 4, text: ['В одном посёлке есть наездники, грибники и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Ни один из грибников не наездник.', '2. Все пловцы — грибники.', '3. Некоторые наездники — пловцы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Ни один из наездников не может входить в число пловцов.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'F2', seed: 10, text: ['В одном посёлке есть парашютисты, каратисты и хоккеисты. „Некоторые“ — хотя бы один, а может, и все.', '1. Все хоккеисты — парашютисты.', '2. Все парашютисты — каратисты.', '3. Некоторые хоккеисты — не каратисты.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все хоккеисты входят в число каратистов, исключений нет.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'F3', seed: 4, text: ['В одном посёлке есть наездники, грибники и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Ни один из грибников не наездник.', '2. Все пловцы — грибники.', '3. Некоторые пловцы — наездники.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Ни один из пловцов не может входить в число наездников.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'F7', seed: 7, text: ['В одном посёлке есть лучники, хоккеисты и культуристы. „Некоторые“ — хотя бы один, а может, и все.', '1. Некоторые хоккеисты — лучники.', '2. Ни один из лучников не культурист.', '3. Все хоккеисты — культуристы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Те хоккеисты, что входят в число лучников, в число культуристов не входят.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'F5', seed: 4, text: ['В одном посёлке есть наездники, грибники и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все грибники — наездники.', '2. Некоторые пловцы — грибники.', '3. Ни один из пловцов не наездник.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Некоторые пловцы точно входят в число наездников.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'F8', seed: 4, text: ['В одном посёлке есть наездники, грибники и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все наездники — грибники.', '2. Ни один из пловцов не грибник.', '3. Некоторые пловцы — наездники.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все наездники — среди грибников, а пловцов среди них нет.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'F10', seed: 4, text: ['В одном посёлке есть наездники, грибники и пловцы.', '1. Ни один из грибников не наездник.', '2. Все грибники — пловцы.', '3. Все пловцы — наездники.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Каждый из грибников — пловец, но не наездник.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'F6', seed: 4, text: ['В одном посёлке есть наездники, грибники и пловцы.', '1. Все грибники — наездники.', '2. Все грибники — пловцы.', '3. Ни один из пловцов не наездник.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Каждый из грибников — и пловец, и наездник.', 'Ответ: неверно.'] },
+  { id: 'l_cat', form: 'U10', seed: 2, text: ['В одном посёлке есть геймеры, филателисты и рыболовы.', '1. Все филателисты — геймеры.', '2. Все филателисты — рыболовы.', '3. Все геймеры — рыболовы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Про геймеров, которые не филателисты, ничего не сказано.', 'Ответ: неопределённо.'] },
+  { id: 'l_cat', form: 'U7', seed: 2, text: ['В одном посёлке есть геймеры, филателисты и рыболовы. „Некоторые“ — хотя бы один, а может, и все.', '1. Некоторые филателисты — геймеры.', '2. Все геймеры — рыболовы.', '3. Все филателисты — рыболовы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Про остальных филателистов ничего не известно.', 'Ответ: неопределённо.'] },
   { id: 'l_cat', form: 'U1', seed: 5, text: ['В одном посёлке есть боксёры, шахматисты и собаководы.', '1. Все боксёры — собаководы.', '2. Все шахматисты — собаководы.', '3. Все шахматисты — боксёры.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Обе группы входят в число собаководов, но друг о друге ничего не сказано.', 'Ответ: неопределённо.'] },
-  { id: 'l_cat', form: 'U2', seed: 5, text: ['В одном посёлке есть парашютисты, охотники и пловцы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все парашютисты — пловцы.', '2. Все охотники — пловцы.', '3. Некоторые охотники — парашютисты.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Обе группы входят в число пловцов, но друг о друге ничего не сказано.', 'Ответ: неопределённо.'] },
-  { id: 'l_cat', form: 'U3', seed: 62, text: ['В одном посёлке есть самбисты, хористы и полуночники.', '1. Все полуночники — хористы.', '2. Все хористы — самбисты.', '3. Все самбисты — полуночники.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все полуночники входят в число самбистов, но среди самбистов могут быть и другие.', 'Ответ: неопределённо.'] },
-  { id: 'l_cat', form: 'U4', seed: 5, text: ['В одном посёлке есть бегуны, дзюдоисты и лыжники. „Некоторые“ — хотя бы один, а может, и все.', '1. Некоторые лыжники — бегуны.', '2. Некоторые дзюдоисты — лыжники.', '3. Некоторые дзюдоисты — бегуны.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это могут быть разные лыжники.', 'Ответ: неопределённо.'] },
-  { id: 'l_cat', form: 'U5', seed: 2, text: ['В одном посёлке есть пловцы, книголюбы и рыболовы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все книголюбы — пловцы.', '2. Некоторые пловцы — рыболовы.', '3. Некоторые книголюбы — рыболовы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Рыболовы могут оказаться среди тех пловцов, которые не книголюбы.', 'Ответ: неопределённо.'] },
-  { id: 'l_cat', form: 'U6', seed: 62, text: ['В одном посёлке есть самбисты, хористы и полуночники.', '1. Ни один из полуночников не хорист.', '2. Ни один из хористов не самбист.', '3. Ни один из полуночников не самбист.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['О связи полуночников и самбистов не сказано ничего.', 'Ответ: неопределённо.'] },
-  { id: 'l_cat', form: 'U7', seed: 2, text: ['В одном посёлке есть рыболовы, собаководы и геймеры. „Некоторые“ — хотя бы один, а может, и все.', '1. Некоторые собаководы — рыболовы.', '2. Все рыболовы — геймеры.', '3. Все собаководы — геймеры.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Про остальных собаководов ничего не известно.', 'Ответ: неопределённо.'] },
-  { id: 'l_cat', form: 'U8', seed: 2, text: ['В одном посёлке есть рыболовы, собаководы и геймеры.', '1. Все собаководы — рыболовы.', '2. Ни один из геймеров не собаковод.', '3. Ни один из геймеров не рыболов.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Среди рыболовов могут быть люди, которые не собаководы; среди них могут быть геймеры.', 'Ответ: неопределённо.'] },
-  { id: 'l_cat', form: 'U9', seed: 2, text: ['В одном посёлке есть пловцы, книголюбы и рыболовы. „Некоторые“ — хотя бы один, а может, и все.', '1. Некоторые книголюбы — пловцы.', '2. Все пловцы — рыболовы.', '3. Некоторые книголюбы — не рыболовы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Остальные книголюбы могут тоже входить в число рыболовов, а могут и нет.', 'Ответ: неопределённо.'] },
+  { id: 'l_cat', form: 'U3', seed: 62, text: ['В одном посёлке есть краеведы, хористы и полуночники.', '1. Все полуночники — хористы.', '2. Все хористы — краеведы.', '3. Все краеведы — полуночники.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Все полуночники — краеведы, но среди краеведов могут быть и другие.', 'Ответ: неопределённо.'] },
+  { id: 'l_cat', form: 'U11', seed: 2, text: ['В одном посёлке есть геймеры, филателисты и рыболовы. „Некоторые“ — хотя бы один, а может, и все.', '1. Некоторые филателисты — геймеры.', '2. Ни один из геймеров не рыболов.', '3. Некоторые филателисты — рыболовы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Про филателистов, которые не геймеры, ничего не сказано.', 'Ответ: неопределённо.'] },
+  { id: 'l_cat', form: 'U4', seed: 5, text: ['В одном посёлке есть боксёры, шахматисты и собаководы. „Некоторые“ — хотя бы один, а может, и все.', '1. Некоторые собаководы — боксёры.', '2. Некоторые шахматисты — собаководы.', '3. Некоторые шахматисты — боксёры.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это могут быть разные собаководы: одни — шахматисты, другие — боксёры.', 'Ответ: неопределённо.'] },
+  { id: 'l_cat', form: 'U5', seed: 2, text: ['В одном посёлке есть геймеры, филателисты и рыболовы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все филателисты — геймеры.', '2. Некоторые геймеры — рыболовы.', '3. Некоторые филателисты — рыболовы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Рыболовы могут оказаться среди тех геймеров, которые не филателисты.', 'Ответ: неопределённо.'] },
+  { id: 'l_cat', form: 'U2', seed: 5, text: ['В одном посёлке есть боксёры, шахматисты и собаководы. „Некоторые“ — хотя бы один, а может, и все.', '1. Все боксёры — собаководы.', '2. Все шахматисты — собаководы.', '3. Некоторые шахматисты — боксёры.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Обе группы входят в число собаководов, но друг о друге ничего не сказано.', 'Ответ: неопределённо.'] },
+  { id: 'l_cat', form: 'U6', seed: 62, text: ['В одном посёлке есть краеведы, хористы и полуночники.', '1. Ни один из полуночников не хорист.', '2. Ни один из хористов не краевед.', '3. Ни один из полуночников не краевед.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['О связи полуночников и краеведов не сказано ничего.', 'Ответ: неопределённо.'] },
+  { id: 'l_cat', form: 'U9', seed: 2, text: ['В одном посёлке есть геймеры, филателисты и рыболовы. „Некоторые“ — хотя бы один, а может, и все.', '1. Некоторые филателисты — геймеры.', '2. Все геймеры — рыболовы.', '3. Некоторые филателисты — не рыболовы.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Остальные филателисты могут тоже входить в число рыболовов, а могут и нет.', 'Ответ: неопределённо.'] },
+  { id: 'l_cat', form: 'U8', seed: 2, text: ['В одном посёлке есть геймеры, филателисты и рыболовы.', '1. Все филателисты — геймеры.', '2. Ни один из рыболовов не филателист.', '3. Ни один из рыболовов не геймер.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Среди геймеров могут быть не только филателисты, но и рыболовы.', 'Ответ: неопределённо.'] },
   { id: 'l_order', form: 'O1', seed: 1, text: ['1. Башня В выше, чем башня Б.', '2. Башня Б выше, чем башня А.', '3. Башня В выше, чем башня А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Выстрой по порядку: В > Б > А.', 'Ответ: верно.'] },
-  { id: 'l_order', form: 'O2', seed: 4, text: ['1. Верёвка Б длиннее, чем верёвка А.', '2. Верёвка А длиннее, чем верёвка В.', '3. Верёвка В длиннее, чем верёвка Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['По порядку выходит иначе: Б > А > В.', 'Ответ: неверно.'] },
-  { id: 'l_order', form: 'O3', seed: 4, text: ['1. Верёвка Б длиннее, чем верёвка А.', '2. Верёвка А длиннее, чем верёвка В.', '3. Верёвка Б такой же длины, как верёвка В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['По порядку выходит иначе: Б > А > В.', 'Ответ: неверно.'] },
+  { id: 'l_order', form: 'O11', seed: 1, text: ['1. Башня В такой же высоты, как башня Б.', '2. Башня А такой же высоты, как башня Б.', '3. Башня В такой же высоты, как башня А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Выстрой по порядку: А = Б = В.', 'Ответ: верно.'] },
   { id: 'l_order', form: 'O4', seed: 1, text: ['1. Башня В такой же высоты, как башня Б.', '2. Башня Б ниже, чем башня А.', '3. Башня В ниже, чем башня А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Выстрой по порядку: А > Б = В.', 'Ответ: верно.'] },
-  { id: 'l_order', form: 'O5', seed: 5, text: ['1. Поезд Б медленнее, чем поезд А.', '2. Поезд В медленнее, чем поезд А.', '3. Поезд В медленнее, чем поезд Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Поезда Б и В сравнивали только с А, но не друг с другом.', 'Ответ: неопределённо.'] },
-  { id: 'l_order', form: 'O6', seed: 2, text: ['1. Ящик А тяжелее, чем ящик В.', '2. Ящик Б тяжелее, чем ящик В.', '3. Ящик А тяжелее, чем ящик Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Ящики А и Б сравнивали только с В, но не друг с другом.', 'Ответ: неопределённо.'] },
   { id: 'l_order', form: 'O7', seed: 1, text: ['1. Башня В выше, чем башня Б.', '2. Башня А ниже, чем башня Б.', '3. Башня В выше, чем башня А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Выстрой по порядку: В > Б > А.', 'Ответ: верно.'] },
   { id: 'l_order', form: 'O8', seed: 1, text: ['1. Башня Г выше, чем башня А.', '2. Башня А выше, чем башня В.', '3. Башня В выше, чем башня Б.', '4. Башня Г выше, чем башня Б.', 'Первые три утверждения верны. Верно ли четвёртое?'], solution: ['Выстрой по порядку: Г > А > В > Б.', 'Ответ: верно.'] },
-  { id: 'l_order', form: 'O9', seed: 4, text: ['1. Верёвка В короче, чем верёвка Б.', '2. Верёвка А короче, чем верёвка В.', '3. Верёвка Г короче, чем верёвка А.', '4. Верёвка В короче, чем верёвка Г.', 'Первые три утверждения верны. Верно ли четвёртое?'], solution: ['По порядку выходит иначе: Б > В > А > Г.', 'Ответ: неверно.'] },
-  { id: 'l_order', form: 'O10', seed: 2, text: ['1. Ящик Г тяжелее, чем ящик А.', '2. Ящик А тяжелее, чем ящик В.', '3. Ящик Б тяжелее, чем ящик В.', '4. Ящик Г тяжелее, чем ящик Б.', 'Первые три утверждения верны. Верно ли четвёртое?'], solution: ['Ящики Б и Г не сравнивали друг с другом, а Б сравнивали только с В.', 'Ответ: неопределённо.'] },
-  { id: 'l_order', form: 'O11', seed: 1, text: ['1. Башня В такой же высоты, как башня Б.', '2. Башня А такой же высоты, как башня Б.', '3. Башня В такой же высоты, как башня А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Выстрой по порядку: А = Б = В.', 'Ответ: верно.'] },
-  { id: 'l_rel', form: 'R1', seed: 1, text: ['1. Сосед В одолжил книгу соседу Б.', '2. Сосед Б одолжил книгу соседу А.', '3. Сосед В одолжил книгу соседу А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей В и Б и про Б и А. Про В и А — ничего.', 'Ответ: неопределённо.'] },
-  { id: 'l_rel', form: 'R2', seed: 3, text: ['1. Сосед В написал соседу А.', '2. Сосед А написал соседу Б.', '3. Сосед В не написал соседу Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей В и А и про А и Б. Про В и Б — ничего.', 'Ответ: неопределённо.'] },
-  { id: 'l_rel', form: 'R3', seed: 1, text: ['1. Сосед В одолжил книгу соседу Б.', '2. Сосед Б одолжил книгу соседу А.', '3. Сосед Б одолжил книгу соседу В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей В и Б и про Б и А. Обратного не сказано.', 'Ответ: неопределённо.'] },
-  { id: 'l_rel', form: 'R4', seed: 4, text: ['1. Сосед Б помог соседу А.', '2. Сосед А помог соседу В.', '3. Сосед А не помог соседу В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это прямо противоречит второму утверждению.', 'Ответ: неверно.'] },
+  { id: 'l_order', form: 'O16', seed: 1, text: ['1. Башня Г выше, чем башня А.', '2. Башня А такой же высоты, как башня В.', '3. Башня В выше, чем башня Б.', '4. Башня Г выше, чем башня Б.', 'Первые три утверждения верны. Верно ли четвёртое?'], solution: ['Выстрой по порядку: Г > А = В > Б.', 'Ответ: верно.'] },
+  { id: 'l_order', form: 'O19', seed: 1, text: ['1. Башня Г выше, чем башня А.', '2. Башня В ниже, чем башня А.', '3. Башня В выше, чем башня Б.', '4. Башня Г выше, чем башня Б.', 'Первые три утверждения верны. Верно ли четвёртое?'], solution: ['Выстрой по порядку: Г > А > В > Б.', 'Ответ: верно.'] },
+  { id: 'l_order', form: 'O2', seed: 4, text: ['1. Мешок Б тяжелее, чем мешок А.', '2. Мешок А тяжелее, чем мешок В.', '3. Мешок В тяжелее, чем мешок Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['По порядку выходит иначе: Б > А > В.', 'Ответ: неверно.'] },
+  { id: 'l_order', form: 'O3', seed: 4, text: ['1. Мешок Б тяжелее, чем мешок А.', '2. Мешок А тяжелее, чем мешок В.', '3. Мешок Б весит столько же, сколько мешок В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['По порядку выходит иначе: Б > А > В.', 'Ответ: неверно.'] },
+  { id: 'l_order', form: 'O13', seed: 4, text: ['1. Мешок Б весит столько же, сколько мешок А.', '2. Мешок А тяжелее, чем мешок В.', '3. Мешок В тяжелее, чем мешок Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['По порядку выходит иначе: А = Б > В.', 'Ответ: неверно.'] },
+  { id: 'l_order', form: 'O9', seed: 4, text: ['1. Мешок В легче, чем мешок Б.', '2. Мешок А легче, чем мешок В.', '3. Мешок Г легче, чем мешок А.', '4. Мешок В легче, чем мешок Г.', 'Первые три утверждения верны. Верно ли четвёртое?'], solution: ['По порядку выходит иначе: Б > В > А > Г.', 'Ответ: неверно.'] },
+  { id: 'l_order', form: 'O18', seed: 4, text: ['1. Мешок В легче, чем мешок Б.', '2. Мешок В тяжелее, чем мешок А.', '3. Мешок А тяжелее, чем мешок Г.', '4. Мешок В легче, чем мешок Г.', 'Первые три утверждения верны. Верно ли четвёртое?'], solution: ['По порядку выходит иначе: Б > В > А > Г.', 'Ответ: неверно.'] },
+  { id: 'l_order', form: 'O12', seed: 2, text: ['1. Поезд Г быстрее, чем поезд А.', '2. Поезд В быстрее, чем поезд Б.', '3. Поезд Г быстрее, чем поезд В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Поезда А и Г не сравнивали ни с Б, ни с В.', 'Ответ: неопределённо.'] },
+  { id: 'l_order', form: 'O5', seed: 2, text: ['1. Поезд А быстрее, чем поезд В.', '2. Поезд А быстрее, чем поезд Б.', '3. Поезд В быстрее, чем поезд Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Поезда Б и В сравнивали только с А, но не друг с другом.', 'Ответ: неопределённо.'] },
+  { id: 'l_order', form: 'O6', seed: 5, text: ['1. Лодка Б медленнее, чем лодка А.', '2. Лодка Б медленнее, чем лодка В.', '3. Лодка В медленнее, чем лодка А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Лодки А и В сравнивали только с Б, но не друг с другом.', 'Ответ: неопределённо.'] },
+  { id: 'l_order', form: 'O14', seed: 2, text: ['1. Верёвка А длиннее, чем верёвка Б.', '2. Верёвка В длиннее, чем верёвка Б.', '3. Верёвка А такой же длины, как верёвка В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Верёвки А и В сравнивали только с Б, но не друг с другом.', 'Ответ: неопределённо.'] },
+  { id: 'l_order', form: 'O15', seed: 2, text: ['1. Поезд А быстрее, чем поезд В.', '2. Поезд В медленнее, чем поезд Б.', '3. Поезд А медленнее, чем поезд Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Поезда А и Б сравнивали только с В, но не друг с другом.', 'Ответ: неопределённо.'] },
+  { id: 'l_order', form: 'O17', seed: 2, text: ['1. Верёвка Г такой же длины, как верёвка А.', '2. Верёвка А длиннее, чем верёвка В.', '3. Верёвка Б длиннее, чем верёвка В.', '4. Верёвка Г длиннее, чем верёвка Б.', 'Первые три утверждения верны. Верно ли четвёртое?'], solution: ['Верёвки Б и Г не сравнивали друг с другом, а Б сравнивали только с В.', 'Ответ: неопределённо.'] },
+  { id: 'l_order', form: 'O10', seed: 2, text: ['1. Поезд Г быстрее, чем поезд А.', '2. Поезд А быстрее, чем поезд В.', '3. Поезд Б быстрее, чем поезд В.', '4. Поезд Г быстрее, чем поезд Б.', 'Первые три утверждения верны. Верно ли четвёртое?'], solution: ['Поезда Б и Г не сравнивали друг с другом, а Б сравнивали только с В.', 'Ответ: неопределённо.'] },
   { id: 'l_rel', form: 'R5', seed: 1, text: ['1. Сосед В позвонил соседу Б.', '2. Сосед Б позвонил соседу А.', '3. Сосед В позвонил соседу Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это просто первое утверждение.', 'Ответ: верно.'] },
+  { id: 'l_rel', form: 'R7', seed: 1, text: ['1. Сосед В позвонил соседу Б.', '2. Сосед Б позвонил соседу А.', '3. Соседу Б позвонил сосед В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это первое утверждение, только слова переставлены.', 'Ответ: верно.'] },
+  { id: 'l_rel', form: 'R10', seed: 1, text: ['1. Сосед В позвонил соседу Б.', '2. Сосед Б не позвонил соседу А.', '3. Соседу А не позвонил сосед Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это второе утверждение, только слова переставлены.', 'Ответ: верно.'] },
+  { id: 'l_rel', form: 'R4', seed: 4, text: ['1. Сосед Б принёс газету соседу А.', '2. Сосед А принёс газету соседу В.', '3. Сосед А не принёс газету соседу В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это прямо противоречит второму утверждению.', 'Ответ: неверно.'] },
+  { id: 'l_rel', form: 'R8', seed: 4, text: ['1. Сосед Б принёс газету соседу А.', '2. Сосед А не принёс газету соседу В.', '3. Сосед А принёс газету соседу В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это прямо противоречит второму утверждению.', 'Ответ: неверно.'] },
+  { id: 'l_rel', form: 'R11', seed: 4, text: ['1. Сосед Б принёс газету соседу А.', '2. Сосед А не принёс газету соседу В.', '3. Соседу А не принёс газету сосед Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это противоречит первому утверждению, слова только переставлены.', 'Ответ: неверно.'] },
+  { id: 'l_rel', form: 'R6', seed: 2, text: ['1. Сосед А одолжил книгу соседу В.', '2. Сосед В одолжил книгу соседу Б.', '3. Сосед Б одолжил книгу соседу А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей А и В и про В и Б. Про Б и А — ничего.', 'Ответ: неопределённо.'] },
+  { id: 'l_rel', form: 'R9', seed: 2, text: ['1. Сосед А одолжил книгу соседу В.', '2. Сосед В не одолжил книгу соседу Б.', '3. Сосед Б не одолжил книгу соседу А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей А и В и про В и Б. Про Б и А — ничего.', 'Ответ: неопределённо.'] },
+  { id: 'l_rel', form: 'R1', seed: 5, text: ['1. Сосед А помахал соседу Б.', '2. Сосед Б помахал соседу В.', '3. Сосед А помахал соседу В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей А и Б и про Б и В. Про А и В — ничего.', 'Ответ: неопределённо.'] },
+  { id: 'l_rel', form: 'R2', seed: 22, text: ['1. Сосед В помог соседу А.', '2. Сосед А помог соседу Б.', '3. Сосед В не помог соседу Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей В и А и про А и Б. Про В и Б — ничего.', 'Ответ: неопределённо.'] },
+  { id: 'l_rel', form: 'R3', seed: 52, text: ['1. Сосед Б подарил открытку соседу А.', '2. Сосед А подарил открытку соседу В.', '3. Сосед А подарил открытку соседу Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей Б и А и про А и В. Обратного не сказано.', 'Ответ: неопределённо.'] },
+  { id: 'l_rel', form: 'R12', seed: 2, text: ['1. Сосед А одолжил книгу соседу В.', '2. Сосед В не одолжил книгу соседу Б.', '3. Соседу А одолжил книгу сосед В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей А и В и про В и Б. Обратного не сказано.', 'Ответ: неопределённо.'] },
 ];
 
 describe('one task of each form, word for word', () => {
-  it('covers the 39 forms', () => {
+  it('covers the 61 forms', () => {
     expect(EXAMPLES.map((e) => e.form)).toEqual([...CAT_NAMES, ...ORDER_NAMES, ...REL_NAMES]);
   });
 
@@ -882,18 +999,21 @@ function table(title: string, items: readonly TaskItem[], feature: (item: TaskIt
   return lines.join('\n');
 }
 
+const premisesOf = (item: TaskItem): string[] => choiceOf(item).context.slice(item.pattern === 'l_cat' ? 1 : 0, -1).map((l) => l.replace(/^\d+\. /, ''));
+const orderKindOf = (item: TaskItem): OrderKind => ORDER_KINDS[num(item.params, 'wrap')] ?? (ORDER_KINDS[0] as OrderKind);
+
 const FEATURES: Readonly<Record<Id, readonly [string, (item: TaskItem) => string][]>> = {
   l_cat: [
     ['всего', () => 'все задания'],
     ['в выводе «некоторые»', (item) => (/некоторые/i.test(conclusionOf(item)) ? 'да' : 'нет')],
     ['вывод отрицательный («ни один», «— не»)', (item) => (/^Ни | — не /.test(conclusionOf(item)) ? 'да' : 'нет')],
-    ['число утверждений', () => '2'],
     ['форма вывода', (item) => catShape(conclusionOf(item))],
+    ['виды двух утверждений', (item) => premisesOf(item).map(catShape).sort().join(' + ')],
     ['«некоторые» в задании (пояснение в рамке)', (item) => (choiceOf(item).context[0]?.includes('„Некоторые“') === true ? 'да' : 'нет')],
     ['утверждения переставлены', (item) => String(item.params['swap'])],
     ['порядок групп в рамке', frameOrder],
     ['средняя длина трёх существительных', (item) => {
-      const mean = (['a', 'b', 'c'] as const).reduce((s, k) => s + str(item.params, k).length, 0) / 3;
+      const mean = (['a', 'b', 'c'] as const).reduce((sum, k) => sum + str(item.params, k).length, 0) / 3;
       return mean < 8 ? 'до 8' : mean < 9.5 ? '8–9,4' : 'от 9,5';
     }],
   ],
@@ -901,21 +1021,33 @@ const FEATURES: Readonly<Record<Id, readonly [string, (item: TaskItem) => string
     ['всего', () => 'все задания'],
     ['число утверждений', (item) => String(choiceOf(item).context.length - 1)],
     ['«=» в выводе', (item) => (/столько же|такой же/.test(conclusionOf(item)) ? 'да' : 'нет')],
-    ['«=» в утверждениях', (item) => (choiceOf(item).context.slice(0, -1).some((l) => /столько же|такой же/.test(l)) ? 'да' : 'нет')],
-    ['предмет', (item) => ORDER_KINDS[num(item.params, 'wrap')]?.noun ?? '?'],
-    ['слова «ниже, легче…» (переворот)', (item) => String(item.params['flip'])],
+    ['«=» в утверждениях', (item) => (premisesOf(item).some((l) => /столько же|такой же/.test(l)) ? 'да' : 'нет')],
+    ['слова «выше» и «ниже» (и подобные) вперемешку', (item) => {
+      const kind = orderKindOf(item);
+      const lines = [...premisesOf(item), conclusionOf(item)];
+      return lines.some((l) => l.includes(` ${kind.more},`)) && lines.some((l) => l.includes(` ${kind.less},`)) ? 'да' : 'нет';
+    }],
+    ['утверждения оставляют один порядок (логика)', (item) => {
+      const kind = orderKindOf(item);
+      return onlyOrder(premisesOf(item).map((l) => readOrder(l, kind))) === null ? 'нет' : 'да';
+    }],
+    ['предмет', (item) => orderKindOf(item).noun],
+    ['переворот слов', (item) => String(item.params['flip'])],
   ],
   l_rel: [
     ['всего', () => 'все задания'],
     ['вывод отрицательный', (item) => (conclusionOf(item).includes(' не ') ? 'да' : 'нет')],
-    ['вывод дословно повторяет утверждение', (item) => (choiceOf(item).context.slice(0, 2).some((l) => l.slice(3) === conclusionOf(item)) ? 'да' : 'нет')],
+    ['в утверждениях есть «не»', (item) => (premisesOf(item).some((l) => l.includes(' не ')) ? 'да' : 'нет')],
+    ['в выводе слова переставлены («Соседу … сосед …»)', (item) => (conclusionOf(item).startsWith('Соседу ') ? 'да' : 'нет')],
+    ['вывод дословно повторяет утверждение (логика)', (item) => (premisesOf(item).includes(conclusionOf(item)) ? 'да' : 'нет')],
     ['пара соседей в выводе', (item) => {
-      const [, x = '', y = ''] = /Сосед (\S) .* соседу (\S)\./.exec(conclusionOf(item)) ?? [];
+      const verb = REL_VERBS[num(item.params, 'wrap')]?.yes ?? '';
+      const [x, y] = readRel(conclusionOf(item), verb);
       const p = item.params;
       const pairOf = `${x}${y}`;
       if (pairOf === `${str(p, 'x')}${str(p, 'y')}` || pairOf === `${str(p, 'y')}${str(p, 'z')}`) return 'та же, что в утверждении';
-      if (pairOf === `${str(p, 'y')}${str(p, 'x')}`) return 'обратная';
-      return 'новая (X и Z)';
+      if (pairOf === `${str(p, 'y')}${str(p, 'x')}` || pairOf === `${str(p, 'z')}${str(p, 'y')}`) return 'обратная';
+      return 'не названа в утверждениях (логика)';
     }],
     ['глагол', (item) => REL_VERBS[num(item.params, 'wrap')]?.yes ?? '?'],
   ],
@@ -938,24 +1070,16 @@ if (process.env.LIST) {
       process.stdout.write(`${out.join('\n')}\n\n`);
     });
 
-    it.each(IDS)('%s: the verdict by surface features, 3000 tasks at targets over [dMin; dMax]', (id) => {
-      const def = defOf(id);
-      const items = Array.from({ length: 3000 }, (_, i) => generateTask(id, i + 1, createRng(deriveSeed(i + 1, 'cue-target')).int(def.dMin, def.dMax)));
-      const out = [`${id}: 3000 заданий, targetD равномерно в [${String(def.dMin)}; ${String(def.dMax)}]`];
-      for (const [title, feature] of FEATURES[id]) out.push('', table(title, items, feature));
-      process.stdout.write(`${out.join('\n')}\n\n`);
-    });
-
-    it.each(IDS)('%s: the same, 3000 tasks at the targets where the three verdicts come equally', (id) => {
-      const items = Array.from({ length: 3000 }, (_, i) => generateTask(id, i + 1, createRng(deriveSeed(i + 1, 'cue-target')).pick(BALANCED[id])));
-      const out = [`${id}: 3000 заданий, targetD из ${BALANCED[id].join(', ')}`];
+    it.each(IDS)('%s: the verdict by surface features, 3000 tasks at targets 850…1350', (id) => {
+      const items = Array.from({ length: 3000 }, (_, i) => generateTask(id, i + 1, createRng(deriveSeed(i + 1, 'cue-target')).pick(TARGETS)));
+      const out = [`${id}: 3000 заданий, targetD равномерно из 850, 900, …, 1350`];
       for (const [title, feature] of FEATURES[id]) out.push('', table(title, items, feature));
       process.stdout.write(`${out.join('\n')}\n\n`);
     });
 
     it('the verdict by target: 600 tasks per target through generateTask', () => {
       const out = ['| targetD | l_cat в / н / ? | l_order в / н / ? | l_rel в / н / ? |', '|---|---|---|---|'];
-      for (let targetD = 800; targetD <= 1400; targetD += 50) {
+      for (const targetD of TARGETS) {
         const cells = IDS.map((id) => {
           const counts = [0, 0, 0];
           for (let seed = 1; seed <= 600; seed++) {

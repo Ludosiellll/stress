@@ -23,8 +23,7 @@ const STEMS: Readonly<Record<2 | 3, string>> = {
   2: 'Первые два утверждения верны. Верно ли третье?',
   3: 'Первые три утверждения верны. Верно ли четвёртое?',
 };
-/** §2.6 rule 2 (the text of a task, its stem and context together) and rule 4 (a line of the solution). */
-const MAX_TEXT = 240;
+/** §2.6 rule 4: a line of the solution. */
 const MAX_LINE = 90;
 
 interface Form {
@@ -122,36 +121,48 @@ function catForm(name: string, premises: readonly [CatStatement, CatStatement], 
 }
 
 /**
- * The explanations of the table, their slots in the case the sentence needs: «входят в {B}» is «входят в число
- * {B.genPl}», «в {B} могут быть» is «среди {B.genPl} могут быть», «в {C} могут быть и другие» is «среди {C.genPl}…».
+ * The explanations of the table, their slots in the case the sentence needs («входят в число {B.genPl}», «среди
+ * {B.genPl}»). C1, C2, C9, C4, C8, U3 and U8 are worded shorter than in the review's table so that every explanation
+ * fits 90 characters with any three nouns of the list.
  */
 const bothInB = ({ B }: GroupNouns): string => `Обе группы входят в число ${B.genPl}, но друг о друге ничего не сказано.`;
+const noneOfCInB = ({ A, B, C }: GroupNouns): string => `Все ${A.nomPl} — среди ${B.genPl}, а среди ${B.genPl} нет ${C.genPl}.`;
 
-/** The table of §3.6.1, in its order: stage = the row number. */
+/**
+ * The table of L-R31, in its order (stage = the row number): every verdict has a form at dMin 1050 and at dMax 1350,
+ * its forms at most 100 apart, so each verdict comes equally at every target.
+ */
 export const CAT_FORMS: readonly CatForm[] = [
-  catForm('C1', [all('A', 'B'), all('B', 'C')], all('A', 'C'), 'true', 950, ({ A, B, C }) => `Все ${A.nomPl} входят в число ${B.genPl}, а все ${B.nomPl} — в число ${C.genPl}.`),
-  catForm('C2', [all('A', 'B'), none('B', 'C')], none('A', 'C'), 'true', 1050, ({ A, B, C }) => `Все ${A.nomPl} — среди ${B.genPl}, а среди ${B.genPl} нет ни одного из ${C.genPl}.`),
+  catForm('C1', [all('A', 'B'), all('B', 'C')], all('A', 'C'), 'true', 1050, ({ A, B, C }) => `Все ${A.nomPl} — среди ${B.genPl}, а все ${B.nomPl} — среди ${C.genPl}.`),
+  catForm('C2', [all('A', 'B'), none('B', 'C')], none('A', 'C'), 'true', 1050, noneOfCInB),
   catForm('C3', [some('A', 'B'), all('B', 'C')], some('A', 'C'), 'true', 1050, ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, входят и в число ${C.genPl}.`),
-  catForm('C4', [some('A', 'B'), none('B', 'C')], someNot('A', 'C'), 'true', 1150, ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, в число ${C.genPl} входить не могут.`),
-  catForm('C5', [all('B', 'A'), all('B', 'C')], some('A', 'C'), 'true', 1300, ({ A, B, C }) => `Каждый из ${B.genPl} — и ${A.nomSg}, и ${C.nomSg} сразу.`),
-  catForm('C6', [all('A', 'B'), all('B', 'C')], some('A', 'C'), 'true', 1200, ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}, значит, некоторые — тем более.`),
+  catForm('C9', [all('A', 'B'), none('B', 'C')], none('C', 'A'), 'true', 1100, noneOfCInB),
+  catForm('C4', [some('A', 'B'), none('B', 'C')], someNot('A', 'C'), 'true', 1150, ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, не могут быть среди ${C.genPl}.`),
   catForm('C7', [all('A', 'B'), none('C', 'B')], none('A', 'C'), 'true', 1150, ({ A, B, C }) => `Все ${A.nomPl} — среди ${B.genPl}, а из ${C.genPl} там никого нет.`),
-  catForm('C8', [all('A', 'B'), all('B', 'C')], some('C', 'A'), 'true', 1300, ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}: эти люди и есть ${C.nomPl}, которые ${A.nomPl}.`),
+  catForm('C6', [all('A', 'B'), all('B', 'C')], some('A', 'C'), 'true', 1200, ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}, значит, некоторые — тем более.`),
+  catForm('C5', [all('B', 'A'), all('B', 'C')], some('A', 'C'), 'true', 1300, ({ A, B, C }) => `Каждый из ${B.genPl} — и ${A.nomSg}, и ${C.nomSg} сразу.`),
+  catForm('C8', [all('A', 'B'), all('B', 'C')], some('C', 'A'), 'true', 1350, ({ A, C }) => `Все ${A.nomPl} — ${C.nomPl}: эти люди и есть ${C.nomPl}, которые ${A.nomPl}.`),
   catForm('F1', [all('A', 'B'), all('B', 'C')], none('A', 'C'), 'false', 1050, ({ A, C }) => `Наоборот: все ${A.nomPl} входят в число ${C.genPl}.`),
+  catForm('F4', [all('A', 'B'), none('B', 'C')], all('A', 'C'), 'false', 1050, ({ A, C }) => `Ни один из ${A.genPl} не входит в число ${C.genPl}.`),
+  catForm('F9', [all('A', 'B'), none('B', 'C')], some('C', 'A'), 'false', 1100, ({ A, C }) => `Ни один из ${C.genPl} не может входить в число ${A.genPl}.`),
   catForm('F2', [all('A', 'B'), all('B', 'C')], someNot('A', 'C'), 'false', 1150, ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}, исключений нет.`),
   catForm('F3', [all('A', 'B'), none('B', 'C')], some('A', 'C'), 'false', 1150, ({ A, C }) => `Ни один из ${A.genPl} не может входить в число ${C.genPl}.`),
-  catForm('F4', [all('A', 'B'), none('B', 'C')], all('A', 'C'), 'false', 1100, ({ A, C }) => `Ни один из ${A.genPl} не входит в число ${C.genPl}.`),
+  catForm('F7', [some('A', 'B'), none('B', 'C')], all('A', 'C'), 'false', 1150, ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, в число ${C.genPl} не входят.`),
   catForm('F5', [some('A', 'B'), all('B', 'C')], none('A', 'C'), 'false', 1200, ({ A, C }) => `Некоторые ${A.nomPl} точно входят в число ${C.genPl}.`),
-  catForm('F6', [all('B', 'A'), all('B', 'C')], none('A', 'C'), 'false', 1300, ({ A, B, C }) => `Каждый из ${B.genPl} — и ${A.nomSg}, и ${C.nomSg}.`),
+  catForm('F8', [none('A', 'B'), all('C', 'B')], some('A', 'C'), 'false', 1250, ({ A, B, C }) => `Все ${C.nomPl} — среди ${B.genPl}, а ${A.genPl} среди них нет.`),
+  catForm('F10', [all('B', 'A'), none('B', 'C')], all('A', 'C'), 'false', 1300, ({ A, B, C }) => `Каждый из ${B.genPl} — ${A.nomSg}, но не ${C.nomSg}.`),
+  catForm('F6', [all('B', 'A'), all('B', 'C')], none('A', 'C'), 'false', 1350, ({ A, B, C }) => `Каждый из ${B.genPl} — и ${A.nomSg}, и ${C.nomSg}.`),
+  catForm('U10', [all('A', 'B'), all('A', 'C')], all('B', 'C'), 'unknown', 1050, ({ A, B }) => `Про ${B.genPl}, которые не ${A.nomPl}, ничего не сказано.`),
+  catForm('U7', [some('A', 'B'), all('B', 'C')], all('A', 'C'), 'unknown', 1100, ({ A }) => `Про остальных ${A.genPl} ничего не известно.`),
   catForm('U1', [all('A', 'B'), all('C', 'B')], all('A', 'C'), 'unknown', 1200, bothInB),
-  catForm('U2', [all('A', 'B'), all('C', 'B')], some('A', 'C'), 'unknown', 1300, bothInB),
-  catForm('U3', [all('A', 'B'), all('B', 'C')], all('C', 'A'), 'unknown', 1200, ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}, но среди ${C.genPl} могут быть и другие.`),
-  catForm('U4', [some('A', 'B'), some('B', 'C')], some('A', 'C'), 'unknown', 1250, ({ B }) => `Это могут быть разные ${B.nomPl}.`),
+  catForm('U3', [all('A', 'B'), all('B', 'C')], all('C', 'A'), 'unknown', 1200, ({ A, C }) => `Все ${A.nomPl} — ${C.nomPl}, но среди ${C.genPl} могут быть и другие.`),
+  catForm('U11', [some('A', 'B'), none('B', 'C')], some('A', 'C'), 'unknown', 1200, ({ A, B }) => `Про ${A.genPl}, которые не ${B.nomPl}, ничего не сказано.`),
+  catForm('U4', [some('A', 'B'), some('B', 'C')], some('A', 'C'), 'unknown', 1250, ({ A, B, C }) => `Это могут быть разные ${B.nomPl}: одни — ${A.nomPl}, другие — ${C.nomPl}.`),
   catForm('U5', [all('A', 'B'), some('B', 'C')], some('A', 'C'), 'unknown', 1250, ({ A, B, C }) => `${cap(C.nomPl)} могут оказаться среди тех ${B.genPl}, которые не ${A.nomPl}.`),
+  catForm('U2', [all('A', 'B'), all('C', 'B')], some('A', 'C'), 'unknown', 1300, bothInB),
   catForm('U6', [none('A', 'B'), none('B', 'C')], none('A', 'C'), 'unknown', 1300, ({ A, C }) => `О связи ${A.genPl} и ${C.genPl} не сказано ничего.`),
-  catForm('U7', [some('A', 'B'), all('B', 'C')], all('A', 'C'), 'unknown', 1200, ({ A }) => `Про остальных ${A.genPl} ничего не известно.`),
-  catForm('U8', [all('A', 'B'), none('C', 'A')], none('C', 'B'), 'unknown', 1350, ({ A, B, C }) => `Среди ${B.genPl} могут быть люди, которые не ${A.nomPl}; среди них могут быть ${C.nomPl}.`),
   catForm('U9', [some('A', 'B'), all('B', 'C')], someNot('A', 'C'), 'unknown', 1300, ({ A, C }) => `Остальные ${A.nomPl} могут тоже входить в число ${C.genPl}, а могут и нет.`),
+  catForm('U8', [all('A', 'B'), none('C', 'A')], none('C', 'B'), 'unknown', 1350, ({ A, B, C }) => `Среди ${B.genPl} могут быть не только ${A.nomPl}, но и ${C.nomPl}.`),
 ];
 
 /** Region r (1…7) of the diagram of three sets: its people are in A when r & 1, in B when r & 2, in C when r & 4. */
@@ -223,10 +234,10 @@ const FRAME_ORDERS: readonly (readonly [Group, Group, Group])[] = [
   ['C', 'B', 'A'],
 ];
 /**
- * Enough draws of three nouns for the longest form: 2,3 % of the ordered triples fit C4 (43 draws on average), so 1000
- * draws all miss about once in 10^10 builds.
+ * The limit of the stem with the context of l_cat (L-R31): with the spec's frame, the note on «некоторые» and three
+ * numbered statements, any three nouns of the list fit every form (the test checks every ordered triple; C4 reaches 288).
  */
-const NOUN_TRIES = 1000;
+export const CAT_TEXT_LIMIT = 290;
 
 function threeNouns(rng: Rng): GroupNouns {
   const A = rng.pick(HOBBY_NOUNS);
@@ -244,31 +255,41 @@ function catLines(form: CatForm, g: GroupNouns, swap: boolean, frame: readonly [
   return { context: [frameLine, ...numbered(statements.map((s) => catSentence(s, g)))], statements: 2, why: form.why(g) };
 }
 
-/** The task fits the limits of §2.6: its text with the stem within 240, its explanation within 90. */
-const fitsLimits = ({ context, statements, why }: Lines): boolean => [STEMS[statements], ...context].join(' ').length <= MAX_TEXT && why.length <= MAX_LINE;
+/** The task keeps within `limit` (the stem with the context) and its explanation within 90 (§2.6 rule 4). */
+const fitsLimits = ({ context, statements, why }: Lines, limit: number): boolean => [STEMS[statements], ...context].join(' ').length <= limit && why.length <= MAX_LINE;
 
 /**
- * l_cat: the form, the order of the two statements (swapped with probability 1/2) and the order of the groups in the
- * frame are drawn first; then three different nouns, drawn again until the task fits 240 characters and its
- * explanation 90 (the long forms with «некоторые» leave room for short nouns only).
+ * Whether the task of `form` with these three nouns keeps within `limit` and 90. The order of the statements and of
+ * the groups in the frame changes no length, so they are left as in the table.
  */
-function buildCat(rng: Rng, targetD: number): TaskDraft | null {
-  const form = pickForm(CAT_FORMS, targetD, rng);
-  const swap = rng.int(0, 1);
-  const frame = rng.pick(FRAME_ORDERS);
-  const drawn = firstFitting(
-    rng,
-    NOUN_TRIES,
-    (r) => {
-      const g = threeNouns(r);
-      return { g, lines: catLines(form, g, swap === 1, frame) };
-    },
-    ({ lines }) => fitsLimits(lines),
-  );
-  if (drawn === null) return null;
-  const { g, lines } = drawn;
-  const params = { kind: 'models', a: g.A.nomPl, b: g.B.nomPl, c: g.C.nomPl, swap, frame: FRAME_ORDERS.indexOf(frame) };
-  return draftOf(form, CAT_FORMS.indexOf(form), lines, 30_000, params);
+export function catFits(form: CatForm, g: GroupNouns, limit: number): boolean {
+  return fitsLimits(catLines(form, g, false, ['A', 'B', 'C']), limit);
+}
+
+/**
+ * l_cat within a text limit: the form, the order of the two statements (swapped with probability 1/2) and the order
+ * of the groups in the frame are drawn first, then three different nouns, at most `tries` times until the task keeps
+ * within `limit` and 90; null when no draw did. With tries = 1 the limit is only a guard.
+ */
+export function catBuild(limit: number, tries: number): (rng: Rng, targetD: number) => TaskDraft | null {
+  return (rng, targetD) => {
+    const form = pickForm(CAT_FORMS, targetD, rng);
+    const swap = rng.int(0, 1);
+    const frame = rng.pick(FRAME_ORDERS);
+    const drawn = firstFitting(
+      rng,
+      tries,
+      (r) => {
+        const g = threeNouns(r);
+        return { g, lines: catLines(form, g, swap === 1, frame) };
+      },
+      ({ lines }) => fitsLimits(lines, limit),
+    );
+    if (drawn === null) return null;
+    const { g, lines } = drawn;
+    const params = { kind: 'models', a: g.A.nomPl, b: g.B.nomPl, c: g.C.nomPl, swap, frame: FRAME_ORDERS.indexOf(frame) };
+    return draftOf(form, CAT_FORMS.indexOf(form), lines, 30_000, params);
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -309,20 +330,38 @@ const otherwise = (v: OrderLetters, levels: readonly (readonly OrderVar[])[]): s
 const twoOf = (x: string, y: string): string => alphabetical([x, y]).join(' и ');
 const THREE: readonly (readonly OrderVar[])[] = [['X'], ['Y'], ['Z']];
 const FOUR: readonly (readonly OrderVar[])[] = [['X'], ['Y'], ['Z'], ['W']];
+/** «Башни Б и В сравнивали только с А, но не друг с другом.» */
+const onlyWith = (k: OrderKind, x: string, y: string, hub: string): string => `${cap(k.plural)} ${twoOf(x, y)} сравнивали только с ${hub}, но не друг с другом.`;
+/** «Башни А и Г не сравнивали друг с другом, а Г сравнивали только с В.» (O10, O17) */
+const neverCompared = (v: OrderLetters, k: OrderKind): string => `${cap(k.plural)} ${twoOf(v.X, v.W)} не сравнивали друг с другом, а ${v.W} сравнивали только с ${v.Z}.`;
 
-/** The table of §3.6.2, in its order. */
+/**
+ * The table of L-R31, in its order: every verdict has a form at dMin 850 and at dMax 1200, its forms at most 100
+ * apart. The forms «верно» and «неверно» each leave one order, which their explanation prints.
+ */
 export const ORDER_FORMS: readonly OrderForm[] = [
   orderForm('O1', [gt('X', 'Y'), gt('Y', 'Z')], gt('X', 'Z'), 'true', 850, (v) => lineUp(v, THREE)),
-  orderForm('O2', [gt('X', 'Y'), gt('Y', 'Z')], gt('Z', 'X'), 'false', 900, (v) => otherwise(v, THREE)),
-  orderForm('O3', [gt('X', 'Y'), gt('Y', 'Z')], eq('X', 'Z'), 'false', 950, (v) => otherwise(v, THREE)),
+  orderForm('O11', [eq('X', 'Y'), eq('Z', 'Y')], eq('X', 'Z'), 'true', 900, (v) => lineUp(v, [['X', 'Y', 'Z']])),
   orderForm('O4', [eq('X', 'Y'), lt('Y', 'Z')], lt('X', 'Z'), 'true', 950, (v) => lineUp(v, [['Z'], ['X', 'Y']])),
-  orderForm('O5', [gt('X', 'Y'), gt('X', 'Z')], gt('Y', 'Z'), 'unknown', 1050, (v, k) => `${cap(k.plural)} ${twoOf(v.Y, v.Z)} сравнивали только с ${v.X}, но не друг с другом.`),
-  orderForm('O6', [gt('X', 'Y'), gt('Z', 'Y')], gt('X', 'Z'), 'unknown', 1050, (v, k) => `${cap(k.plural)} ${twoOf(v.X, v.Z)} сравнивали только с ${v.Y}, но не друг с другом.`),
   orderForm('O7', [gt('X', 'Y'), lt('Z', 'Y')], gt('X', 'Z'), 'true', 1000, (v) => lineUp(v, THREE)),
   orderForm('O8', [gt('X', 'Y'), gt('Y', 'Z'), gt('Z', 'W')], gt('X', 'W'), 'true', 1050, (v) => lineUp(v, FOUR)),
+  orderForm('O16', [gt('X', 'Y'), eq('Y', 'Z'), gt('Z', 'W')], gt('X', 'W'), 'true', 1150, (v) => lineUp(v, [['X'], ['Y', 'Z'], ['W']])),
+  orderForm('O19', [gt('X', 'Y'), lt('Z', 'Y'), gt('Z', 'W')], gt('X', 'W'), 'true', 1200, (v) => lineUp(v, FOUR)),
+  orderForm('O2', [gt('X', 'Y'), gt('Y', 'Z')], gt('Z', 'X'), 'false', 850, (v) => otherwise(v, THREE)),
+  orderForm('O3', [gt('X', 'Y'), gt('Y', 'Z')], eq('X', 'Z'), 'false', 950, (v) => otherwise(v, THREE)),
+  orderForm('O13', [eq('X', 'Y'), gt('Y', 'Z')], gt('Z', 'X'), 'false', 1000, (v) => otherwise(v, [['X', 'Y'], ['Z']])),
   orderForm('O9', [gt('X', 'Y'), gt('Y', 'Z'), gt('Z', 'W')], gt('W', 'Y'), 'false', 1100, (v) => otherwise(v, FOUR)),
-  orderForm('O10', [gt('X', 'Y'), gt('Y', 'Z'), gt('W', 'Z')], gt('X', 'W'), 'unknown', 1200, (v, k) => `${cap(k.plural)} ${twoOf(v.X, v.W)} не сравнивали друг с другом, а ${v.W} сравнивали только с ${v.Z}.`),
-  orderForm('O11', [eq('X', 'Y'), eq('Z', 'Y')], eq('X', 'Z'), 'true', 900, (v) => lineUp(v, [['X', 'Y', 'Z']])),
+  orderForm('O18', [gt('X', 'Y'), lt('Z', 'Y'), lt('W', 'Z')], gt('W', 'Y'), 'false', 1200, (v) => otherwise(v, FOUR)),
+  orderForm('O12', [gt('X', 'Y'), gt('Z', 'W')], gt('X', 'Z'), 'unknown', 850, (v, k) => {
+    const [first, second] = alphabetical([v.Z, v.W]);
+    return `${cap(k.plural)} ${twoOf(v.X, v.Y)} не сравнивали ни с ${String(first)}, ни с ${String(second)}.`;
+  }),
+  orderForm('O5', [gt('X', 'Y'), gt('X', 'Z')], gt('Y', 'Z'), 'unknown', 950, (v, k) => onlyWith(k, v.Y, v.Z, v.X)),
+  orderForm('O6', [gt('X', 'Y'), gt('Z', 'Y')], gt('X', 'Z'), 'unknown', 1050, (v, k) => onlyWith(k, v.X, v.Z, v.Y)),
+  orderForm('O14', [gt('X', 'Z'), gt('Y', 'Z')], eq('X', 'Y'), 'unknown', 1050, (v, k) => onlyWith(k, v.X, v.Y, v.Z)),
+  orderForm('O15', [gt('X', 'Y'), lt('Y', 'Z')], lt('X', 'Z'), 'unknown', 1100, (v, k) => onlyWith(k, v.X, v.Z, v.Y)),
+  orderForm('O17', [eq('X', 'Y'), gt('Y', 'Z'), gt('W', 'Z')], gt('X', 'W'), 'unknown', 1150, neverCompared),
+  orderForm('O10', [gt('X', 'Y'), gt('Y', 'Z'), gt('W', 'Z')], gt('X', 'W'), 'unknown', 1200, neverCompared),
 ];
 
 function compare(p: number, rel: OrderRel, q: number): boolean {
@@ -401,6 +440,8 @@ export interface RelStatement {
   b: RelVar;
   /** false: «не позвонил». */
   holds: boolean;
+  /** The same fact with the words the other way round: «Соседу Б позвонил сосед А.» (only conclusions). */
+  reversed: boolean;
 }
 export type RelLetters = Readonly<Record<RelVar, string>>;
 export interface RelForm extends Form {
@@ -410,24 +451,46 @@ export interface RelForm extends Form {
 }
 
 const REL_VARS: readonly RelVar[] = ['X', 'Y', 'Z'];
-const rel = (a: RelVar, b: RelVar, yes: boolean): RelStatement => ({ a, b, holds: yes });
-/** Every form starts from «X R Y», «Y R Z». */
-const REL_PREMISES: readonly [RelStatement, RelStatement] = [rel('X', 'Y', true), rel('Y', 'Z', true)];
-const relForm = (name: string, conclusion: RelStatement, verdict: Verdict3, d: number, why: RelForm['why']): RelForm => ({ name, premises: REL_PREMISES, conclusion, verdict, d, why });
+const rel = (a: RelVar, b: RelVar, yes: boolean): RelStatement => ({ a, b, holds: yes, reversed: false });
+const relReversed = (a: RelVar, b: RelVar, yes: boolean): RelStatement => ({ a, b, holds: yes, reversed: true });
+/** P1: «X R Y», «Y R Z». P2: «X R Y», «Y не R Z». */
+const P1: readonly [RelStatement, RelStatement] = [rel('X', 'Y', true), rel('Y', 'Z', true)];
+const P2: readonly [RelStatement, RelStatement] = [rel('X', 'Y', true), rel('Y', 'Z', false)];
+const relForm = (name: string, premises: RelForm['premises'], conclusion: RelStatement, verdict: Verdict3, d: number, why: RelForm['why']): RelForm => ({
+  name,
+  premises,
+  conclusion,
+  verdict,
+  d,
+  why,
+});
 const said = (v: RelLetters): string => `Сказано только про соседей ${v.X} и ${v.Y} и про ${v.Y} и ${v.Z}.`;
 const nothingOfXZ = (v: RelLetters): string => `${said(v)} Про ${v.X} и ${v.Z} — ничего.`;
+const nothingOfZX = (v: RelLetters): string => `${said(v)} Про ${v.Z} и ${v.X} — ничего.`;
+const notTheOtherWay = (v: RelLetters): string => `${said(v)} Обратного не сказано.`;
+const againstTheSecond = (): string => 'Это прямо противоречит второму утверждению.';
 
-/** The table of §3.6.3, in its order. */
+/** The table of L-R31, in its order: every verdict has a form at dMin 900 and at dMax 1100, 100 apart. */
 export const REL_FORMS: readonly RelForm[] = [
-  relForm('R1', rel('X', 'Z', true), 'unknown', 1100, nothingOfXZ),
-  relForm('R2', rel('X', 'Z', false), 'unknown', 1150, nothingOfXZ),
-  relForm('R3', rel('Y', 'X', true), 'unknown', 1150, (v) => `${said(v)} Обратного не сказано.`),
-  relForm('R4', rel('Y', 'Z', false), 'false', 950, () => 'Это прямо противоречит второму утверждению.'),
-  relForm('R5', rel('X', 'Y', true), 'true', 900, () => 'Это просто первое утверждение.'),
+  relForm('R5', P1, rel('X', 'Y', true), 'true', 900, () => 'Это просто первое утверждение.'),
+  relForm('R7', P1, relReversed('X', 'Y', true), 'true', 1000, () => 'Это первое утверждение, только слова переставлены.'),
+  relForm('R10', P2, relReversed('Y', 'Z', false), 'true', 1100, () => 'Это второе утверждение, только слова переставлены.'),
+  relForm('R4', P1, rel('Y', 'Z', false), 'false', 900, againstTheSecond),
+  relForm('R8', P2, rel('Y', 'Z', true), 'false', 1000, againstTheSecond),
+  relForm('R11', P2, relReversed('X', 'Y', false), 'false', 1100, () => 'Это противоречит первому утверждению, слова только переставлены.'),
+  relForm('R6', P1, rel('Z', 'X', true), 'unknown', 900, nothingOfZX),
+  relForm('R9', P2, rel('Z', 'X', false), 'unknown', 1000, nothingOfZX),
+  relForm('R1', P1, rel('X', 'Z', true), 'unknown', 1100, nothingOfXZ),
+  relForm('R2', P1, rel('X', 'Z', false), 'unknown', 1100, nothingOfXZ),
+  relForm('R3', P1, rel('Y', 'X', true), 'unknown', 1100, notTheOtherWay),
+  relForm('R12', P2, relReversed('Y', 'X', true), 'unknown', 1100, notTheOtherWay),
 ];
 
-/** «Сосед А позвонил соседу Б.», «Сосед А не позвонил соседу Б.» */
-const relSentence = (s: RelStatement, v: RelLetters, verb: RelVerb): string => `Сосед ${v[s.a]} ${s.holds ? verb.yes : verb.no} соседу ${v[s.b]}.`;
+/** «Сосед А (не) позвонил соседу Б.»; reversed, «Соседу Б (не) позвонил сосед А.» */
+function relSentence(s: RelStatement, v: RelLetters, verb: RelVerb): string {
+  const done = s.holds ? verb.yes : verb.no;
+  return s.reversed ? `Соседу ${v[s.b]} ${done} сосед ${v[s.a]}.` : `Сосед ${v[s.a]} ${done} соседу ${v[s.b]}.`;
+}
 
 /** l_rel: the form, the verb, the letters А, Б, В for X, Y, Z. */
 function buildRel(rng: Rng, targetD: number): TaskDraft {
@@ -450,10 +513,11 @@ export const DEFS = {
     tipName: 'с выводом про группы',
     advice: 'Нарисуй круги: «все А — Б» значит, что круг А целиком внутри Б.',
     lesson: null,
-    dMin: 950,
+    dMin: 1050,
     dMax: 1350,
     source: 'generator',
-    build: buildCat,
+    // One draw of the nouns: every triple fits (the test checks all of them), so the limit is only a guard.
+    build: catBuild(CAT_TEXT_LIMIT, 1),
   },
   l_order: {
     id: 'l_order',
@@ -475,7 +539,7 @@ export const DEFS = {
     advice: 'Если про двоих прямо не сказано, ответ — «неопределённо».',
     lesson: null,
     dMin: 900,
-    dMax: 1150,
+    dMax: 1100,
     source: 'generator',
     build: buildRel,
   },

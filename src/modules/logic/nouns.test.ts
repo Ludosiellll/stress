@@ -9,9 +9,9 @@ import { HOBBY_NOUNS, ORDER_KINDS, REL_VERBS } from './nouns';
 const WORD = /^[а-яё]+(?:-[а-яё]+)*$/;
 
 describe('HOBBY_NOUNS (§3.6.1, lint 9)', () => {
-  it('holds at least 40 nouns (46 with a reserve for deletions), each with its three forms', () => {
+  it('holds at least 40 nouns (44: 46 delivered, 2 deleted after the review), each with its three forms', () => {
     expect(HOBBY_NOUNS.length).toBeGreaterThanOrEqual(40);
-    expect(HOBBY_NOUNS).toHaveLength(46);
+    expect(HOBBY_NOUNS).toHaveLength(44);
     for (const noun of HOBBY_NOUNS) {
       expect(Object.keys(noun).sort()).toEqual(['genPl', 'nomPl', 'nomSg']);
       for (const form of [noun.nomPl, noun.genPl, noun.nomSg]) expect(form).not.toBe('');
@@ -49,24 +49,33 @@ describe('HOBBY_NOUNS (§3.6.1, lint 9)', () => {
   });
 });
 
-describe('ORDER_KINDS (§3.6.2, lint 9)', () => {
-  it('are the four rows of the table, with «=» for all but the train', () => {
+describe('ORDER_KINDS (§3.6.2, lint 9: eight records)', () => {
+  it('are the eight rows of the table, with «=» for all but the train and the boat (speed)', () => {
     expect(ORDER_KINDS).toEqual([
       { noun: 'башня', plural: 'башни', more: 'выше', less: 'ниже', same: 'такой же высоты, как' },
       { noun: 'ящик', plural: 'ящики', more: 'тяжелее', less: 'легче', same: 'весит столько же, сколько' },
       { noun: 'верёвка', plural: 'верёвки', more: 'длиннее', less: 'короче', same: 'такой же длины, как' },
       { noun: 'поезд', plural: 'поезда', more: 'быстрее', less: 'медленнее', same: null },
+      { noun: 'столб', plural: 'столбы', more: 'выше', less: 'ниже', same: 'такой же высоты, как' },
+      { noun: 'мешок', plural: 'мешки', more: 'тяжелее', less: 'легче', same: 'весит столько же, сколько' },
+      { noun: 'доска', plural: 'доски', more: 'длиннее', less: 'короче', same: 'такой же длины, как' },
+      { noun: 'лодка', plural: 'лодки', more: 'быстрее', less: 'медленнее', same: null },
     ]);
   });
 });
 
-describe('REL_VERBS (§3.6.3, lint 9)', () => {
-  it('are the four verbs with the dative, each with its negation', () => {
+describe('REL_VERBS (§3.6.3, lint 9: eight verbs)', () => {
+  it('are the eight verbs with the dative, each with its negation «не …»', () => {
     expect(REL_VERBS).toEqual([
       { yes: 'позвонил', no: 'не позвонил' },
       { yes: 'написал', no: 'не написал' },
       { yes: 'помог', no: 'не помог' },
       { yes: 'одолжил книгу', no: 'не одолжил книгу' },
+      { yes: 'подарил открытку', no: 'не подарил открытку' },
+      { yes: 'принёс газету', no: 'не принёс газету' },
+      { yes: 'оставил записку', no: 'не оставил записку' },
+      { yes: 'помахал', no: 'не помахал' },
     ]);
+    for (const verb of REL_VERBS) expect(verb.no).toBe(`не ${verb.yes}`);
   });
 });
