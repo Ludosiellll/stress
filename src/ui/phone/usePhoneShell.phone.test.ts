@@ -6,7 +6,7 @@ import { createAudioOut } from '../../runtime/audio/audioOut';
 import { createFakePlatform, type FakePlatform } from '../../testing/fakePlatform';
 import { AppContext } from '../AppContext';
 import { pressEscape } from './escape';
-import { usePhoneShell } from './usePhoneShell';
+import { HIDDEN_RETRIES, HIDDEN_RETRY_MS, usePhoneShell } from './usePhoneShell';
 
 /**
  * The phone's shell (phone spec §3.3, §5): the system Back button calls the shell's handler; the app hidden in the middle
@@ -153,6 +153,60 @@ describe('usePhoneShell: the app hidden (phone spec §5)', () => {
     platform.back();
     expect(escapes).toBe(0);
     expect(onBack).not.toHaveBeenCalled();
+  });
+});
+
+describe('usePhoneShell: an Escape nobody took is sent again while the app stays hidden', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('the set still runs after the wait (the screen did not listen yet): the Escape again, until the pause is up', () => {
+    render(true);
+    showScreen('taskset', 'task');
+    setVisibility('hidden');
+    expect(escapes).toBe(1);
+    vi.advanceTimersByTime(HIDDEN_RETRY_MS);
+    expect(escapes).toBe(2);
+    vi.advanceTimersByTime(HIDDEN_RETRY_MS);
+    expect(escapes).toBe(3);
+    // The session took it: the pause is on screen, nothing more is sent.
+    showScreen('pause');
+    vi.advanceTimersByTime(HIDDEN_RETRY_MS * HIDDEN_RETRIES);
+    expect(escapes).toBe(3);
+  });
+
+  it('never more than the first Escape and HIDDEN_RETRIES more', () => {
+    render(true);
+    showScreen('taskset', 'task');
+    setVisibility('hidden');
+    vi.advanceTimersByTime(HIDDEN_RETRY_MS * (HIDDEN_RETRIES + 10));
+    expect(escapes).toBe(1 + HIDDEN_RETRIES);
+  });
+
+  it('the app shown again, or the shell gone: nothing more is sent', () => {
+    const shell = render(true);
+    showScreen('taskset', 'task');
+    setVisibility('hidden');
+    setVisibility('visible');
+    vi.advanceTimersByTime(HIDDEN_RETRY_MS * 3);
+    expect(escapes).toBe(1);
+    setVisibility('hidden');
+    expect(escapes).toBe(2);
+    shell.unmount();
+    vi.advanceTimersByTime(HIDDEN_RETRY_MS * 3);
+    expect(escapes).toBe(2);
+  });
+
+  it('hidden on a wrong answer\'s feedback: nothing then, nothing later', () => {
+    render(true);
+    showScreen('taskset', 'feedback');
+    setVisibility('hidden');
+    vi.advanceTimersByTime(HIDDEN_RETRY_MS * 3);
+    expect(escapes).toBe(0);
   });
 });
 
