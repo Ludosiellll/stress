@@ -216,11 +216,11 @@ describe('composeSeriesSet', () => {
         const triples = set.map((p) => `${p.task.pattern}:${String(p.task.seed)}:${String(p.task.difficulty)}`);
         expect(new Set(triples).size).toBe(size);
       }),
-      RUNS,
+      { numRuns: 200 },
     );
-    // 1000 sets of 3–10 series take about 30 s to build alone (35–40 s with the checks, at a low load): twice the root
-    // timeout of 60 s gives room on a loaded machine.
-  }, 120_000);
+    // 200 sets, not 1000: a set of 3–10 series costs about 30 ms to build, and both faults this property guards against
+    // (a drifted target, a reused seed from the third ordinary place on) show on the first set that is long enough.
+  });
 
   it('fills the other places with a kind of TRAINING_SERIES_PATTERNS at the target of its rating, drawn in a fixed order from the rng', () => {
     fc.assert(
