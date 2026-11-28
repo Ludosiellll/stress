@@ -392,22 +392,6 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   await installLook(page);
   await expect(dayCard(page, 'reaction')).toContainText('Первый замер: с ним будем сравнивать следующие.');
 
-  await goTo(page, 'settings');
-  await page.getByRole('button', { name: 'Проверить тайминги (3 с)' }).click();
-  await expect(page.getByText(/^Частота: \d+ Гц$/)).toBeVisible({ timeout: 10_000 });
-  await shot(page, 'settings');
-  // The whole «Звук» section in the middle of the screen (it starts at the bottom edge of the first screen).
-  const sound = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Звук' }) });
-  await sound.evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
-  await expect(sound).toBeInViewport({ ratio: 1 });
-  await shot(page, 'settings-sound');
-  await goTo(page, 'home');
-
-  await goTo(page, 'exercises');
-  await expect(page.getByRole('heading', { name: 'Свободная тренировка' })).toBeVisible();
-  await shot(page, 'exercises');
-  await goTo(page, 'home');
-
   await startDiagnostic(page);
   await untilInstruction(page, 'pzmr');
   // The rule screen of the device (mockup frame 11), in both windows of §9.7; it fits the smaller one.
@@ -460,6 +444,25 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
 
   await playSession(page, { stopAt: 'series' });
   await shot(page, 'numseries');
+  // The number series of the check, as 0.3.0 drew it (spec §9.6): the root, the series and the answer field.
+  expect(await computedStyles(page, '[data-screen="series"]', ROOT_PROPS)).toEqual(root('rgb(31, 31, 31)'));
+  expect(await computedStyles(page, '.series-text', ['font-family', 'font-size', 'font-weight', 'line-height', 'color'])).toEqual({
+    'font-family': STIMULUS_FONT,
+    'font-size': '41.6px',
+    'font-weight': '600',
+    'line-height': '62.4px',
+    color: 'rgb(232, 232, 232)',
+    background: 'rgb(31, 31, 31)',
+  });
+  expect(await computedStyles(page, '.series-input', ['font-family', 'font-size', 'color', 'background-color', 'border-color', 'outline'])).toEqual({
+    'font-family': STIMULUS_FONT,
+    'font-size': '28.8px',
+    color: 'rgb(232, 232, 232)',
+    'background-color': 'rgb(42, 42, 42)',
+    'border-color': 'rgb(58, 58, 58)',
+    outline: 'rgb(214, 69, 69) solid 2px',
+    background: 'rgb(42, 42, 42)',
+  });
   // The time bar of a diagnostic series item, as 0.3.0 drew it (spec §9.6).
   expect(await computedStyles(page, '.series .timebar-wrap', ['margin-top'])).toMatchObject({ 'margin-top': '32px' });
   expect(await computedStyles(page, '.series .timebar', ['height', 'background-color'])).toMatchObject({ height: '4px', 'background-color': 'rgb(58, 58, 58)' });
@@ -545,7 +548,7 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   await goTo(fresh.page, 'settings');
   await chooseExportFile(fresh.page, text);
   await expect(fresh.page.getByText(/^В файле:/)).toHaveText(/Новых: 1, уже есть: 0\./);
-  await fresh.page.getByRole('heading', { name: 'Восстановление из файла экспорта' }).scrollIntoViewIfNeeded();
+  await fresh.page.getByRole('heading', { name: 'Копия данных' }).scrollIntoViewIfNeeded();
   await expect(fresh.page.getByRole('button', { name: 'Восстановить', exact: true })).toBeInViewport();
   await shot(fresh.page, 'settings-restore-preview');
   await fresh.close();
@@ -589,7 +592,7 @@ test('screens: «Сегодня» — the first day, the taper, a training day, 
 
   // A usual training day of the first weeks (frame 1б: the card expanded, its rows).
   await goTo(page, 'settings');
-  await page.getByRole('button', { name: 'Очистить' }).click();
+  await page.getByRole('button', { name: 'Убрать дату' }).click();
   await goTo(page, 'home');
   await expect(card.locator('.part-head span')).toHaveText('около 15 минут');
   await shot(page, 'home-both-todo');
@@ -1186,28 +1189,7 @@ test('stimulus screens keep their computed styles', async ({ page }) => {
     await endSession(page, 'exercises');
   }
 
-  // The number series.
-  await startExercise(page, 'numseries');
-  await playSession(page, { stopAt: 'series' });
-  expect(await computedStyles(page, '[data-screen="series"]', ROOT_PROPS)).toEqual(root('rgb(31, 31, 31)'));
-  expect(await computedStyles(page, '.series-text', ['font-family', 'font-size', 'font-weight', 'line-height', 'color'])).toEqual({
-    'font-family': STIMULUS_FONT,
-    'font-size': '41.6px',
-    'font-weight': '600',
-    'line-height': '62.4px',
-    color: 'rgb(232, 232, 232)',
-    background: 'rgb(31, 31, 31)',
-  });
-  expect(await computedStyles(page, '.series-input', ['font-family', 'font-size', 'color', 'background-color', 'border-color', 'outline'])).toEqual({
-    'font-family': STIMULUS_FONT,
-    'font-size': '28.8px',
-    color: 'rgb(232, 232, 232)',
-    'background-color': 'rgb(42, 42, 42)',
-    'border-color': 'rgb(58, 58, 58)',
-    outline: 'rgb(214, 69, 69) solid 2px',
-    background: 'rgb(42, 42, 42)',
-  });
-  await endSession(page, 'exercises');
+  // The number series: in the screens test, on the check (the free one left «Упражнения», §8.10).
 
   // Memory: the typed answer of digits, the grid of cells, the 3×3 card.
   await startExercise(page, 'memory');
@@ -1394,4 +1376,108 @@ test('screens: the device text screens from the gallery — results, rules, the 
   await page.setViewportSize({ width: 1280, height: 720 });
   await shot(page, 'card-done-device-720');
   await expectFitsViewport(page, 'the end of the card');
+});
+
+/** The page scrolls neither down nor sideways in the window on display. */
+async function fitsWindow(page: Page): Promise<{ height: number; width: number; window: number }> {
+  return page.evaluate(() => ({ height: document.documentElement.scrollHeight, width: document.documentElement.scrollWidth, window: window.innerHeight }));
+}
+
+test('screens: «Упражнения» and «Настройки», light and dark, from the keyboard (mockup frames 9а, 9б; spec §8.10, §8.11, §9.2)', async ({ page }) => {
+  await openApp(page, E2E_URL);
+  // «Простая реакция» yesterday, «Цвет и слово» three days ago.
+  await restoreBundle(page, await historyBundle(page, { sessions: [{ daysAgo: 1, blocks: [{}] }, { daysAgo: 3, blocks: [{ module: 'stroop' }] }] }));
+
+  // «Упражнения»: nine cards of «Реакция и внимание» and one of «Память», in two columns, when each was done last.
+  await goTo(page, 'exercises');
+  const cards = page.locator('[data-screen="exercises"] [data-exercise]');
+  await expect(cards).toHaveCount(10);
+  expect(await cards.evaluateAll((els) => els.map((e) => e.getAttribute('data-exercise')))).toEqual([
+    'pzmr', 'szmr', 'gonogo', 'rdo', 'pomeh', 'stroop', 'taskswitch', 'gorbov', 'schulte', 'memory',
+  ]);
+  await expect(page.getByText('Любое упражнение можно сделать отдельно.')).toBeVisible();
+  await expect(page.locator('[data-exercise="pzmr"]')).toContainText('вчера');
+  await expect(page.locator('[data-exercise="stroop"]')).toContainText('3 дня назад');
+  await expect(page.locator('[data-exercise="szmr"]')).toContainText('ещё не делал');
+  const [first, second] = await Promise.all([page.locator('[data-exercise="pzmr"]').boundingBox(), page.locator('[data-exercise="szmr"]').boundingBox()]);
+  expect(first?.y).toBe(second?.y);
+  expect((second?.x ?? 0) - (first?.x ?? 0) - (first?.width ?? 0)).toBeCloseTo(12, 0);
+  await expectFitsWidth(page.locator('[data-screen="exercises"]'), 'exercises');
+  await shot(page, 'exercises');
+  // Keyboard: the first card comes right after the four items of the bar; Enter on it starts it, with the ring on it.
+  await page.locator('[data-nav="settings"]').focus();
+  await page.keyboard.press('Tab');
+  const pzmr = page.locator('[data-exercise="pzmr"]');
+  await expect(pzmr).toBeFocused();
+  expect(await pzmr.evaluate((el) => { const c = getComputedStyle(el); return `${c.outlineStyle} ${c.outlineWidth}`; })).toBe('solid 3px');
+  await page.keyboard.press('Enter');
+  await playSession(page, { stopAt: 'instruction' });
+  await endSession(page, 'exercises');
+
+  // «Настройки»: four blocks on view, «Дополнительно» folded; the page fits 1280 × 720.
+  await goTo(page, 'settings');
+  const settings = page.locator('[data-screen="settings"]');
+  await expect(settings.locator(':scope > section.set h2')).toHaveText(['Дата теста', 'Кнопки', 'Громкость помех', 'Оформление']);
+  await expect(settings.locator('details')).not.toHaveAttribute('open', '');
+  await shot(page, 'settings');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const fit = await fitsWindow(page);
+  expect(fit.height, 'settings at 1280 × 720').toBeLessThanOrEqual(fit.window);
+  expect(fit.width).toBeLessThanOrEqual(1280);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // The switch with the arrows, the ring on the position; the slider with the arrows, its number follows.
+  const keyboardBtn = page.getByRole('group', { name: 'Кнопки' }).getByRole('button', { name: 'Клавиатура' });
+  await keyboardBtn.focus();
+  await page.keyboard.press('ArrowRight');
+  const mouse = page.getByRole('group', { name: 'Кнопки' }).getByRole('button', { name: 'Мышь' });
+  await expect(mouse).toBeFocused();
+  await expect(mouse).toHaveAttribute('aria-pressed', 'true');
+  expect(await mouse.evaluate((el) => { const c = getComputedStyle(el); return `${c.outlineStyle} ${c.outlineWidth} ${c.outlineOffset}`; })).toBe('solid 3px 3px');
+  await page.keyboard.press('ArrowLeft');
+  await expect(keyboardBtn).toHaveAttribute('aria-pressed', 'true');
+  const slider = page.getByRole('slider', { name: 'Громкость помех' });
+  await slider.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(slider).toHaveValue('65');
+  await expect(settings.getByText('65 %')).toBeVisible();
+  await page.keyboard.press('ArrowLeft');
+  await expect(slider).toHaveValue('60');
+
+  // «Дополнительно» opens from the keyboard; the computer check says its result in words.
+  await settings.locator('details > summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(settings.locator('details')).toHaveAttribute('open', '');
+  await page.getByRole('button', { name: 'Проверить (3 секунды)' }).click();
+  await expect(page.getByText(/^Экран: \d+\s(кадр|кадра|кадров) в секунду$/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/^Точность замера реакции — около \d+\sмс$/)).toBeVisible();
+  await page.getByRole('button', { name: 'Лицензии шрифтов' }).click();
+  await expect(page.getByRole('region', { name: 'Лицензии шрифтов' }).locator('pre')).toHaveCount(3);
+  await expect(page.getByRole('region', { name: 'Лицензии шрифтов' }).locator('pre').first()).toContainText('SIL OPEN FONT LICENSE');
+  await page.getByRole('button', { name: 'Лицензии шрифтов' }).click();
+  await shot(page, 'settings-more', true);
+  await settings.locator('details > summary').click();
+
+  // «Тёмное» from the keyboard: the paper world in the colours of the device, the lighter pens, a light main button.
+  await page.getByRole('group', { name: 'Оформление' }).getByRole('button', { name: 'Светлое' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'paper');
+  expect(await computedStyles(page, 'body', ['background-color', 'color'])).toMatchObject({ 'background-color': 'rgb(31, 31, 31)', color: 'rgb(232, 232, 232)' });
+  expect(await computedStyles(page, '[data-screen="settings"] button.link', ['color'])).toMatchObject({ color: 'rgb(157, 179, 250)' });
+  expect(await page.getByRole('button', { name: 'Тёмное' }).evaluate((el) => getComputedStyle(el).boxShadow)).toBe('rgb(157, 179, 250) 0px 0px 0px 1.5px inset');
+  await shot(page, 'settings-dark');
+  await goTo(page, 'home');
+  expect(await computedStyles(page, '[data-screen="home"] [data-action="primary"]', ['background-color', 'color'])).toMatchObject({
+    'background-color': 'rgb(232, 232, 232)',
+    color: 'rgb(31, 31, 31)',
+  });
+  await shot(page, 'home-dark');
+
+  // The theme does not reach the device: a session has the device's colours, without the blue pen.
+  await startExercise(page, 'szmr');
+  await playSession(page, { stopAt: 'instruction' });
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'device');
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pen').trim())).toBe('#e8e8e8');
+  await endSession(page, 'exercises');
 });

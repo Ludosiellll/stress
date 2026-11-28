@@ -9,10 +9,12 @@ export interface RestoreSectionProps {
   busy: boolean;
   /** true while a restore writes (the settings screen locks everything else), false when it ends. */
   onBusy: (on: boolean) => void;
+  /** What stands first in the row of «Восстановить из копии», in every state: «Сохранить копию данных» (§8.11). */
+  lead?: ReactNode;
 }
 
 const EXPLANATION =
-  'Загрузит сессии из файла, который сохранила кнопка «Экспорт данных». Записи на этом компьютере не меняются и не удаляются: те, что уже есть, из файла пропускаются.';
+  'Загрузит тренировки из копии, которую сохранила кнопка „Сохранить копию данных“. Записи на этом компьютере не меняются и не удаляются: те, что уже есть, из копии пропускаются.';
 const BACKUP_NOTE = ' Перед загрузкой делается резервная копия базы.';
 const INTERRUPTED_TAIL = 'Записанное сохранено; запусти восстановление ещё раз — добавленное пропустится.';
 
@@ -27,8 +29,11 @@ type State =
   /** `details`: the raw reason under the message (a backup failure said in Russian). */
   | { kind: 'failed'; message: string; details?: string };
 
-/** «Восстановление из файла экспорта»: file → check → preview → backup → write with progress → result. */
-export default function RestoreSection({ busy, onBusy }: RestoreSectionProps) {
+/**
+ * «Копия данных» of «Настройки» (spec §8.11): «Восстановить из копии» — file → check → preview → backup → write with
+ * progress → result, as in 0.3.0; `lead` (the button that saves a copy) stands first in its row.
+ */
+export default function RestoreSection({ busy, onBusy, lead }: RestoreSectionProps) {
   const { repo, platform } = useApp();
   const [state, setState] = useState<State>({ kind: 'idle' });
   const fileInput = useRef<HTMLInputElement>(null);
@@ -90,34 +95,33 @@ export default function RestoreSection({ busy, onBusy }: RestoreSectionProps) {
     }
   };
 
-  const chooser = (
-    <div className="actions">
-      <button type="button" disabled={busy || state.kind === 'reading'} onClick={() => fileInput.current?.click()}>
-        Восстановить из файла экспорта
-      </button>
+  // The file is chosen in the idle, reading, failed and done states; the preview and the writing have their own buttons.
+  const choosing = state.kind !== 'preview' && state.kind !== 'running';
+  const row = (
+    <div className="set-line">
+      {lead}
+      {choosing && (
+        <button type="button" className="btn btn-quiet btn-small" disabled={busy || state.kind === 'reading'} onClick={() => fileInput.current?.click()}>
+          Восстановить из копии
+        </button>
+      )}
     </div>
   );
 
   let body: ReactNode;
   switch (state.kind) {
     case 'idle':
-      body = chooser;
+      body = null;
       break;
     case 'reading':
-      body = (
-        <>
-          {chooser}
-          <p role="status">Чтение файла…</p>
-        </>
-      );
+      body = <p role="status">Чтение файла…</p>;
       break;
     case 'invalid':
     case 'failed':
       body = (
         <>
           <p role="alert">{state.message}</p>
-          {state.kind === 'failed' && state.details !== undefined && <p className="muted">Подробности: {state.details}</p>}
-          {chooser}
+          {state.kind === 'failed' && state.details !== undefined && <p className="small">Подробности: {state.details}</p>}
         </>
       );
       break;
@@ -126,11 +130,11 @@ export default function RestoreSection({ busy, onBusy }: RestoreSectionProps) {
       body = (
         <>
           <p>{previewText(state.preview)}</p>
-          <div className="actions">
-            <button type="button" className="primary" disabled={busy} onClick={() => void restore(bundle)}>
+          <div className="set-line">
+            <button type="button" className="btn btn-quiet btn-small" disabled={busy} onClick={() => void restore(bundle)}>
               Восстановить
             </button>
-            <button type="button" onClick={() => { setState({ kind: 'idle' }); }}>
+            <button type="button" className="link" onClick={() => { setState({ kind: 'idle' }); }}>
               Отмена
             </button>
           </div>
@@ -145,7 +149,7 @@ export default function RestoreSection({ busy, onBusy }: RestoreSectionProps) {
         ) : (
           <>
             <p role="status">{progressText(state.done, state.total)}</p>
-            <progress max={state.total} value={state.done} aria-label="Записано блоков" />
+            <progress max={state.total} value={state.done} aria-label="Записано частей" />
           </>
         );
       break;
@@ -159,8 +163,7 @@ export default function RestoreSection({ busy, onBusy }: RestoreSectionProps) {
               <p key={line}>{line}</p>
             ))}
           </div>
-          {state.backupPath !== null && <p className="muted">Резервная копия базы: {state.backupPath}</p>}
-          {chooser}
+          {state.backupPath !== null && <p className="small">Резервная копия базы: {state.backupPath}</p>}
         </>
       );
       break;
@@ -168,21 +171,22 @@ export default function RestoreSection({ busy, onBusy }: RestoreSectionProps) {
   }
 
   return (
-    <section className="restore">
-      <h3>Восстановление из файла экспорта</h3>
-      <p className="muted">
-        {EXPLANATION}
-        {platform.kind === 'tauri' && BACKUP_NOTE}
-      </p>
+    <section className="more-item restore">
+      <h3>Копия данных</h3>
+      {row}
       <input
         ref={fileInput}
         type="file"
         accept=".json"
         hidden
-        aria-label="Файл экспорта"
+        aria-label="Файл копии"
         disabled={busy}
         onChange={(e) => void readFile(e)}
       />
+      <p className="small">
+        {EXPLANATION}
+        {platform.kind === 'tauri' && BACKUP_NOTE}
+      </p>
       {body}
     </section>
   );

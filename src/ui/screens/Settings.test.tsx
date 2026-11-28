@@ -1,17 +1,22 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { exportBundle } from '../../data/export';
 import { MemoryRepository } from '../../data/memoryRepository';
 import { block, session, trial } from '../../data/repository.contract';
 import type { AudioOut, StressorHandle } from '../../runtime/audio/audioOut';
+import { findForbidden } from '../../session/wording/glossary';
 import { settleUntil } from '../../testing/domFakes';
 import { createFakePlatform, type FakePlatformOptions } from '../../testing/fakePlatform';
 import { renderWithApp } from '../testUtils';
-import Settings, { SOUND_UNLOCK_WAIT_MS } from './Settings';
+import Settings, { LICENCE_FILES, SOUND_UNLOCK_WAIT_MS, type SettingsProps } from './Settings';
 
-const NOTE =
-  'Клавиатура ноутбука добавляет задержку по сравнению с кнопкой прибора. Сравнивай результаты со своими прошлыми, а нормы считай ориентировочными.';
-const WARNING = 'Подключи зарядку и включи режим максимальной производительности';
+const CHECK = 'Проверить (3 секунды)';
+const EXPORT = 'Сохранить копию данных';
+const CHOOSE = 'Восстановить из копии';
+const NOTE = 'Клавиатура отвечает чуть медленнее, чем кнопка прибора. Сравнивай результаты со своими прошлыми.';
+const BATTERY = 'Подключи зарядку: на батарее время реакции измеряется неточно.';
+const SMOOTH = 'Экран работает ровно';
+const RATE_60 = 'Экран: 60 кадров в секунду';
 
 function frames(count: number, step: number, hiccupEvery = 0): number[] {
   const out: number[] = [];
@@ -25,51 +30,116 @@ function frames(count: number, step: number, hiccupEvery = 0): number[] {
 
 /** The data-screen of the screen on display (spec §8.14). */
 const shownScreen = (): string | null => document.querySelector('[data-screen]')?.getAttribute('data-screen') ?? null;
+/** «Дополнительно». */
+const more = (): HTMLDetailsElement => {
+  const d = document.querySelector<HTMLDetailsElement>('[data-screen="settings"] details');
+  if (d === null) throw new Error('no «Дополнительно»');
+  return d;
+};
+/** Opens «Дополнительно» (jsdom draws a closed <details> the same: the test opens it as the user would). */
+const openMore = (): void => {
+  act(() => {
+    more().open = true;
+  });
+};
+const pressed = (name: string): string | null => screen.getByRole('button', { name }).getAttribute('aria-pressed');
 
 async function renderSettings(
   { audio, ...options }: FakePlatformOptions & { audio?: AudioOut } = {},
-  measureFrames = vi.fn(() => Promise.resolve(frames(181, 1000 / 60))),
+  measureFrames: Mock<(signal: AbortSignal) => Promise<number[]>> = vi.fn(() => Promise.resolve(frames(181, 1000 / 60))),
+  extra: Partial<SettingsProps> = {},
 ) {
   const repo = options.repo ?? new MemoryRepository();
   const platform = createFakePlatform({ ...options, repo });
   const onNavLock = vi.fn();
-  const view = renderWithApp(<Settings onNavLock={onNavLock} measureFrames={measureFrames} />, platform, repo, audio);
-  await screen.findByText(/Версия приложения/);
-  return { repo, platform, onNavLock, measureFrames, view };
+  const onTheme = vi.fn();
+  const view = renderWithApp(<Settings onNavLock={onNavLock} onTheme={onTheme} measureFrames={measureFrames} {...extra} />, platform, repo, audio);
+  await screen.findByText(/^Версия /);
+  openMore();
+  return { repo, platform, onNavLock, onTheme, measureFrames, view };
 }
 
-describe('Settings hooks (spec §8.14)', () => {
-  it('the root is settings, «Загрузка…» is loading; no «Назад»: the sections are in the top bar (§7.13)', async () => {
+describe('Settings: the page (spec §8.11; mockup frame 9б)', () => {
+  it('the root is settings, «Загрузка…» is loading; no «Назад» and no title: the sections are in the top bar', async () => {
     const repo = new MemoryRepository();
     renderWithApp(<Settings />, createFakePlatform({ repo }), repo);
     expect(shownScreen()).toBe('loading');
-    await screen.findByText(/Версия приложения/);
+    await screen.findByText(/^Версия /);
     expect(shownScreen()).toBe('settings');
+    expect(screen.getByRole('region', { name: 'Настройки' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Назад' })).toBeNull();
     expect(document.querySelector('[data-nav]')).toBeNull();
   });
+
+  it('four blocks on view, the rest folded in «Дополнительно»', async () => {
+    const repo = new MemoryRepository();
+    renderWithApp(<Settings />, createFakePlatform({ repo }), repo);
+    await screen.findByText(/^Версия /);
+    const blocks = [...document.querySelectorAll('[data-screen="settings"] > section.set')];
+    expect(blocks.map((b) => b.querySelector('h2')?.textContent)).toEqual(['Дата теста', 'Кнопки', 'Громкость помех', 'Оформление']);
+    expect(more().open).toBe(false);
+    expect(more().querySelector('summary')?.textContent).toBe('Дополнительно проверка компьютера, копия данных, версия');
+    for (const name of [CHECK, EXPORT, CHOOSE, 'Сохранить отчёт об ошибке', 'Лицензии шрифтов']) {
+      expect(more().contains(screen.getByRole('button', { name })), name).toBe(true);
+    }
+    expect(more().contains(screen.getByRole('checkbox', { name: 'Менять кнопки по дням' }))).toBe(true);
+  });
+
+  it('the small lines of each block, as the spec writes them', async () => {
+    await renderSettings();
+    for (const text of [
+      'Чем отвечать в упражнениях на реакцию.',
+      'Помехи звучат в некоторых упражнениях на реакцию. Лучше в наушниках.',
+      NOTE,
+      'В половине дней — твои кнопки, в остальные — две другие схемы по очереди.',
+    ]) {
+      expect(screen.getByText(text)).toBeTruthy();
+    }
+  });
+
+  it('no word of the glossary anywhere on the page, folded part and the check result included (§12.4)', async () => {
+    await renderSettings({ version: '1.2.3', charging: false }, vi.fn(() => Promise.resolve(frames(101, 1000 / 60, 10))));
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
+    await screen.findByText(BATTERY);
+    expect(findForbidden(document.querySelector('[data-screen="settings"]')?.textContent ?? '')).toEqual([]);
+  });
+
+  it('shows the version; Escape does nothing on a section (§8.1)', async () => {
+    const { onNavLock } = await renderSettings({ version: '1.2.3' });
+    expect(screen.getByText('Версия 1.2.3')).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(shownScreen()).toBe('settings');
+    expect(onNavLock).not.toHaveBeenCalled();
+  });
+
+  it('tells in the web build that nothing is kept', async () => {
+    await renderSettings({ kind: 'web' });
+    expect(screen.getByText('Веб-версия: данные хранятся только до закрытия страницы.')).toBeTruthy();
+  });
 });
 
-describe('Settings layout and date', () => {
-  it('shows the saved layout and saves a new one', async () => {
+describe('Settings: buttons, date, theme', () => {
+  it('shows the saved buttons and saves new ones at once', async () => {
     const repo = new MemoryRepository();
     await repo.saveSettings({ layout: 'pult' });
     await renderSettings({ repo });
-    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Пульт (стрелки и цифры)' }).checked).toBe(true);
-    fireEvent.click(screen.getByRole('radio', { name: 'Мышь' }));
+    expect(screen.getByRole('group', { name: 'Кнопки' })).toBeTruthy();
+    expect(['Клавиатура', 'Мышь', 'Стрелки и цифры'].map(pressed)).toEqual(['false', 'false', 'true']);
+    fireEvent.click(screen.getByRole('button', { name: 'Мышь' }));
     await waitFor(async () => {
       expect((await repo.getSettings()).layout).toBe('mouse');
     });
-    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Мышь' }).checked).toBe(true);
-    fireEvent.click(screen.getByRole('radio', { name: 'Клавиатура' }));
+    expect(pressed('Мышь')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Клавиатура' }));
     await waitFor(async () => {
       expect((await repo.getSettings()).layout).toBe('keyboard');
     });
   });
 
-  it('«Чередовать раскладки по дням» is on by default and saves layoutRotation (F9)', async () => {
+  it('«Менять кнопки по дням» is on by default and saves layoutRotation (F9)', async () => {
     const { repo } = await renderSettings();
-    const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Чередовать раскладки по дням' });
+    const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Менять кнопки по дням' });
     expect(toggle.checked).toBe(true);
     fireEvent.click(toggle);
     await waitFor(async () => {
@@ -86,53 +156,65 @@ describe('Settings layout and date', () => {
     const repo = new MemoryRepository();
     await repo.saveSettings({ layoutRotation: false });
     await renderSettings({ repo });
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Чередовать раскладки по дням' }).checked).toBe(false);
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Менять кнопки по дням' }).checked).toBe(false);
   });
 
-  it('saves the test date and clears it', async () => {
+  it('saves the test date and «Убрать дату» clears it', async () => {
     const { repo } = await renderSettings();
     const input = screen.getByLabelText<HTMLInputElement>('Дата теста');
+    expect(input.type).toBe('date');
     fireEvent.change(input, { target: { value: '2026-12-01' } });
     await waitFor(async () => {
       expect((await repo.getSettings()).testDate).toBe('2026-12-01');
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Очистить' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Убрать дату' }));
     await waitFor(async () => {
       expect((await repo.getSettings()).testDate).toBeNull();
     });
     expect(input.value).toBe('');
   });
 
-  it('shows the version; Escape does nothing on a section (§8.1)', async () => {
-    const { onNavLock } = await renderSettings({ version: '1.2.3' });
-    expect(screen.getByText('Версия приложения: 1.2.3')).toBeTruthy();
-    fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(shownScreen()).toBe('settings');
-    expect(onNavLock).not.toHaveBeenCalled();
+  it('«Оформление»: light by default; «Тёмное» saves the theme and tells the app at once (§9.2)', async () => {
+    const { repo, onTheme } = await renderSettings();
+    expect(screen.getByRole('group', { name: 'Оформление' })).toBeTruthy();
+    expect([pressed('Светлое'), pressed('Тёмное')]).toEqual(['true', 'false']);
+    fireEvent.click(screen.getByRole('button', { name: 'Тёмное' }));
+    expect(onTheme).toHaveBeenLastCalledWith('dark');
+    expect(pressed('Тёмное')).toBe('true');
+    await waitFor(async () => {
+      expect((await repo.getSettings()).theme).toBe('dark');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Светлое' }));
+    expect(onTheme).toHaveBeenLastCalledWith('light');
+    await waitFor(async () => {
+      expect((await repo.getSettings()).theme).toBe('light');
+    });
   });
 
-  it('tells in the web build that nothing is kept', async () => {
-    await renderSettings({ kind: 'web' });
-    expect(screen.getByText(/Веб-версия.*до закрытия страницы/)).toBeTruthy();
+  it('shows a saved dark theme', async () => {
+    const repo = new MemoryRepository();
+    await repo.saveSettings({ theme: 'dark' });
+    const { onTheme } = await renderSettings({ repo });
+    expect(pressed('Тёмное')).toBe('true');
+    expect(onTheme).not.toHaveBeenCalled();
   });
 });
 
-describe('Settings timing self-check', () => {
+describe('Settings: the computer check', () => {
   it('always shows the permanent note', async () => {
     await renderSettings();
     expect(screen.getByText(NOTE)).toBeTruthy();
   });
 
-  it('measures frames, shows the numbers and saves the result', async () => {
+  it('measures frames, says the result in words and saves it', async () => {
     const { repo, measureFrames } = await renderSettings({ charging: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
-    await screen.findByText('Частота: 60 Гц');
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
+    await screen.findByText(RATE_60);
     expect(measureFrames).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/Разброс кадров: 0[.,]0 мс/)).toBeTruthy();
-    expect(screen.getByText('Пропущенные кадры: 0 %')).toBeTruthy();
-    expect(screen.getByText('Питание: от сети')).toBeTruthy();
-    expect(screen.getByText('Погрешность ≈ 1 кадр (16,7 мс)')).toBeTruthy();
-    expect(screen.queryByText(WARNING)).toBeNull();
+    expect(screen.getByText(SMOOTH)).toBeTruthy();
+    expect(screen.getByText('Точность замера реакции — около 17 мс')).toBeTruthy();
+    expect(screen.getByText(/^Проверено \d+ [а-я]+ в \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.queryByText(BATTERY)).toBeNull();
     const saved = JSON.parse((await repo.getSettings()).lastSelfCheckJson ?? 'null') as Record<string, unknown>;
     expect(saved).toMatchObject({ charging: true });
     expect(saved['hz']).toBeCloseTo(60, 5);
@@ -141,44 +223,65 @@ describe('Settings timing self-check', () => {
 
   it('warns on battery power', async () => {
     await renderSettings({ charging: false });
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
-    await screen.findByText('Питание: от батареи');
-    expect(screen.getByText(WARNING)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
+    await screen.findByText(BATTERY);
+    expect(screen.getByText(SMOOTH)).toBeTruthy();
   });
 
-  it('warns when more than 5 % of the frames are dropped', async () => {
+  it('says the screen stutters when more than 5 % of the frames are dropped', async () => {
     await renderSettings({ charging: true }, vi.fn(() => Promise.resolve(frames(101, 1000 / 60, 10))));
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
-    await screen.findByText('Пропущенные кадры: 10 %');
-    expect(screen.getByText(WARNING)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
+    await screen.findByText('Экран подтормаживает: пропущено 10 % кадров');
+    expect(screen.queryByText(SMOOTH)).toBeNull();
   });
 
-  it('writes "неизвестно" for power and does not warn about it', async () => {
+  it('judges the rounded percentage that is displayed (5 % is not above 5 %)', async () => {
+    // 1 hiccup in 20 gaps = 5 %.
+    await renderSettings({ charging: true }, vi.fn(() => Promise.resolve(frames(21, 1000 / 60, 20))));
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
+    await screen.findByText(SMOOTH);
+  });
+
+  it('unknown power says nothing about it', async () => {
     await renderSettings({ charging: null });
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
-    await screen.findByText('Питание: неизвестно');
-    expect(screen.queryByText(WARNING)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
+    await screen.findByText(RATE_60);
+    expect(screen.queryByText(BATTERY)).toBeNull();
   });
 
-  it('shows the previous result after a restart', async () => {
+  it('shows the previous result after a restart; «Дополнительно» stays folded until opened', async () => {
     const repo = new MemoryRepository();
     await repo.saveSettings({
       lastSelfCheckJson: JSON.stringify({ at: '2026-10-10T08:00:00.000Z', hz: 144, intervalMs: 6.94, jitterMs: 0.3, droppedRatio: 0.01, charging: true }),
     });
-    await renderSettings({ repo });
-    expect(screen.getByText('Частота: 144 Гц')).toBeTruthy();
-    expect(screen.getByText('Погрешность ≈ 1 кадр (6,9 мс)')).toBeTruthy();
+    renderWithApp(<Settings />, createFakePlatform({ repo }), repo);
+    await screen.findByText(/^Версия /);
+    expect(more().open).toBe(false);
+    openMore();
+    expect(screen.getByText('Экран: 144 кадра в секунду')).toBeTruthy();
+    expect(screen.getByText('Точность замера реакции — около 7 мс')).toBeTruthy();
   });
 
   it('reports a failed measurement instead of crashing', async () => {
     const { repo } = await renderSettings({}, vi.fn(() => Promise.resolve([1, 2, 3])));
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
-    await screen.findByText(/Не удалось выполнить замер/);
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
+    await screen.findByText(/^Не удалось проверить компьютер: /);
     expect((await repo.getSettings()).lastSelfCheckJson).toBeNull();
+  });
+
+  it('a fresh warning is an alert, a stored one a status', async () => {
+    const { repo, view } = await renderSettings({ charging: false });
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
+    await screen.findByText(BATTERY);
+    expect(screen.getByText(BATTERY).getAttribute('role')).toBe('alert');
+    view.unmount();
+    renderWithApp(<Settings />, createFakePlatform({ repo }), repo);
+    await screen.findByText(BATTERY);
+    expect(screen.getByText(BATTERY).getAttribute('role')).toBe('status');
   });
 });
 
-describe('Settings export and report', () => {
+describe('Settings: copy of the data, report, licences', () => {
   async function seeded(): Promise<MemoryRepository> {
     const repo = new MemoryRepository();
     await repo.createSession(session('s1', '2026-10-01T08:00:00.000Z'));
@@ -186,10 +289,10 @@ describe('Settings export and report', () => {
     return repo;
   }
 
-  it('exports three files, CSV with BOM, and shows where they went', async () => {
+  it('«Сохранить копию данных» writes three files, CSV with BOM, and shows where they went', async () => {
     const repo = await seeded();
     const { platform } = await renderSettings({ repo, version: '1.2.3' });
-    fireEvent.click(screen.getByRole('button', { name: 'Экспорт данных (JSON и CSV)' }));
+    fireEvent.click(screen.getByRole('button', { name: EXPORT }));
     await screen.findByText(/Сохранено/);
     expect(platform.exports).toHaveLength(3);
     const [json, blocks, trials] = platform.exports;
@@ -201,18 +304,16 @@ describe('Settings export and report', () => {
       expect(csv?.contents.startsWith('\uFEFF')).toBe(true);
       expect(csv?.contents.length).toBeGreaterThan(1);
     }
-    expect(blocks?.contents.slice(1)).toMatch(/^id;sessionId;module;/);
-    expect(trials?.contents.slice(1)).toMatch(/^id;blockId;idx;/);
     expect(screen.getByText(`C:\\Downloads\\${blocks?.name ?? ''}`)).toBeTruthy();
   });
 
-  it('no timing check while an export runs (no concurrent measurement)', async () => {
+  it('no computer check while a copy is written (no concurrent measurement)', async () => {
     const repo = await seeded();
     const { platform, measureFrames } = await renderSettings({ repo });
     let release: () => void = () => undefined;
     platform.exportFile = () => new Promise((resolve) => { release = () => { resolve('C:\\Downloads\\x'); }; });
-    fireEvent.click(screen.getByRole('button', { name: 'Экспорт данных (JSON и CSV)' }));
-    const checkButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Проверить тайминги (3 с)' });
+    fireEvent.click(screen.getByRole('button', { name: EXPORT }));
+    const checkButton = screen.getByRole<HTMLButtonElement>('button', { name: CHECK });
     await waitFor(() => { expect(checkButton.disabled).toBe(true); });
     fireEvent.click(checkButton);
     expect(measureFrames).not.toHaveBeenCalled();
@@ -223,7 +324,7 @@ describe('Settings export and report', () => {
     const repo = await seeded();
     const { platform } = await renderSettings({ repo });
     platform.exportFile = () => Promise.reject(new Error('нет места'));
-    fireEvent.click(screen.getByRole('button', { name: 'Экспорт данных (JSON и CSV)' }));
+    fireEvent.click(screen.getByRole('button', { name: EXPORT }));
     await screen.findByText(/Не удалось сохранить.*нет места/);
     const log = await repo.listLog(5);
     expect(log[0]).toMatchObject({ level: 'error' });
@@ -237,6 +338,31 @@ describe('Settings export and report', () => {
     expect(platform.exports).toHaveLength(1);
     expect(platform.exports[0]?.name).toMatch(/^report-\d{4}-\d{2}-\d{2}-\d{4}\.json$/);
     expect(JSON.parse(platform.exports[0]?.contents ?? '')).toMatchObject({ appVersion: '2.0.0', platform: 'tauri' });
+  });
+
+  it('«Лицензии шрифтов» opens the texts of the three font licences of the build (§9.4)', async () => {
+    const readLicence = vi.fn((file: string) => Promise.resolve(`Copyright … ${file}\nSIL OPEN FONT LICENSE Version 1.1`));
+    await renderSettings({}, undefined, { readLicence });
+    expect(LICENCE_FILES.map((l) => l.file)).toEqual(['golos-text-OFL.txt', 'ibm-plex-mono-OFL.txt', 'caveat-OFL.txt']);
+    const link = screen.getByRole('button', { name: 'Лицензии шрифтов' });
+    expect(link.classList.contains('link')).toBe(true);
+    expect(link.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(link);
+    await screen.findByText(/caveat-OFL\.txt/);
+    expect(link.getAttribute('aria-expanded')).toBe('true');
+    expect(readLicence.mock.calls.map((c) => c[0])).toEqual(['golos-text-OFL.txt', 'ibm-plex-mono-OFL.txt', 'caveat-OFL.txt']);
+    const texts = screen.getByRole('region', { name: 'Лицензии шрифтов' });
+    expect(within(texts).getAllByRole('heading').map((h) => h.textContent)).toEqual(['Golos Text', 'IBM Plex Mono', 'Caveat']);
+    expect(within(texts).getByText(/golos-text-OFL\.txt/).tagName).toBe('PRE');
+    // A second click folds them again.
+    fireEvent.click(link);
+    expect(screen.queryByRole('region', { name: 'Лицензии шрифтов' })).toBeNull();
+  });
+
+  it('a licence that cannot be read says so', async () => {
+    await renderSettings({}, undefined, { readLicence: () => Promise.reject(new Error('нет файла')) });
+    fireEvent.click(screen.getByRole('button', { name: 'Лицензии шрифтов' }));
+    expect(await screen.findByText('Не удалось открыть лицензии: нет файла')).toBeTruthy();
   });
 });
 
@@ -258,31 +384,31 @@ describe('Settings failures and cancellation', () => {
     const platform = createFakePlatform({ repo });
     platform.appVersion = () => Promise.reject(new Error('нет версии'));
     renderWithApp(<Settings />, platform, repo);
-    await screen.findByText('Версия приложения: неизвестна');
+    await screen.findByText('Версия неизвестна');
+    openMore();
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить отчёт об ошибке' }));
     await screen.findByText(/Отчёт сохранён/);
     expect(JSON.parse(platform.exports[0]?.contents ?? '')).toMatchObject({ appVersion: 'unknown' });
-    fireEvent.click(screen.getByRole('button', { name: 'Экспорт данных (JSON и CSV)' }));
+    fireEvent.click(screen.getByRole('button', { name: EXPORT }));
     await waitFor(() => { expect(platform.exports).toHaveLength(4); });
   });
 
-  it('rolls the layout back, shows the failure and logs it when saving fails', async () => {
+  it('rolls the buttons back, shows the failure and logs it when saving fails', async () => {
     const repo = new MemoryRepository();
     vi.spyOn(repo, 'saveSettings').mockRejectedValue(new Error('диск полон'));
     await renderSettings({ repo });
-    fireEvent.click(screen.getByRole('radio', { name: 'Мышь' }));
-    await screen.findByText(/Не удалось сохранить: раскладка. диск полон/);
-    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Клавиатура' }).checked).toBe(true);
-    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Мышь' }).checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Мышь' }));
+    await screen.findByText('Не удалось сохранить: кнопки. диск полон');
+    expect([pressed('Клавиатура'), pressed('Мышь')]).toEqual(['true', 'false']);
     expect((await repo.listLog(5))[0]).toMatchObject({ level: 'error' });
   });
 
   it('rolls the rotation back when saving fails', async () => {
     const { repo } = await renderSettings();
     vi.spyOn(repo, 'saveSettings').mockRejectedValueOnce(new Error('диск полон'));
-    const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Чередовать раскладки по дням' });
+    const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Менять кнопки по дням' });
     fireEvent.click(toggle);
-    expect(await screen.findByText(/Не удалось сохранить: чередование раскладок\. диск полон/)).toBeTruthy();
+    expect(await screen.findByText('Не удалось сохранить: менять кнопки по дням. диск полон')).toBeTruthy();
     expect(toggle.checked).toBe(true);
   });
 
@@ -291,9 +417,18 @@ describe('Settings failures and cancellation', () => {
     await repo.saveSettings({ testDate: '2026-11-01' });
     await renderSettings({ repo });
     vi.spyOn(repo, 'saveSettings').mockRejectedValue(new Error('диск полон'));
-    fireEvent.click(screen.getByRole('button', { name: 'Очистить' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Убрать дату' }));
     await screen.findByText(/Не удалось сохранить: дата теста/);
     expect(screen.getByLabelText<HTMLInputElement>('Дата теста').value).toBe('2026-11-01');
+  });
+
+  it('rolls the theme back and tells the app when saving fails', async () => {
+    const { repo, onTheme } = await renderSettings();
+    vi.spyOn(repo, 'saveSettings').mockRejectedValueOnce(new Error('диск полон'));
+    fireEvent.click(screen.getByRole('button', { name: 'Тёмное' }));
+    await screen.findByText('Не удалось сохранить: оформление. диск полон');
+    expect(pressed('Светлое')).toBe('true');
+    expect(onTheme.mock.calls).toEqual([['dark'], ['light']]);
   });
 
   it('stops the measurement and saves nothing when the screen is left', async () => {
@@ -306,10 +441,8 @@ describe('Settings failures and cancellation', () => {
           signal.addEventListener('abort', () => { resolve(frames(181, 1000 / 60)); });
         }),
     );
-    const platform = createFakePlatform({ repo });
-    const view = renderWithApp(<Settings measureFrames={measureFrames} />, platform, repo);
-    await screen.findByText(/Версия приложения/);
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
+    const { view } = await renderSettings({ repo }, measureFrames);
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
     await waitFor(() => { expect(seen).toBeDefined(); });
     view.unmount();
     expect(seen?.aborted).toBe(true);
@@ -319,44 +452,23 @@ describe('Settings failures and cancellation', () => {
 
   it('shows why the measurement failed when the window was hidden, and keeps the buttons usable', async () => {
     await renderSettings({}, vi.fn(() => Promise.reject(new Error('окно было скрыто во время замера'))));
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
     await screen.findByText(/окно было скрыто/);
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Экспорт данных (JSON и CSV)' }).disabled).toBe(false);
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Проверить тайминги (3 с)' }).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: EXPORT }).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: CHECK }).disabled).toBe(false);
   });
 
   it('Escape during the measurement neither stops it nor hides its result; the bar stays open', async () => {
     let finish: (f: number[]) => void = () => undefined;
     const measureFrames = vi.fn(() => new Promise<number[]>((resolve) => { finish = resolve; }));
     const { onNavLock } = await renderSettings({}, measureFrames);
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
-    await settleUntil(() => screen.queryByText(/Идёт замер/) !== null, 'the measurement');
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
+    await settleUntil(() => screen.queryByText('Проверяю компьютер… Не нажимай клавиши.') !== null, 'the measurement');
     fireEvent.keyDown(document.body, { key: 'Escape' });
     finish(frames(181, 1000 / 60));
-    await settleUntil(() => screen.queryByText('Частота: 60 Гц') !== null, 'the measurement result');
+    await settleUntil(() => screen.queryByText(RATE_60) !== null, 'the measurement result');
     expect(shownScreen()).toBe('settings');
     expect(onNavLock).not.toHaveBeenCalled();
-  });
-});
-
-describe('Settings dropped-frame warning', () => {
-  it('judges the rounded percentage that is displayed (5 % is not above 5 %)', async () => {
-    // 1 hiccup in 20 gaps = 5 %.
-    await renderSettings({ charging: true }, vi.fn(() => Promise.resolve(frames(21, 1000 / 60, 20))));
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
-    await screen.findByText('Пропущенные кадры: 5 %');
-    expect(screen.queryByText(WARNING)).toBeNull();
-  });
-
-  it('uses an alert for a fresh warning and a status for a stored one', async () => {
-    const { repo, view } = await renderSettings({ charging: false });
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
-    await screen.findByText(WARNING);
-    expect(screen.getByText(WARNING).getAttribute('role')).toBe('alert');
-    view.unmount();
-    renderWithApp(<Settings />, createFakePlatform({ repo }), repo);
-    await screen.findByText(WARNING);
-    expect(screen.getByText(WARNING).getAttribute('role')).toBe('status');
   });
 });
 
@@ -393,16 +505,10 @@ describe('Settings sound', () => {
     vi.useRealTimers();
   });
 
-  it('shows the default volume of 60 % and the hint', async () => {
+  it('shows the default volume of 60 % with its number', async () => {
     await renderSettings();
     expect(screen.getByRole<HTMLInputElement>('slider', { name: 'Громкость помех' }).value).toBe('60');
     expect(screen.getByText('60 %')).toBeTruthy();
-    expect(
-      screen.getByText(
-        'Звуковые помехи включаются в «Помехоустойчивости» на высоких уровнях, а также в финишере и в блоках перегрузки ' +
-          'модулей реакции. Лучше слушать в наушниках.',
-      ),
-    ).toBeTruthy();
   });
 
   it('the slider saves stressVolume in steps of 5 and sets the output volume', async () => {
@@ -415,12 +521,15 @@ describe('Settings sound', () => {
     expect(slider.min).toBe('0');
     expect(slider.max).toBe('100');
     expect(slider.step).toBe('5');
+    // The pen's part of the track follows the value.
+    expect(slider.style.getPropertyValue('--fill')).toBe('40%');
     expect(audio.setVolume).toHaveBeenLastCalledWith(0.4);
     fireEvent.change(slider, { target: { value: '75' } });
     await waitFor(async () => {
       expect((await repo.getSettings()).stressVolume).toBe(75);
     });
     expect(screen.getByText('75 %')).toBeTruthy();
+    expect(slider.style.getPropertyValue('--fill')).toBe('75%');
     expect(audio.setVolume).toHaveBeenLastCalledWith(0.75);
   });
 
@@ -506,21 +615,21 @@ describe('Settings sound', () => {
     expect(handle.stop).toHaveBeenCalled();
   });
 
-  const BUSY_ACTIONS = ['Проверить тайминги (3 с)', 'Экспорт данных (JSON и CSV)', 'Сохранить отчёт об ошибке', 'Восстановить из файла экспорта'];
+  const BUSY_ACTIONS = [CHECK, EXPORT, 'Сохранить отчёт об ошибке', CHOOSE];
   const isDisabled = (name: string): boolean => screen.getByRole<HTMLButtonElement>('button', { name }).disabled;
 
-  it('the sound check waits for the timing check and the export (M3)', async () => {
+  it('the sound check waits for the computer check and the copy (M3)', async () => {
     let finish: (f: number[]) => void = () => undefined;
     const measureFrames = vi.fn(() => new Promise<number[]>((resolve) => { finish = resolve; }));
     const { audio } = spyAudio();
     const { platform } = await renderSettings({ audio }, measureFrames);
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
-    await settleUntil(() => screen.queryByText(/Идёт замер/) !== null, 'the measurement');
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
+    await settleUntil(() => screen.queryByText(/^Проверяю компьютер/) !== null, 'the measurement');
     expect(isDisabled('Проверить звук')).toBe(true);
     await clickCheckSound();
     expect(audio.prepare).not.toHaveBeenCalled();
     finish(frames(181, 1000 / 60));
-    await settleUntil(() => screen.queryByText('Частота: 60 Гц') !== null, 'the measurement result');
+    await settleUntil(() => screen.queryByText(RATE_60) !== null, 'the measurement result');
     expect(isDisabled('Проверить звук')).toBe(false);
 
     let release: () => void = () => undefined;
@@ -530,21 +639,21 @@ describe('Settings sound', () => {
       await written;
       return `C:\\Downloads\\${name}`;
     };
-    fireEvent.click(screen.getByRole('button', { name: 'Экспорт данных (JSON и CSV)' }));
+    fireEvent.click(screen.getByRole('button', { name: EXPORT }));
     await waitFor(() => { expect(isDisabled('Проверить звук')).toBe(true); });
     release();
     await settleUntil(() => screen.queryByText('Сохранено:') !== null, 'the export');
     expect(isDisabled('Проверить звук')).toBe(false);
   });
 
-  it('while the sound check plays, the timing check, export, report and restore wait (M3)', async () => {
+  it('while the sound check plays, the computer check, copy, report and restore wait (M3)', async () => {
     const { audio, handle } = spyAudio();
     const { measureFrames } = await renderSettings({ audio });
     vi.useFakeTimers();
     await clickCheckSound();
     expect(handle.start).toHaveBeenCalledTimes(1);
     for (const name of BUSY_ACTIONS) expect(isDisabled(name), name).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
+    fireEvent.click(screen.getByRole('button', { name: CHECK }));
     expect(measureFrames).not.toHaveBeenCalled();
     act(() => {
       vi.advanceTimersByTime(2000);
@@ -576,16 +685,17 @@ describe('Settings sound', () => {
 });
 
 describe('Settings restore', () => {
-  async function chooseExportFile(): Promise<void> {
+  async function chooseCopy(): Promise<void> {
     const source = new MemoryRepository();
     await source.createSession(session('s1', '2026-10-01T08:00:00.000Z'));
     await source.addBlock(block('b1', 's1', '2026-10-01T08:01:00.000Z'), [trial('t1', 'b1', 0)], []);
     const text = await exportBundle(source, '0.2.0');
-    fireEvent.change(screen.getByLabelText('Файл экспорта'), { target: { files: [new File([text], 'trainer-export.json')] } });
+    fireEvent.change(screen.getByLabelText('Файл копии'), { target: { files: [new File([text], 'trainer-export.json')] } });
     await settleUntil(() => screen.queryByRole('button', { name: 'Восстановить' }) !== null, 'the preview');
   }
 
   const disabled = (name: string): boolean | undefined => screen.queryByRole<HTMLButtonElement>('button', { name })?.disabled;
+  const OTHERS = [CHECK, EXPORT, 'Сохранить отчёт об ошибке', 'Убрать дату', 'Проверить звук', 'Клавиатура', 'Мышь', 'Стрелки и цифры', 'Светлое', 'Тёмное'];
 
   it('while a restore runs, every other control is locked and so is the top bar', async () => {
     const { platform, onNavLock, repo } = await renderSettings();
@@ -594,15 +704,12 @@ describe('Settings restore', () => {
       new Promise((resolve) => {
         release = () => { resolve(null); };
       });
-    await chooseExportFile();
+    await chooseCopy();
     fireEvent.click(screen.getByRole('button', { name: 'Восстановить' }));
     await settleUntil(() => screen.queryByText('Резервная копия…') !== null, 'the restore');
 
-    for (const name of ['Проверить тайминги (3 с)', 'Экспорт данных (JSON и CSV)', 'Сохранить отчёт об ошибке', 'Очистить', 'Проверить звук']) {
-      expect(disabled(name), name).toBe(true);
-    }
-    for (const radio of screen.getAllByRole<HTMLInputElement>('radio')) expect(radio.disabled).toBe(true);
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Чередовать раскладки по дням' }).disabled).toBe(true);
+    for (const name of OTHERS) expect(disabled(name), name).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Менять кнопки по дням' }).disabled).toBe(true);
     expect(screen.getByLabelText<HTMLInputElement>('Дата теста').disabled).toBe(true);
     expect(screen.getByRole<HTMLInputElement>('slider', { name: 'Громкость помех' }).disabled).toBe(true);
     expect(onNavLock.mock.calls).toEqual([[true]]);
@@ -610,42 +717,41 @@ describe('Settings restore', () => {
     release();
     await settleUntil(() => screen.queryByText(/^Готово\./) !== null, 'the result');
     expect(await repo.listIds('blocks')).toEqual(new Set(['b1']));
-    for (const name of ['Проверить тайминги (3 с)', 'Экспорт данных (JSON и CSV)', 'Сохранить отчёт об ошибке', 'Очистить', 'Проверить звук']) {
-      expect(disabled(name), name).toBe(false);
-    }
+    for (const name of OTHERS) expect(disabled(name), name).toBe(false);
     expect(onNavLock.mock.calls).toEqual([[true], [false]]);
   });
 
-  it('the restore is locked while an export runs', async () => {
+  it('the restore is locked while a copy is written', async () => {
     const { platform } = await renderSettings();
     let release: () => void = () => undefined;
     platform.exportFile = () =>
       new Promise((resolve) => {
         release = () => { resolve('C:\\Downloads\\x'); };
       });
-    expect(disabled('Восстановить из файла экспорта')).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Экспорт данных (JSON и CSV)' }));
-    await waitFor(() => { expect(disabled('Восстановить из файла экспорта')).toBe(true); });
+    expect(disabled(CHOOSE)).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: EXPORT }));
+    await waitFor(() => { expect(disabled(CHOOSE)).toBe(true); });
     release();
   });
-});
 
-describe('Settings after a restore', () => {
-  it('shows the test date and layout the restore took from the file', async () => {
-    await renderSettings();
+  it('shows the test date and buttons the restore took from the file; the rotation and the theme stay local', async () => {
+    const repo = new MemoryRepository();
+    await repo.saveSettings({ theme: 'dark' });
+    await renderSettings({ repo });
     const source = new MemoryRepository();
     await source.createSession(session('s1', '2026-10-01T08:00:00.000Z'));
-    await source.saveSettings({ layout: 'pult', testDate: '2026-12-01', layoutRotation: false });
+    await source.saveSettings({ layout: 'pult', testDate: '2026-12-01', layoutRotation: false, theme: 'light' });
     const text = await exportBundle(source, '0.2.0');
-    fireEvent.change(screen.getByLabelText('Файл экспорта'), { target: { files: [new File([text], 'trainer-export.json')] } });
+    fireEvent.change(screen.getByLabelText('Файл копии'), { target: { files: [new File([text], 'trainer-export.json')] } });
     await settleUntil(() => screen.queryByRole('button', { name: 'Восстановить' }) !== null, 'the preview');
     fireEvent.click(screen.getByRole('button', { name: 'Восстановить' }));
-    await settleUntil(() => screen.queryByText(/Из файла взяты: дата теста, раскладка\.$/) !== null, 'the result');
+    await settleUntil(() => screen.queryByText(/Из файла взяты: дата теста, кнопки\.$/) !== null, 'the result');
     await waitFor(() => {
-      expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Пульт (стрелки и цифры)' }).checked).toBe(true);
+      expect(pressed('Стрелки и цифры')).toBe('true');
     });
     expect(screen.getByLabelText<HTMLInputElement>('Дата теста').value).toBe('2026-12-01');
-    // The rotation is local: the file's «off» is not taken (F9).
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Чередовать раскладки по дням' }).checked).toBe(true);
+    // The rotation is local: the file's «off» is not taken (F9); so is the theme (§10.6).
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Менять кнопки по дням' }).checked).toBe(true);
+    expect(pressed('Тёмное')).toBe('true');
   });
 });

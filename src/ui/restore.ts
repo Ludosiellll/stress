@@ -8,7 +8,7 @@ import { thousands } from './format';
 import { ruDate } from './progressModel';
 
 /**
- * «Восстановить из файла экспорта» (Task 14): a fresh copy of the database first, then the rows of the file.
+ * «Восстановить из копии» (Task 14, spec §8.11): a fresh copy of the database first, then the rows of the file.
  * Without the copy nothing is written, not even a log row.
  */
 
@@ -74,7 +74,7 @@ export async function runRestore(o: {
   return { report, backupPath };
 }
 
-/** «В файле: 42 сессии с 01.10.2026 по 14.11.2026. Новых: 40, уже есть: 2. Блоков: 1 234, новых 1 200. …» */
+/** «В файле: 42 тренировки с 01.10.2026 по 14.11.2026. Новых: 40, уже есть: 2. Частей: 1 234, новых 1 200. …» (§8.11) */
 export function previewText(p: ImportPreview): string {
   const n = p.sessions.total;
   let span = '';
@@ -83,19 +83,19 @@ export function previewText(p: ImportPreview): string {
     span = first === last ? ` за ${first}` : ` с ${first} по ${last}`;
   }
   return (
-    `В файле: ${thousands(n)} ${plural(n, 'сессия', 'сессии', 'сессий')}${span}. ` +
+    `В файле: ${thousands(n)} ${plural(n, 'тренировка', 'тренировки', 'тренировок')}${span}. ` +
     `Новых: ${thousands(p.sessions.fresh)}, уже есть: ${thousands(n - p.sessions.fresh)}. ` +
-    `Блоков: ${thousands(p.blocks.total)}, новых ${thousands(p.blocks.fresh)}. ` +
-    `Контрольных диагностик: ${thousands(p.diagnostics.total)}, новых ${thousands(p.diagnostics.fresh)}.`
+    `Частей: ${thousands(p.blocks.total)}, новых ${thousands(p.blocks.fresh)}. ` +
+    `Проверок: ${thousands(p.diagnostics.total)}, новых ${thousands(p.diagnostics.fresh)}.`
   );
 }
 
-/** «Записано блоков: 120 из 1 200» */
+/** «Записано частей: 120 из 1 200» */
 export function progressText(done: number, total: number): string {
-  return `Записано блоков: ${thousands(done)} из ${thousands(total)}`;
+  return `Записано частей: ${thousands(done)} из ${thousands(total)}`;
 }
 
-const SETTING_NAMES: Readonly<Record<RestoredSetting, string>> = { testDate: 'дата теста', layout: 'раскладка' };
+const SETTING_NAMES: Readonly<Record<RestoredSetting, string>> = { testDate: 'дата теста', layout: 'кнопки' };
 
 function skippedSettingsText(keys: readonly RestoredSetting[]): string | null {
   const names = keys.map((k) => `«${SETTING_NAMES[k]}»`);
@@ -111,13 +111,13 @@ function skippedSettingsText(keys: readonly RestoredSetting[]): string | null {
  */
 export function reportLines(r: ImportReport): { alert: string | null; lines: string[] } {
   const added =
-    `Добавлено сессий: ${counts(r.sessions)}, блоков: ${counts(r.blocks)}, ` +
-    `диагностик: ${counts(r.diagnostics)}, записей самочувствия: ${counts(r.wellbeing)}.`;
+    `Добавлено тренировок: ${counts(r.sessions)}, частей: ${counts(r.blocks)}, ` +
+    `проверок: ${counts(r.diagnostics)}, записей самочувствия: ${counts(r.wellbeing)}.`;
   let summary: string;
   if (r.error === null) {
     const skipped =
       r.sessions.skipped + r.blocks.skipped > 0
-        ? ` Пропущено (уже были): сессий ${thousands(r.sessions.skipped)}, блоков ${thousands(r.blocks.skipped)}.`
+        ? ` Пропущено (уже были): тренировок ${thousands(r.sessions.skipped)}, частей ${thousands(r.blocks.skipped)}.`
         : '';
     const taken = r.settingsFilled.length > 0 ? ` Из файла взяты: ${r.settingsFilled.map((k) => SETTING_NAMES[k]).join(', ')}.` : '';
     summary = `Готово. ${added}${skipped}${taken}`;

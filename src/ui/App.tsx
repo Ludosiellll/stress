@@ -7,19 +7,18 @@ import { browserAudioOut } from '../runtime/audio/audioOut';
 import { AppContext } from './AppContext';
 import { bootstrap } from './bootstrap';
 import { dataAction, dataScreen } from './screenIds';
-import Free from './screens/Free';
+import Exercises from './screens/Exercises';
 import Home from './screens/Home';
 import Results from './screens/Results';
 import ResultsExercise from './screens/ResultsExercise';
 import type { ResultsExerciseId } from './resultsModel';
 import Session from './screens/Session';
-import Settings from './screens/Settings';
+import Settings, { type Theme } from './screens/Settings';
 import TopBar, { type Section } from './TopBar';
 
 /**
  * Current screen (spec §8.1): a section of the top bar, a nested page, or a session with the section it was started
- * from. Until U9 «Упражнения» shows the 0.3.0 free training; I4b adds the lesson page. «Результаты» back from the page of
- * an exercise puts the focus on its row (`focus`).
+ * from. I4b adds the lesson page. «Результаты» back from the page of an exercise puts the focus on its row (`focus`).
  */
 type Route =
   | { screen: 'home' }
@@ -48,12 +47,15 @@ export function worldOf(route: Route): World {
 
 type Boot = { status: 'loading' } | { status: 'ready'; repo: Repository } | { status: 'failed'; message: string };
 
+/** The theme setting, light when it cannot be read: the app opens all the same. */
+const themeOf = (repo: Repository): Promise<Theme> => repo.getSettings().then((s) => s.theme, () => 'light' as const);
+
 export interface AppProps {
   /** Tests pass a fake; the app uses the host it runs in. */
   platform?: Platform;
 }
 
-function Screens({ route, go, lock }: { route: Route; go: (next: Route) => void; lock: (locked: boolean) => void }) {
+function Screens({ route, go, lock, theme }: { route: Route; go: (next: Route) => void; lock: (locked: boolean) => void; theme: (t: Theme) => void }) {
   switch (route.screen) {
     case 'home':
       return <Home onStart={(plan, otherCard) => { go({ screen: 'session', plan, from: 'home', otherCard }); }} onSettings={() => { go({ screen: 'settings' }); }} />;
@@ -62,7 +64,7 @@ function Screens({ route, go, lock }: { route: Route; go: (next: Route) => void;
       return <Session plan={route.plan} otherCard={route.otherCard ?? null} onExit={() => { go({ screen: from }); }} onHome={() => { go({ screen: 'home' }); }} />;
     }
     case 'exercises':
-      return <Free onStart={(plan) => { go({ screen: 'session', plan, from: 'exercises' }); }} />;
+      return <Exercises onStart={(plan) => { go({ screen: 'session', plan, from: 'exercises' }); }} />;
     case 'results':
       return <Results {...(route.focus === undefined ? {} : { focus: route.focus })} onOpen={(exercise) => { go({ screen: 'results-exercise', exercise }); }} />;
     case 'results-exercise': {
@@ -77,7 +79,7 @@ function Screens({ route, go, lock }: { route: Route; go: (next: Route) => void;
       );
     }
     case 'settings':
-      return <Settings onNavLock={lock} />;
+      return <Settings onNavLock={lock} onTheme={theme} />;
   }
 }
 
@@ -89,12 +91,17 @@ export default function App({ platform: given }: AppProps) {
   // A section that must stay open (Settings while a restore writes) locks the bar.
   const [navLocked, setNavLocked] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [theme, setTheme] = useState<Theme>('light');
 
+  // The theme is read with the database, so the first section is drawn in it (no light frame before a dark page).
   useEffect(() => {
     let live = true;
     bootstrap(platform).then(
-      (repo) => {
-        if (live) setBoot({ status: 'ready', repo });
+      async (repo) => {
+        const saved = await themeOf(repo);
+        if (!live) return;
+        setTheme(saved);
+        setBoot({ status: 'ready', repo });
       },
       (e: unknown) => {
         if (live) setBoot({ status: 'failed', message: e instanceof Error ? e.message : String(e) });
@@ -105,13 +112,14 @@ export default function App({ platform: given }: AppProps) {
     };
   }, [platform, attempt]);
 
-  // Before the screen is painted: a session never shows a frame in the wrong world. The theme setting comes with U9.
+  // Before the screen is painted: a session never shows a frame in the wrong world. The theme follows the setting; it
+  // colours the paper world only, the device has one look (tokens.css, spec §9.2).
   const world = worldOf(route);
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.world = world;
-    root.dataset.theme = 'light';
-  }, [world]);
+    root.dataset.theme = theme;
+  }, [world, theme]);
 
   const retry = (): void => {
     setBoot({ status: 'loading' });
@@ -142,7 +150,7 @@ export default function App({ platform: given }: AppProps) {
         )}
         {boot.status === 'ready' && (
           <AppContext.Provider value={{ platform, repo: boot.repo, audio }}>
-            <Screens route={route} go={setRoute} lock={setNavLocked} />
+            <Screens route={route} go={setRoute} lock={setNavLocked} theme={setTheme} />
           </AppContext.Provider>
         )}
       </main>

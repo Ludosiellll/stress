@@ -12,7 +12,7 @@ import RestoreSection from './RestoreSection';
 
 const T1 = '2026-10-01T08:00:00.000Z';
 const T2 = '2026-10-02T08:00:00.000Z';
-const CHOOSE = 'Восстановить из файла экспорта';
+const CHOOSE = 'Восстановить из копии';
 
 /** An export file of `blocks` blocks: the first in session s1, the others in s2. */
 async function exportFile(blocks = 2, edit: (file: Record<string, unknown>) => void = () => undefined): Promise<string> {
@@ -55,7 +55,7 @@ function renderSection(o: { repo?: Repository; busy?: boolean; platform?: FakePl
 }
 
 async function chooseFile(text: string): Promise<void> {
-  const input = screen.getByLabelText<HTMLInputElement>('Файл экспорта');
+  const input = screen.getByLabelText<HTMLInputElement>('Файл копии');
   expect(input.type).toBe('file');
   expect(input.accept).toBe('.json');
   fireEvent.change(input, { target: { files: [new File([text], 'trainer-export-2026-10-14.json', { type: 'application/json' })] } });
@@ -68,17 +68,17 @@ describe('RestoreSection', () => {
   it('shows the title, the explanation and the button; the backup is promised only where there is a database file', () => {
     const repo = new MemoryRepository();
     renderSection({ repo, platform: createFakePlatform({ repo, kind: 'tauri' }) });
-    expect(screen.getByRole('heading', { name: 'Восстановление из файла экспорта' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Копия данных' })).toBeTruthy();
     expect(
       screen.getByText(
-        'Загрузит сессии из файла, который сохранила кнопка «Экспорт данных». Записи на этом компьютере не меняются и не удаляются: ' +
-          'те, что уже есть, из файла пропускаются. Перед загрузкой делается резервная копия базы.',
+        'Загрузит тренировки из копии, которую сохранила кнопка „Сохранить копию данных“. Записи на этом компьютере не меняются и не ' +
+          'удаляются: те, что уже есть, из копии пропускаются. Перед загрузкой делается резервная копия базы.',
       ),
     ).toBeTruthy();
     expect(button(CHOOSE)?.disabled).toBe(false);
     cleanup();
     renderSection();
-    expect(screen.getByText(/из файла пропускаются\.$/)).toBeTruthy();
+    expect(screen.getByText(/из копии пропускаются\.$/)).toBeTruthy();
   });
 
   it('choosing a file shows the preview with its numbers; nothing is written yet', async () => {
@@ -89,7 +89,7 @@ describe('RestoreSection', () => {
     const backupNow = vi.spyOn(platform, 'backupNow');
     await chooseFile(await exportFile());
     expect(
-      screen.getByText('В файле: 2 сессии с 01.10.2026 по 02.10.2026. Новых: 1, уже есть: 1. Блоков: 2, новых 2. Контрольных диагностик: 0, новых 0.'),
+      screen.getByText('В файле: 2 тренировки с 01.10.2026 по 02.10.2026. Новых: 1, уже есть: 1. Частей: 2, новых 2. Проверок: 0, новых 0.'),
     ).toBeTruthy();
     expect(button('Восстановить')).toBeTruthy();
     expect(button('Отмена')).toBeTruthy();
@@ -134,7 +134,7 @@ describe('RestoreSection', () => {
       });
     const { onBusy } = renderSection({ repo, platform });
     await chooseFile(await exportFile(25));
-    expect(screen.getByText(/Блоков: 25, новых 25\./)).toBeTruthy();
+    expect(screen.getByText(/Частей: 25, новых 25\./)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Восстановить' }));
     await settleUntil(() => screen.queryByText('Резервная копия…') !== null, 'the backup step');
@@ -144,13 +144,13 @@ describe('RestoreSection', () => {
     expect(blocks).toBe(0);
 
     releaseBackup('C:\\app\\backups\\trainer-1790000001.db');
-    await settleUntil(() => screen.queryByText('Записано блоков: 20 из 25') !== null, 'the progress');
-    const bar = screen.getByRole<HTMLProgressElement>('progressbar');
+    await settleUntil(() => screen.queryByText('Записано частей: 20 из 25') !== null, 'the progress');
+    const bar = screen.getByRole<HTMLProgressElement>('progressbar', { name: 'Записано частей' });
     expect([bar.value, bar.max]).toEqual([20, 25]);
 
     releaseBlock();
     await settleUntil(() => screen.queryByText(/^Готово\./) !== null, 'the result');
-    expect(screen.getByRole('status').textContent).toContain('Готово. Добавлено сессий: 2, блоков: 25, диагностик: 0, записей самочувствия: 0.');
+    expect(screen.getByRole('status').textContent).toContain('Готово. Добавлено тренировок: 2, частей: 25, проверок: 0, записей самочувствия: 0.');
     expect(screen.getByText('Резервная копия базы: C:\\app\\backups\\trainer-1790000001.db')).toBeTruthy();
     expect(onBusy.mock.calls).toEqual([[true], [false]]);
     expect(await memory.listIds('blocks')).toHaveProperty('size', 25);
@@ -233,7 +233,7 @@ describe('RestoreSection', () => {
     await settleUntil(() => screen.queryByText(/^Готово\./) !== null, 'the result');
     expect(backupNow).toHaveBeenCalledTimes(1);
     expect(onBusy.mock.calls).toEqual([[true], [false]]);
-    expect(screen.getByRole('status').textContent).toContain('Готово. Добавлено сессий: 2, блоков: 2,');
+    expect(screen.getByRole('status').textContent).toContain('Готово. Добавлено тренировок: 2, частей: 2,');
     expect(await repo.listIds('blocks')).toHaveProperty('size', 2);
   });
 
@@ -247,7 +247,7 @@ describe('RestoreSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Восстановить' }));
     await settleUntil(() => screen.queryByRole('alert') !== null, 'the stop');
     expect(screen.getByRole('alert').textContent).toMatch(/^Блок 2 из 3 не записан: .*запусти восстановление ещё раз/);
-    expect(screen.getByText('Добавлено сессий: 2, блоков: 1, диагностик: 0, записей самочувствия: 0.')).toBeTruthy();
+    expect(screen.getByText('Добавлено тренировок: 2, частей: 1, проверок: 0, записей самочувствия: 0.')).toBeTruthy();
   });
 
   it('names a setting the file could not give', async () => {
@@ -255,14 +255,14 @@ describe('RestoreSection', () => {
     await chooseFile(await exportFile(1, (f) => (f.settings = { testDate: '14.12.2026', layout: 'pult' })));
     fireEvent.click(screen.getByRole('button', { name: 'Восстановить' }));
     await settleUntil(() => screen.queryByText(/^Готово\./) !== null, 'the result');
-    expect(screen.getByText(/Из файла взяты: раскладка\.$/)).toBeTruthy();
+    expect(screen.getByText(/Из файла взяты: кнопки\.$/)).toBeTruthy();
     expect(screen.getByText('Настройка «дата теста» из файла не подошла и пропущена.')).toBeTruthy();
   });
 
   it('while another action runs, choosing a file and «Восстановить» are locked', async () => {
     const { setBusy, onBusy } = renderSection({ busy: true });
     expect(button(CHOOSE)?.disabled).toBe(true);
-    expect(screen.getByLabelText<HTMLInputElement>('Файл экспорта').disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>('Файл копии').disabled).toBe(true);
     setBusy(false);
     await chooseFile(await exportFile());
     setBusy(true);
@@ -270,5 +270,20 @@ describe('RestoreSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Восстановить' }));
     expect(onBusy).not.toHaveBeenCalled();
     expect(button('Отмена')?.disabled).toBe(false);
+  });
+
+  it('the button that saves a copy stands first in the row of «Восстановить из копии», in every state', async () => {
+    const repo = new MemoryRepository();
+    const platform = createFakePlatform({ repo });
+    render(
+      <AppContext.Provider value={{ platform, repo, audio }}>
+        <RestoreSection busy={false} onBusy={vi.fn()} lead={<button type="button">Сохранить копию данных</button>} />
+      </AppContext.Provider>,
+    );
+    const row = button(CHOOSE)?.parentElement;
+    expect([...(row?.children ?? [])].map((b) => b.textContent)).toEqual(['Сохранить копию данных', CHOOSE]);
+    await chooseFile(await exportFile());
+    expect(button('Сохранить копию данных')).toBeTruthy();
+    expect(button(CHOOSE)).toBeNull();
   });
 });

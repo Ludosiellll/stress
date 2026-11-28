@@ -611,3 +611,293 @@
 :where(.app-chrome) .results-exercise .btn {
   margin-top: 20px;
 }
+
+/* ---------- «Упражнения» and «Настройки»: the 640 px column of the sections (§8.10, §8.11; mockup frames 9а, 9б) ---------- */
+
+:where(.app-chrome) .exercises,
+:where(.app-chrome) .settings {
+  width: 640px;
+  max-width: calc(100% - 32px);
+  margin: 0 auto;
+  padding-bottom: 40px;
+}
+
+:where(.app-chrome) .exercises p,
+:where(.app-chrome) .settings p {
+  margin: 0;
+}
+
+/* A small line: hints and explanations. */
+:where(.app-chrome) .settings .small {
+  color: var(--text-soft);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* ---------- «Упражнения»: the line on top, the groups, the cards in two columns ---------- */
+
+:where(.app-chrome) .ex-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 36px 0 0;
+}
+
+:where(.app-chrome) .ex-top p {
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .ex-group {
+  margin: 24px 0 10px;
+  font: 600 20px/1.3 var(--font-ui);
+}
+
+:where(.app-chrome) .ex-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/*
+ * A card is a button: the name and when it was done on one line, what it trains under them. A long name next to a long
+ * «ещё не делал» puts the day on a line of its own, at the right, rather than out of the card.
+ */
+:where(.app-chrome) .ex {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 12px 16px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: 400 15px/1.4 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+:where(.app-chrome) .ex:hover {
+  border-color: var(--text-soft);
+}
+
+:where(.app-chrome) .ex-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0 8px;
+}
+
+:where(.app-chrome) .ex-head b {
+  font: 600 17px/1.4 var(--font-ui);
+  white-space: nowrap;
+}
+
+:where(.app-chrome) .ex-head span {
+  margin-left: auto;
+  color: var(--text-soft);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+:where(.app-chrome) .ex-about {
+  display: block;
+  color: var(--text-soft);
+}
+
+/* ---------- «Настройки»: four blocks, a heading column of 200 px; «Дополнительно» folded under them ---------- */
+
+:where(.app-chrome) .settings {
+  padding-top: 20px;
+}
+
+:where(.app-chrome) .set-note {
+  padding: 12px 0 0;
+  color: var(--text-soft);
+  font-size: 15px;
+}
+
+:where(.app-chrome) .settings .is-warn {
+  color: var(--correction);
+}
+
+:where(.app-chrome) .set {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 6px 24px;
+  align-items: center;
+  padding: 22px 0;
+  border-top: 1px solid var(--border);
+}
+
+:where(.app-chrome) .set:first-of-type {
+  border-top: 0;
+}
+
+:where(.app-chrome) .set h2 {
+  margin: 0;
+  font: 500 18px/1.4 var(--font-ui);
+}
+
+:where(.app-chrome) .set > :not(h2) {
+  grid-column: 2;
+}
+
+:where(.app-chrome) .set-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+/* The positions of the switch keep the mockup's height: not the 40 px of the 0.3.0 buttons. */
+:where(.app-chrome) .seg > button {
+  min-height: 0;
+}
+
+:where(.app-chrome) .seg > button:disabled,
+:where(.app-chrome) .settings button.link:disabled {
+  color: var(--text-soft);
+  cursor: default;
+}
+
+:where(.app-chrome) .settings .num {
+  min-width: 52px;
+  font: 500 18px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The volume: a track of the grid colour, the pen's part up to the value (--fill), a round knob outlined in the pen. */
+:where(.app-chrome) .slider {
+  flex: none;
+  width: 168px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  appearance: none;
+}
+
+:where(.app-chrome) .slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--pen) var(--fill, 0%), var(--grid) var(--fill, 0%));
+}
+
+:where(.app-chrome) .slider::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -7px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--pen);
+  appearance: none;
+}
+
+:where(.app-chrome) .slider::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--grid);
+}
+
+:where(.app-chrome) .slider::-moz-range-progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--pen);
+}
+
+:where(.app-chrome) .slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--pen);
+}
+
+:where(.app-chrome) .slider:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* «Дополнительно»: its items one under the other, each with a small heading or a checkbox line. */
+:where(.app-chrome) .set-more > summary {
+  padding: 16px 0;
+}
+
+:where(.app-chrome) .more-item {
+  display: grid;
+  gap: 10px;
+  padding: 0 0 24px 26px;
+}
+
+:where(.app-chrome) .more-item h3 {
+  margin: 0;
+  font: 500 18px/1.4 var(--font-ui);
+}
+
+:where(.app-chrome) .more-message {
+  padding: 0 0 24px 26px;
+  font-size: 15px;
+}
+
+:where(.app-chrome) .more-message ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
+:where(.app-chrome) .check-result {
+  display: grid;
+  gap: 2px;
+}
+
+:where(.app-chrome) .check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+:where(.app-chrome) .check input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+:where(.app-chrome) .restore progress {
+  width: 100%;
+  max-width: 420px;
+  accent-color: var(--pen);
+}
+
+/* The font licences: their texts as shipped, each in a scrolling box. */
+:where(.app-chrome) .licences {
+  display: grid;
+  gap: 12px;
+}
+
+:where(.app-chrome) .licences h4 {
+  margin: 0 0 4px;
+  font: 500 16px/1.4 var(--font-ui);
+}
+
+:where(.app-chrome) .licences pre {
+  max-height: 240px;
+  margin: 0;
+  padding: 12px 16px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  font: 400 15px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+}

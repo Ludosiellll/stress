@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MemoryRepository } from '../data/memoryRepository';
 import { exportBundle } from '../data/export';
@@ -6,7 +8,6 @@ import { block, item, session, trial } from '../data/repository.contract';
 import { deriveRatings } from '../engine/derive';
 import { planFree } from '../engine/planner';
 import type { SessionKind } from '../engine/types';
-import { moduleTitles } from '../modules/registry';
 import { nextTask, settleUntil } from '../testing/domFakes';
 import { createFakePlatform, type FakePlatformOptions } from '../testing/fakePlatform';
 import App, { worldOf } from './App';
@@ -23,6 +24,13 @@ const go = (name: string): void => {
   fireEvent.click(within(screen.getByRole('navigation', { name: 'Разделы' })).getByRole('button', { name }));
 };
 const inSession = (): boolean => screen.queryByRole('region', { name: 'Сессия' }) !== null;
+/** A card of «Упражнения» by its data-exercise (spec §8.14), once the page has loaded. */
+async function findCard(id: string): Promise<HTMLElement> {
+  await screen.findByRole('region', { name: 'Упражнения' });
+  const card = document.querySelector<HTMLElement>(`[data-exercise="${id}"]`);
+  if (card === null) throw new Error(`no card ${id}`);
+  return card;
+}
 /** The main button of Home: the card of the day Enter starts (on the first day, «Проверка»). */
 const HOME_START = 'Начать (Enter)';
 
@@ -73,10 +81,10 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Реакция и внимание' })).toBeTruthy();
     expect(current()).toBe('results');
     go('Упражнения');
-    expect(await screen.findByRole('region', { name: 'Свободная тренировка' })).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Упражнения' })).toBeTruthy();
     expect(current()).toBe('exercises');
     go('Настройки');
-    expect(await screen.findByRole('heading', { name: 'Настройки' })).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Настройки' })).toBeTruthy();
     expect(current()).toBe('settings');
     go('Сегодня');
     expect(await screen.findByRole('button', { name: HOME_START })).toBeTruthy();
@@ -100,7 +108,7 @@ describe('App', () => {
   it('after a mouse click on «Сегодня», Enter still starts the card of the day (U-R31)', async () => {
     await renderApp();
     go('Настройки');
-    await screen.findByText(/Версия приложения/);
+    await screen.findByText(/^Версия /);
     const home = within(screen.getByRole('navigation', { name: 'Разделы' })).getByRole('button', { name: 'Сегодня' });
     home.focus();
     fireEvent.click(home, { detail: 1 });
@@ -152,17 +160,17 @@ describe('App', () => {
     expect(await screen.findByRole('region', { name: 'Сессия' })).toBeTruthy();
     expect(screen.queryByRole('navigation', { name: 'Разделы' })).toBeNull();
     await leaveSession();
-    expect(await screen.findByRole('region', { name: 'Свободная тренировка' })).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Упражнения' })).toBeTruthy();
   });
 
-  it('a module chosen in «Упражнения» opens the session screen without the bar; leaving it returns to «Упражнения»', async () => {
+  it('an exercise chosen in «Упражнения» opens the session screen without the bar; leaving it returns to «Упражнения»', async () => {
     await renderApp();
     go('Упражнения');
-    fireEvent.click(await screen.findByRole('button', { name: moduleTitles.rdo }));
+    fireEvent.click(await findCard('rdo'));
     expect(await screen.findByRole('region', { name: 'Сессия' })).toBeTruthy();
     expect(screen.queryByRole('navigation', { name: 'Разделы' })).toBeNull();
     await leaveSession();
-    expect(await screen.findByRole('region', { name: 'Свободная тренировка' })).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Упражнения' })).toBeTruthy();
     expect(current()).toBe('exercises');
   });
 
@@ -177,7 +185,7 @@ describe('App', () => {
   it('while Settings restores a file, the bar is locked: the screen stays open', async () => {
     const platform = await renderApp();
     go('Настройки');
-    await screen.findByText(/Версия приложения/);
+    await screen.findByText(/^Версия /);
     let release: () => void = () => undefined;
     platform.backupNow = () =>
       new Promise((resolve) => {
@@ -187,7 +195,7 @@ describe('App', () => {
     await source.createSession(session('s1', '2026-10-01T08:00:00.000Z'));
     await source.addBlock(block('b1', 's1', '2026-10-01T08:01:00.000Z'), [trial('t1', 'b1', 0)], []);
     const text = await exportBundle(source, '0.2.0');
-    fireEvent.change(screen.getByLabelText('Файл экспорта'), { target: { files: [new File([text], 'trainer-export.json')] } });
+    fireEvent.change(screen.getByLabelText('Файл копии'), { target: { files: [new File([text], 'trainer-export.json')] } });
     fireEvent.click(await screen.findByRole('button', { name: 'Восстановить' }));
     await settleUntil(() => screen.queryByText('Резервная копия…') !== null, 'the restore');
     for (const item of barItems()) expect(item.disabled, item.textContent).toBe(true);
@@ -253,7 +261,7 @@ describe('the world on display (spec §9.1, §9.2)', () => {
     expect(document.querySelector('main')?.classList.contains('app-chrome')).toBe(true);
     expect(screen.getByRole('navigation', { name: 'Разделы' }).closest('header')?.classList.contains('app-chrome')).toBe(true);
     go('Настройки');
-    await screen.findByRole('heading', { name: 'Настройки' });
+    await screen.findByRole('region', { name: 'Настройки' });
     expect(world()).toEqual(['paper', 'light']);
   });
 
@@ -284,11 +292,72 @@ describe('the world on display (spec §9.1, §9.2)', () => {
   it('a free exercise is the device', async () => {
     await renderApp();
     go('Упражнения');
-    fireEvent.click(await screen.findByRole('button', { name: moduleTitles.memory }));
+    fireEvent.click(await findCard('memory'));
     await screen.findByRole('region', { name: 'Сессия' });
     expect(world()).toEqual(['device', 'light']);
     await leaveSession();
     expect(world()).toEqual(['paper', 'light']);
+  });
+});
+
+describe('the theme (spec §9.2)', () => {
+  const world = (): [string | undefined, string | undefined] => [document.documentElement.dataset.world, document.documentElement.dataset.theme];
+  beforeEach(() => {
+    delete document.documentElement.dataset.world;
+    delete document.documentElement.dataset.theme;
+  });
+
+  it('«Тёмное» in Settings sets data-theme="dark" at once and saves it; «Светлое» brings light back', async () => {
+    const platform = await renderApp();
+    go('Настройки');
+    await screen.findByRole('region', { name: 'Настройки' });
+    fireEvent.click(screen.getByRole('button', { name: 'Тёмное' }));
+    expect(world()).toEqual(['paper', 'dark']);
+    await waitFor(async () => {
+      expect((await platform.repo.getSettings()).theme).toBe('dark');
+    });
+    go('Сегодня');
+    await screen.findByRole('button', { name: HOME_START });
+    expect(world()).toEqual(['paper', 'dark']);
+    go('Настройки');
+    await screen.findByRole('region', { name: 'Настройки' });
+    fireEvent.click(screen.getByRole('button', { name: 'Светлое' }));
+    expect(world()).toEqual(['paper', 'light']);
+  });
+
+  it('at startup the attribute comes from the setting, before Home is shown', async () => {
+    const repo = new MemoryRepository();
+    await repo.saveSettings({ theme: 'dark' });
+    const platform = createFakePlatform({ repo });
+    render(<App platform={platform} />);
+    await screen.findByRole('navigation', { name: 'Разделы' });
+    expect(world()).toEqual(['paper', 'dark']);
+  });
+
+  it('a setting that cannot be read opens the app light', async () => {
+    const repo = new MemoryRepository();
+    await repo.saveSettings({ theme: 'dark' });
+    let reads = 0;
+    const getSettings = repo.getSettings.bind(repo);
+    repo.getSettings = () => (++reads === 1 ? Promise.reject(new Error('база занята')) : getSettings());
+    await renderApp({ repo });
+    expect(world()[1]).toBe('light');
+  });
+
+  it('the theme does not reach the device: a session keeps the colours of the device whatever the setting', async () => {
+    const repo = new MemoryRepository();
+    await repo.saveSettings({ theme: 'dark' });
+    await renderApp({ repo });
+    go('Упражнения');
+    fireEvent.click(await findCard('memory'));
+    await screen.findByRole('region', { name: 'Сессия' });
+    expect(world()[0]).toBe('device');
+    // The device tokens are one rule, the dark theme is scoped to paper: no rule pairs the device with a theme.
+    const tokens = readFileSync(join(process.cwd(), 'src/ui/styles/tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const selectors = [...tokens.matchAll(/([^{}]+)\{/g)].map((m) => (m[1] ?? '').trim());
+    expect(selectors.filter((sel) => sel.includes('data-theme'))).toEqual([":root[data-world='paper'][data-theme='dark']"]);
+    await leaveSession();
+    expect(world()).toEqual(['paper', 'dark']);
   });
 });
 

@@ -196,7 +196,7 @@ test('9 days before the test Home shows the line of the taper; the card is short
 
   // Clearing the date brings the usual card back at once.
   await goTo(page, 'settings');
-  await page.getByRole('button', { name: 'Очистить' }).click();
+  await page.getByRole('button', { name: 'Убрать дату' }).click();
   await goTo(page, 'home');
   await expect(page.getByText(TAPER)).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Указать дату теста' })).toBeVisible();
@@ -479,10 +479,13 @@ test('free «Красно-чёрная таблица»: three tasks on one tabl
 });
 
 test('number series: a skipped item counts as wrong', async ({ page }) => {
-  // The e2e scale: 3 items a block. Space skips the first; the bot answers the other two.
+  // A whole check: its series comes after eight parts, its table after the memory.
+  test.setTimeout(480_000);
+  // The series of the check (the free number series leaves «Упражнения»: task I2b2 brings it back as a set, §8.10). The
+  // e2e scale: 3 items a block. Space skips the first; the bot answers the other two.
   await openApp(page, E2E_URL);
-  await startExercise(page, 'numseries');
-  await playSession(page, { stopAt: 'series' });
+  await startDiagnostic(page);
+  await playSession(page, { stopAt: 'series', timeoutMs: 300_000 });
   const counter = page.locator('.series .muted').first();
   await expect(counter).toHaveText('Задача 1 из 3');
   const input = page.getByRole('textbox', { name: 'Ответ' });
@@ -490,21 +493,18 @@ test('number series: a skipped item counts as wrong', async ({ page }) => {
   await expect(input).toBeEnabled();
   await input.press('Space');
   await expect(counter).toHaveText('Задача 2 из 3');
-  await playSession(page, { stopAt: 'result' });
-  const result = await readResult(page);
-  expect(result).toMatchObject({ exercise: 'numseries', title: 'Числовые ряды' });
-  expect(result.lines).toContain('Верно 2 из 3');
-  expect(result.details).toEqual(expect.arrayContaining(['Верно: 2 из 3', 'Пропустил: 1', 'Не успел: 0']));
-  // A free number-series exercise is one block (§6.3): «Готово» on its result ends the session (§7.9).
-  await expect(page.locator('[data-screen="result"] [data-action="primary"]')).toHaveAccessibleName('Готово (Enter)');
-  await playSession(page);
-  await screenIs(page, 'exercises');
+  // A check shows no result card (§7.10): the skipped item counts in its table at the end.
+  await playSession(page, { timeoutMs: 300_000 });
+  await screenIs(page, 'done');
+  const row = page.getByRole('table', { name: 'Результаты диагностики' }).getByRole('row').filter({ hasText: 'Числовые ряды — решено верно' });
+  await expect(row.locator('td').nth(1)).toHaveText('2 из 3');
 });
 
 test('settings layout pult changes key hints to arrows', async ({ page }) => {
   await openApp(page, E2E_URL);
   await goTo(page, 'settings');
-  await page.getByRole('radio', { name: 'Пульт (стрелки и цифры)' }).check();
+  await page.getByRole('group', { name: 'Кнопки' }).getByRole('button', { name: 'Стрелки и цифры' }).click();
+  await expect(page.getByRole('button', { name: 'Стрелки и цифры' })).toHaveAttribute('aria-pressed', 'true');
   await goTo(page, 'home');
   await startTraining(page);
   await playSession(page, { stopAt: 'instruction' });

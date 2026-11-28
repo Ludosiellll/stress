@@ -1,32 +1,57 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { exportBundle, toCsv } from '../../data/export';
 import type { Settings as SettingsRow } from '../../data/rows';
 import type { AudioStressorParams } from '../../engine/audio/stressors';
 import type { LayoutId } from '../../engine/types';
 import { measureRefresh } from '../../engine/timing';
 import { prepareQuietly } from '../../runtime/audio/audioOut';
+import { checkedAtLine, computerCheckView } from '../../session/wording/service';
 import { useApp } from '../AppContext';
 import { buildReport, logEvent, safeAppVersion } from '../errorLog';
-import { decimal, localDate, localStamp } from '../format';
+import { localDate, localStamp } from '../format';
 import { collectFrameTimestamps } from '../frameSampler';
 import { dataScreen } from '../screenIds';
 import RestoreSection from '../views/RestoreSection';
+import Segmented from '../views/Segmented';
+
+export type Theme = SettingsRow['theme'];
 
 export interface SettingsProps {
   /** true while a restore writes: the screen must stay open, so the app locks its top bar; false when it ends. */
   onNavLock?: (locked: boolean) => void;
-  /** Frame timestamps for the timing check; tests replace the 3-second sampler. Must reject when `signal` aborts. */
+  /** The theme was changed here (or put back after a failed save): the app redraws at once (spec §9.2). */
+  onTheme?: (theme: Theme) => void;
+  /** Frame timestamps for the computer check; tests replace the 3-second sampler. Must reject when `signal` aborts. */
   measureFrames?: (signal: AbortSignal) => Promise<number[]>;
+  /** The text of a font licence shipped in `licenses/` (§9.4); tests replace the fetch. */
+  readLicence?: (file: string) => Promise<string>;
 }
 
-const LAYOUTS: readonly (readonly [LayoutId, string])[] = [
-  ['keyboard', 'Клавиатура'],
-  ['mouse', 'Мышь'],
-  ['pult', 'Пульт (стрелки и цифры)'],
+const LAYOUTS: ReadonlyArray<{ value: LayoutId; label: string }> = [
+  { value: 'keyboard', label: 'Клавиатура' },
+  { value: 'mouse', label: 'Мышь' },
+  { value: 'pult', label: 'Стрелки и цифры' },
 ];
 
+const THEMES: ReadonlyArray<{ value: Theme; label: string }> = [
+  { value: 'light', label: 'Светлое' },
+  { value: 'dark', label: 'Тёмное' },
+];
+
+/** The three font licences of the build (spec §9.4), in the order of the fonts' table. */
+export const LICENCE_FILES: ReadonlyArray<{ font: string; file: string }> = [
+  { font: 'Golos Text', file: 'golos-text-OFL.txt' },
+  { font: 'IBM Plex Mono', file: 'ibm-plex-mono-OFL.txt' },
+  { font: 'Caveat', file: 'caveat-OFL.txt' },
+];
+
+const fetchLicence = async (file: string): Promise<string> => {
+  const response = await fetch(`licenses/${file}`);
+  if (!response.ok) throw new Error(`${file}: ${String(response.status)}`);
+  return response.text();
+};
+
 const CHECK_MS = 3000;
-const DROPPED_WARNING_PERCENT = 5;
 /** Excel reads UTF-8 CSV as Cyrillic only with a BOM. */
 const BOM = '﻿';
 
@@ -34,18 +59,15 @@ const BOM = '﻿';
 const SOUND_CHECK: AudioStressorParams = { layers: ['hum', 'beeps'], gain: 1 };
 const SOUND_CHECK_SEED = 1;
 const SOUND_CHECK_MS = 2000;
-const SOUND_HINT =
-  'Звуковые помехи включаются в «Помехоустойчивости» на высоких уровнях, а также в финишере и в блоках перегрузки ' +
-  'модулей реакции. Лучше слушать в наушниках.';
+const SOUND_HINT = 'Помехи звучат в некоторых упражнениях на реакцию. Лучше в наушниках.';
 const SOUND_UNAVAILABLE = 'Звук недоступен на этом компьютере';
 const SOUND_SILENT = 'Звук не воспроизводился';
 const SOUND_MUTED = 'Громкость помех — 0: звук выключен.';
 /** The check waits this long for the context to resume; a resume that never settles must not hold the button. */
 export const SOUND_UNLOCK_WAIT_MS = 1000;
 
-const TIMING_NOTE =
-  'Клавиатура ноутбука добавляет задержку по сравнению с кнопкой прибора. Сравнивай результаты со своими прошлыми, а нормы считай ориентировочными.';
-const POWER_WARNING = 'Подключи зарядку и включи режим максимальной производительности';
+const CHECK_NOTE = 'Клавиатура отвечает чуть медленнее, чем кнопка прибора. Сравнивай результаты со своими прошлыми.';
+const ROTATION_NOTE = 'В половине дней — твои кнопки, в остальные — две другие схемы по очереди.';
 
 interface SelfCheck {
   at: string;
@@ -77,53 +99,49 @@ function parseSelfCheck(json: string | null): SelfCheck | null {
   return null;
 }
 
-function powerText(charging: boolean | null): string {
-  if (charging === null) return 'неизвестно';
-  return charging ? 'от сети' : 'от батареи';
-}
-
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** Share of dropped frames in percent, one decimal: the number that is shown and judged. */
-function droppedPercentOf(ratio: number): number {
-  return Math.round(ratio * 1000) / 10;
-}
-
+/** The result of the computer check in words (§7.13); a warning is an alert when fresh, a status when stored. */
 function SelfCheckResult({ check, fresh }: { check: SelfCheck; fresh: boolean }) {
-  const droppedPercent = droppedPercentOf(check.droppedRatio);
-  const warn = check.charging === false || droppedPercent > DROPPED_WARNING_PERCENT;
   return (
-    <div>
-      <ul>
-        <li>Частота: {Math.round(check.hz)} Гц</li>
-        <li>Разброс кадров: {decimal(check.jitterMs)} мс</li>
-        <li>Пропущенные кадры: {String(droppedPercent).replace('.', ',')} %</li>
-        <li>Питание: {powerText(check.charging)}</li>
-      </ul>
-      <p>Погрешность ≈ 1 кадр ({decimal(check.intervalMs)} мс)</p>
-      <p className="muted">Замер от {new Date(check.at).toLocaleString('ru-RU')}</p>
-      {warn && (
-        <p role={fresh ? 'alert' : 'status'} className="warning">
-          {POWER_WARNING}
+    <div className="check-result">
+      {computerCheckView(check).map((row) => (
+        <p key={row.text} {...(row.warn ? { role: fresh ? 'alert' : 'status', className: 'is-warn' } : {})}>
+          {row.text}
         </p>
-      )}
+      ))}
+      <p className="small">{checkedAtLine(check.at)}</p>
     </div>
   );
 }
 
 type Busy = 'check' | 'export' | 'report' | 'restore' | null;
 type SoundCheck = 'idle' | 'playing' | 'unavailable' | 'silent' | 'muted';
+type Licences = { kind: 'closed' } | { kind: 'loading' } | { kind: 'open'; texts: string[] } | { kind: 'failed'; message: string };
 
-export default function Settings({ onNavLock, measureFrames = (signal) => collectFrameTimestamps(CHECK_MS, signal) }: SettingsProps) {
+/**
+ * «Настройки» (spec §8.11; mockup frame 9б): four blocks on view — the test date, the buttons, the volume of the noise,
+ * the theme — and the rest folded in «Дополнительно»: the computer check, «Менять кнопки по дням», the copy of the data,
+ * the error report, the version and the font licences. A change is saved at once; a failed save puts the previous value
+ * back and says so.
+ */
+export default function Settings({
+  onNavLock,
+  onTheme,
+  measureFrames = (signal) => collectFrameTimestamps(CHECK_MS, signal),
+  readLicence = fetchLicence,
+}: SettingsProps) {
   const { platform, repo, audio } = useApp();
+  const ids = useId();
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [layout, setLayout] = useState<LayoutId>('keyboard');
   const [rotation, setRotation] = useState(true);
   const [testDate, setTestDate] = useState('');
   const [volume, setVolume] = useState(60);
+  const [theme, setTheme] = useState<Theme>('light');
   // Known at once when the window has no Web Audio: no need to click to find out.
   const [sound, setSound] = useState<SoundCheck>(() => (audio.available ? 'idle' : 'unavailable'));
   const [check, setCheck] = useState<{ result: SelfCheck; fresh: boolean } | null>(null);
@@ -133,12 +151,13 @@ export default function Settings({ onNavLock, measureFrames = (signal) => collec
   const [checkError, setCheckError] = useState<string | null>(null);
   const [exportMessage, setExportMessage] = useState<{ ok: boolean; text: string; paths: string[] } | null>(null);
   const [reportMessage, setReportMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [licences, setLicences] = useState<Licences>({ kind: 'closed' });
   // Aborted when the screen closes, so a running measurement stops and saves nothing.
   const lifetime = useRef<AbortController | null>(null);
   // A restore writes history: nothing else on the screen may run or change, and the screen stays open.
   const restoring = busy === 'restore';
-  // The sound check synthesizes its loop on the main thread: it never overlaps the timing check (dropped frames),
-  // an export, a report or a restore (M3).
+  // The sound check synthesizes its loop on the main thread: it never overlaps the computer check (dropped frames),
+  // a copy, a report or a restore (M3).
   const locked = busy !== null || sound === 'playing';
 
   useEffect(() => {
@@ -159,6 +178,7 @@ export default function Settings({ onNavLock, measureFrames = (signal) => collec
         setRotation(s.layoutRotation);
         setTestDate(s.testDate ?? '');
         setVolume(s.stressVolume);
+        setTheme(s.theme);
         audio.setVolume(s.stressVolume / 100);
         const previous = parseSelfCheck(s.lastSelfCheckJson);
         setCheck(previous === null ? null : { result: previous, fresh: false });
@@ -199,18 +219,28 @@ export default function Settings({ onNavLock, measureFrames = (signal) => collec
   const chooseLayout = (next: LayoutId): void => {
     const previous = layout;
     setLayout(next);
-    void save('раскладка', { layout: next }, () => { setLayout(previous); });
+    void save('кнопки', { layout: next }, () => { setLayout(previous); });
   };
 
   const changeRotation = (next: boolean): void => {
     setRotation(next);
-    void save('чередование раскладок', { layoutRotation: next }, () => { setRotation(!next); });
+    void save('менять кнопки по дням', { layoutRotation: next }, () => { setRotation(!next); });
   };
 
   const changeDate = (value: string): void => {
     const previous = testDate;
     setTestDate(value);
     void save('дата теста', { testDate: value === '' ? null : value }, () => { setTestDate(previous); });
+  };
+
+  const chooseTheme = (next: Theme): void => {
+    const previous = theme;
+    setTheme(next);
+    onTheme?.(next);
+    void save('оформление', { theme: next }, () => {
+      setTheme(previous);
+      onTheme?.(previous);
+    });
   };
 
   const changeVolume = (value: number): void => {
@@ -297,7 +327,7 @@ export default function Settings({ onNavLock, measureFrames = (signal) => collec
     }
   };
 
-  /** A restore may have taken the test date and layout from the file: show what is stored now. */
+  /** A restore may have taken the test date and the buttons from the file: show what is stored now. */
   const restoreBusy = (on: boolean): void => {
     setBusy(on ? 'restore' : null);
     if (on) return;
@@ -347,97 +377,146 @@ export default function Settings({ onNavLock, measureFrames = (signal) => collec
     }
   };
 
+  /** «Лицензии шрифтов»: shows the three texts under the link, or folds them again. */
+  const toggleLicences = (): void => {
+    if (licences.kind !== 'closed') {
+      setLicences({ kind: 'closed' });
+      return;
+    }
+    setLicences({ kind: 'loading' });
+    Promise.all(LICENCE_FILES.map((l) => readLicence(l.file))).then(
+      (texts) => {
+        setLicences((s) => (s.kind === 'loading' ? { kind: 'open', texts } : s));
+      },
+      (e: unknown) => {
+        setLicences((s) => (s.kind === 'loading' ? { kind: 'failed', message: errorText(e) } : s));
+      },
+    );
+  };
+
   if (loadError !== null) {
     return (
-      <div className="settings" {...dataScreen('load-error')}>
-        <h2>Настройки</h2>
+      <section className="settings" aria-label="Настройки" {...dataScreen('load-error')}>
         <p role="alert">Не удалось загрузить настройки: {loadError}</p>
-      </div>
+      </section>
     );
   }
   if (!loaded) return <p {...dataScreen('loading')}>Загрузка…</p>;
 
+  const dateId = `${ids}-date`;
+  const volumeId = `${ids}-volume`;
   return (
-    <div className="settings" {...dataScreen('settings')}>
-      <h2>Настройки</h2>
-      {platform.kind === 'web' && (
-        <p className="muted">Веб-версия: данные хранятся только до закрытия страницы.</p>
+    <section className="settings" aria-label="Настройки" {...dataScreen('settings')}>
+      {platform.kind === 'web' && <p className="set-note">Веб-версия: данные хранятся только до закрытия страницы.</p>}
+      {saveError !== null && (
+        <p role="alert" className="set-note is-warn">
+          {saveError}
+        </p>
       )}
-      {saveError !== null && <p role="alert">{saveError}</p>}
 
-      <fieldset>
-        <legend>Раскладка</legend>
-        {LAYOUTS.map(([id, label]) => (
-          <label key={id} className="choice">
-            <input type="radio" name="layout" checked={layout === id} disabled={restoring} onChange={() => { chooseLayout(id); }} /> {label}
-          </label>
-        ))}
-        <label className="choice">
-          <input type="checkbox" checked={rotation} disabled={restoring} onChange={(e) => { changeRotation(e.target.checked); }} />{' '}
-          Чередовать раскладки по дням
-        </label>
-      </fieldset>
-
-      <section>
-        <div className="row">
-          <label>
-            Дата теста
-            <input type="date" value={testDate} disabled={restoring} onChange={(e) => { changeDate(e.target.value); }} />
-          </label>
-          <button type="button" disabled={restoring} onClick={() => { changeDate(''); }}>
-            Очистить
+      <section className="set">
+        <h2>
+          <label htmlFor={dateId}>Дата теста</label>
+        </h2>
+        <div className="set-line">
+          <input
+            id={dateId}
+            className="field is-text"
+            type="date"
+            value={testDate}
+            disabled={restoring}
+            onChange={(e) => { changeDate(e.target.value); }}
+          />
+          <button type="button" className="link" disabled={restoring} onClick={() => { changeDate(''); }}>
+            Убрать дату
           </button>
         </div>
       </section>
 
-      <section>
-        <h3>Проверка таймингов</h3>
-        <button type="button" disabled={locked} onClick={() => void runCheck()}>
-          Проверить тайминги (3 с)
-        </button>
-        {busy === 'check' && <p>Идёт замер, не нажимай клавиши…</p>}
-        {checkError !== null && <p role="alert">Не удалось выполнить замер: {checkError}</p>}
-        {check !== null && <SelfCheckResult check={check.result} fresh={check.fresh} />}
-        <p className="muted">{TIMING_NOTE}</p>
+      <section className="set">
+        <h2>Кнопки</h2>
+        <div>
+          <Segmented label="Кнопки" options={LAYOUTS} value={layout} onChange={chooseLayout} disabled={restoring} />
+        </div>
+        <p className="small">Чем отвечать в упражнениях на реакцию.</p>
       </section>
 
-      <section>
-        <h3>Звук</h3>
-        <div className="row">
-          <label htmlFor="stress-volume">Громкость помех</label>
+      <section className="set">
+        <h2>
+          <label htmlFor={volumeId}>Громкость помех</label>
+        </h2>
+        <div className="set-line">
           <input
-            id="stress-volume"
+            id={volumeId}
+            className="slider"
             type="range"
             min={0}
             max={100}
             step={5}
             value={volume}
             disabled={restoring}
+            style={{ '--fill': `${String(volume)}%` } as CSSProperties}
             onChange={(e) => { changeVolume(Number(e.target.value)); }}
           />
-          <span>{volume} %</span>
+          <span className="num">{volume}{' '}%</span>
+          <button type="button" className="btn btn-quiet btn-small" disabled={locked} onClick={() => void checkSound()}>
+            Проверить звук
+          </button>
         </div>
-        <button type="button" disabled={locked} onClick={() => void checkSound()}>
-          Проверить звук
-        </button>
-        {sound === 'unavailable' && <p role="status">{SOUND_UNAVAILABLE}</p>}
-        {sound === 'silent' && <p role="status">{SOUND_SILENT}</p>}
-        {sound === 'muted' && <p role="status">{SOUND_MUTED}</p>}
-        <p className="muted">{SOUND_HINT}</p>
+        {sound === 'unavailable' && <p role="status" className="small">{SOUND_UNAVAILABLE}</p>}
+        {sound === 'silent' && <p role="status" className="small">{SOUND_SILENT}</p>}
+        {sound === 'muted' && <p role="status" className="small">{SOUND_MUTED}</p>}
+        <p className="small">{SOUND_HINT}</p>
       </section>
 
-      <section>
-        <h3>Данные</h3>
-        <div className="actions">
-          <button type="button" disabled={locked} onClick={() => void exportData()}>
-            Экспорт данных (JSON и CSV)
-          </button>
-          <button type="button" disabled={locked} onClick={() => void saveReport()}>
-            Сохранить отчёт об ошибке
-          </button>
+      <section className="set">
+        <h2>Оформление</h2>
+        <div>
+          <Segmented label="Оформление" options={THEMES} value={theme} onChange={chooseTheme} disabled={restoring} />
         </div>
+      </section>
+
+      <details className="more set-more">
+        <summary>
+          Дополнительно <span>проверка компьютера, копия данных, версия</span>
+        </summary>
+
+        <section className="more-item">
+          <h3>Проверка компьютера</h3>
+          <div className="set-line">
+            <button type="button" className="btn btn-quiet btn-small" disabled={locked} onClick={() => void runCheck()}>
+              Проверить (3 секунды)
+            </button>
+          </div>
+          {busy === 'check' && <p role="status">Проверяю компьютер… Не нажимай клавиши.</p>}
+          {checkError !== null && (
+            <p role="alert" className="is-warn">
+              Не удалось проверить компьютер: {checkError}
+            </p>
+          )}
+          {check !== null && <SelfCheckResult check={check.result} fresh={check.fresh} />}
+          <p className="small">{CHECK_NOTE}</p>
+        </section>
+
+        <section className="more-item">
+          <label className="check">
+            <input type="checkbox" checked={rotation} disabled={restoring} onChange={(e) => { changeRotation(e.target.checked); }} />
+            <span>Менять кнопки по дням</span>
+          </label>
+          <p className="small">{ROTATION_NOTE}</p>
+        </section>
+
+        <RestoreSection
+          busy={locked}
+          onBusy={restoreBusy}
+          lead={
+            <button type="button" className="btn btn-quiet btn-small" disabled={locked} onClick={() => void exportData()}>
+              Сохранить копию данных
+            </button>
+          }
+        />
         {exportMessage !== null && (
-          <div role={exportMessage.ok ? 'status' : 'alert'}>
+          <div role={exportMessage.ok ? 'status' : 'alert'} className="more-message">
             <p>{exportMessage.text}</p>
             {exportMessage.paths.length > 0 && (
               <ul>
@@ -448,11 +527,36 @@ export default function Settings({ onNavLock, measureFrames = (signal) => collec
             )}
           </div>
         )}
-        {reportMessage !== null && <p role={reportMessage.ok ? 'status' : 'alert'}>{reportMessage.text}</p>}
-        <RestoreSection busy={locked} onBusy={restoreBusy} />
-      </section>
 
-      <p>Версия приложения: {version ?? 'неизвестна'}</p>
-    </div>
+        <section className="more-item">
+          <div className="set-line">
+            <button type="button" className="btn btn-quiet btn-small" disabled={locked} onClick={() => void saveReport()}>
+              Сохранить отчёт об ошибке
+            </button>
+          </div>
+          {reportMessage !== null && <p role={reportMessage.ok ? 'status' : 'alert'}>{reportMessage.text}</p>}
+        </section>
+
+        <section className="more-item">
+          <div className="set-line">
+            <span>{version === null ? 'Версия неизвестна' : `Версия ${version}`}</span>
+            <button type="button" className="link" aria-expanded={licences.kind !== 'closed'} onClick={toggleLicences}>
+              Лицензии шрифтов
+            </button>
+          </div>
+          {licences.kind === 'failed' && <p role="alert">Не удалось открыть лицензии: {licences.message}</p>}
+          {licences.kind === 'open' && (
+            <section className="licences" aria-label="Лицензии шрифтов">
+              {LICENCE_FILES.map((l, i) => (
+                <div key={l.file}>
+                  <h4>{l.font}</h4>
+                  <pre>{licences.texts[i]}</pre>
+                </div>
+              ))}
+            </section>
+          )}
+        </section>
+      </details>
+    </section>
   );
 }

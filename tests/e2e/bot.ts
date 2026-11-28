@@ -319,20 +319,29 @@ async function backHome(page: Page): Promise<void> {
   await expect(page.locator(HOME_LOADED).first()).toBeVisible();
 }
 
-/** «Экспорт данных» in Settings; returns the text of the trainer-export-*.json download (from Home, back on Home after). */
+/** On Settings: opens «Дополнительно» (spec §8.11), where the copy of the data is; an open one stays open. */
+export async function openMore(page: Page): Promise<void> {
+  const more = page.locator('[data-screen="settings"] details');
+  if (!(await more.evaluate((d) => (d as HTMLDetailsElement).open))) await more.locator('summary').click();
+  await expect(more).toHaveAttribute('open', '');
+}
+
+/** «Сохранить копию данных» in Settings; returns the text of the trainer-export-*.json download (from Home, back on Home after). */
 export async function exportedFile(page: Page): Promise<string> {
   await openSettings(page);
+  await openMore(page);
   const download = page.waitForEvent('download', { predicate: (d) => /^trainer-export-.*\.json$/.test(d.suggestedFilename()) });
-  await page.getByRole('button', { name: 'Экспорт данных (JSON и CSV)' }).click();
+  await page.getByRole('button', { name: 'Сохранить копию данных' }).click();
   const path = await (await download).path();
   await backHome(page);
   return readFileSync(path, 'utf8');
 }
 
-/** On Settings: picks `text` as the export file through the restore button's file dialog. */
+/** On Settings: picks `text` as the copy through the file dialog of «Восстановить из копии» (in «Дополнительно»). */
 export async function chooseExportFile(page: Page, text: string): Promise<void> {
+  await openMore(page);
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Восстановить из файла экспорта' }).click();
+  await page.getByRole('button', { name: 'Восстановить из копии' }).click();
   await (await chooser).setFiles({ name: 'trainer-export.json', mimeType: 'application/json', buffer: Buffer.from(text, 'utf8') });
 }
 

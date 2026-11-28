@@ -5,6 +5,7 @@ import { MemoryRepository } from '../data/memoryRepository';
 import type { Repository } from '../data/repository';
 import { block, session, trial } from '../data/repository.contract';
 import { createFakePlatform } from '../testing/fakePlatform';
+import { findForbidden } from '../session/wording/glossary';
 import { previewText, progressText, reportLines, RestoreBackupError, runRestore } from './restore';
 
 const T1 = '2026-10-01T08:00:00.000Z';
@@ -207,38 +208,38 @@ function reportOf(p: Partial<ImportReport>): ImportReport {
 describe('restore texts', () => {
   it('preview: sessions with their dates, new and stored rows', () => {
     expect(previewText(previewOf({}))).toBe(
-      nb('В файле: 42 сессии с 01.10.2026 по 14.11.2026. Новых: 40, уже есть: 2. Блоков: 1 234, новых 1 200. Контрольных диагностик: 3, новых 3.'),
+      nb('В файле: 42 тренировки с 01.10.2026 по 14.11.2026. Новых: 40, уже есть: 2. Частей: 1 234, новых 1 200. Проверок: 3, новых 3.'),
     );
     expect(previewText(previewOf({ sessions: { total: 1, fresh: 1 }, lastDate: '2026-10-01T09:00:00.000Z' }))).toMatch(
-      /^В файле: 1 сессия за 01\.10\.2026\. Новых: 1, уже есть: 0\./,
+      /^В файле: 1 тренировка за 01\.10\.2026\. Новых: 1, уже есть: 0\./,
     );
     expect(
       previewText(previewOf({ sessions: { total: 0, fresh: 0 }, blocks: { total: 0, fresh: 0 }, diagnostics: { total: 0, fresh: 0 }, firstDate: null, lastDate: null })),
-    ).toBe('В файле: 0 сессий. Новых: 0, уже есть: 0. Блоков: 0, новых 0. Контрольных диагностик: 0, новых 0.');
-    expect(previewText(previewOf({ sessions: { total: 5, fresh: 5 } }))).toMatch(/^В файле: 5 сессий с /);
+    ).toBe('В файле: 0 тренировок. Новых: 0, уже есть: 0. Частей: 0, новых 0. Проверок: 0, новых 0.');
+    expect(previewText(previewOf({ sessions: { total: 5, fresh: 5 } }))).toMatch(/^В файле: 5 тренировок с /);
   });
 
   it('progress', () => {
-    expect(progressText(120, 1200)).toBe(nb('Записано блоков: 120 из 1 200'));
+    expect(progressText(120, 1200)).toBe(nb('Записано частей: 120 из 1 200'));
   });
 
   it('result: added, skipped and the settings taken from the file', () => {
     expect(reportLines(reportOf({}))).toEqual({
       alert: null,
-      lines: [nb('Готово. Добавлено сессий: 40, блоков: 1 200, диагностик: 3, записей самочувствия: 15. Пропущено (уже были): сессий 2, блоков 34.')],
+      lines: [nb('Готово. Добавлено тренировок: 40, частей: 1 200, проверок: 3, записей самочувствия: 15. Пропущено (уже были): тренировок 2, частей 34.')],
     });
-    expect(reportLines(reportOf({ settingsFilled: ['testDate', 'layout'] })).lines[0]).toMatch(/блоков 34\. Из файла взяты: дата теста, раскладка\.$/);
-    expect(reportLines(reportOf({ settingsFilled: ['layout'] })).lines[0]).toMatch(/ Из файла взяты: раскладка\.$/);
+    expect(reportLines(reportOf({ settingsFilled: ['testDate', 'layout'] })).lines[0]).toMatch(/частей 34\. Из файла взяты: дата теста, кнопки\.$/);
+    expect(reportLines(reportOf({ settingsFilled: ['layout'] })).lines[0]).toMatch(/ Из файла взяты: кнопки\.$/);
     // Nothing was stored before: no «Пропущено» sentence.
     const fresh = reportOf({ sessions: { imported: 2, skipped: 0 }, blocks: { imported: 2, skipped: 0, failed: 0 } });
-    expect(reportLines(fresh).lines[0]).toBe('Готово. Добавлено сессий: 2, блоков: 2, диагностик: 3, записей самочувствия: 15.');
+    expect(reportLines(fresh).lines[0]).toBe('Готово. Добавлено тренировок: 2, частей: 2, проверок: 3, записей самочувствия: 15.');
   });
 
   it('result: settings the file could not give', () => {
     expect(reportLines(reportOf({ settingsSkipped: ['testDate'] })).lines[1]).toBe('Настройка «дата теста» из файла не подошла и пропущена.');
-    expect(reportLines(reportOf({ settingsSkipped: ['layout'] })).lines[1]).toBe('Настройка «раскладка» из файла не подошла и пропущена.');
+    expect(reportLines(reportOf({ settingsSkipped: ['layout'] })).lines[1]).toBe('Настройка «кнопки» из файла не подошла и пропущена.');
     expect(reportLines(reportOf({ settingsSkipped: ['testDate', 'layout'] })).lines[1]).toBe(
-      'Настройки «дата теста» и «раскладка» из файла не подошли и пропущены.',
+      'Настройки «дата теста» и «кнопки» из файла не подошли и пропущены.',
     );
   });
 
@@ -247,7 +248,17 @@ describe('restore texts', () => {
     const stopped = reportOf({ blocks: { imported: 2, skipped: 0, failed: 1 }, sessions: { imported: 4, skipped: 0 }, error });
     expect(reportLines(stopped)).toEqual({
       alert: error,
-      lines: ['Добавлено сессий: 4, блоков: 2, диагностик: 3, записей самочувствия: 15.'],
+      lines: ['Добавлено тренировок: 4, частей: 2, проверок: 3, записей самочувствия: 15.'],
     });
+  });
+
+  it('the preview, the progress and the result say «тренировок», «частей», «проверок»: no word of the glossary (§8.11, §12.4)', () => {
+    const texts = [
+      previewText(previewOf({})),
+      progressText(3, 10),
+      ...reportLines(reportOf({ settingsFilled: ['testDate', 'layout'], settingsSkipped: ['layout'] })).lines,
+      ...reportLines(reportOf({ error: 'x' })).lines,
+    ];
+    for (const t of texts) expect(findForbidden(t), t).toEqual([]);
   });
 });

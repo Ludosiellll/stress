@@ -4,7 +4,7 @@ import { chooseExportFile, exportedFile, openApp, playSession } from './bot';
 import { E2E_URL, expect, freshPage, goTo, openProgress, screenIs, startExercise, test } from './fixtures';
 
 /**
- * Restore from an export file in the web build (Task 14): the file a page saved with «Экспорт данных» is loaded
+ * Restore from a copy in the web build (Task 14): the file a page saved with «Сохранить копию данных» is loaded
  * into a fresh page, whose memory starts empty, through Settings.
  */
 
@@ -53,7 +53,7 @@ test('export in one page, restore in a fresh page, Progress shows the same sessi
 
   const b = await freshPage(browser);
   expect(await sessionLines(b.page)).toEqual([]);
-  await restore(b.page, text, /^В файле: 2 сессии .* Новых: 2, уже есть: 0\./, /^Готово\. Добавлено сессий: 2, блоков: [1-9]\d*, /);
+  await restore(b.page, text, /^В файле: 2 тренировки .* Новых: 2, уже есть: 0\./, /^Готово\. Добавлено тренировок: 2, частей: [1-9]\d*, /);
   expect(await sessionLines(b.page)).toEqual(expected);
   await b.close();
   expect(b.errors, 'console errors of the fresh page').toEqual([]);
@@ -65,13 +65,13 @@ test('restoring the same file twice adds nothing', async ({ page, browser }) => 
   const text = await exportedFile(page);
 
   const b = await freshPage(browser);
-  await restore(b.page, text, /^В файле: 1 сессия .* Новых: 1, уже есть: 0\./, /^Готово\. Добавлено сессий: 1, /);
+  await restore(b.page, text, /^В файле: 1 тренировка .* Новых: 1, уже есть: 0\./, /^Готово\. Добавлено тренировок: 1, /);
   const once = await sessionLines(b.page);
   await restore(
     b.page,
     text,
-    /^В файле: 1 сессия .* Новых: 0, уже есть: 1\. Блоков: (\d+), новых 0\./,
-    /^Готово\. Добавлено сессий: 0, блоков: 0, диагностик: 0, записей самочувствия: 0\. Пропущено \(уже были\): сессий 1, блоков [1-9]\d*\.$/,
+    /^В файле: 1 тренировка .* Новых: 0, уже есть: 1\. Частей: (\d+), новых 0\./,
+    /^Готово\. Добавлено тренировок: 0, частей: 0, проверок: 0, записей самочувствия: 0\. Пропущено \(уже были\): тренировок 1, частей [1-9]\d*\.$/,
   );
   expect(await sessionLines(b.page)).toEqual(once);
   await b.close();

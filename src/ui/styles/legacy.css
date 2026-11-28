@@ -1,9 +1,9 @@
 /*
- * The 0.3.0 screens outside the signal screens (Settings, free training, Progress and the session's text screens),
- * with their 0.3.0 rules as they were, now under :where(.app-chrome) and in the colours of the new tokens (0.3.0
- * --muted is --text-soft; its red --accent is --accent on the main button, --correction on a warning, --pen on the
- * restore bar; the focus ring is the one of paper.css). Temporary: each task that rebuilds a screen removes its rules,
- * and task I6b removes the file.
+ * The 0.3.0 screens outside the signal screens (Progress and the session's text screens; Settings and the free
+ * training were rebuilt in task U9), with their 0.3.0 rules as they were, now under :where(.app-chrome) and in the
+ * colours of the new tokens (0.3.0 --muted is --text-soft; its red --accent is --accent on the main button,
+ * --correction on a warning, --pen on the restore bar; the focus ring is the one of paper.css). Temporary: each task
+ * that rebuilds a screen removes its rules, and task I6b removes the file.
  *
  * The rules sit in the cascade layer `legacy`: any rule of the new screens (unlayered) wins over them whatever its
  * specificity, so an element rule here (button, h2…) never reshapes a new component. No rule here can reach a signal
@@ -11,8 +11,8 @@
  */
 
 @layer legacy {
-  /* «Сегодня» and «Результаты» lay out their own column (paper.css). */
-  :where(.app-chrome):is(main):not(:has(> [data-screen='home'])):not(:has(> [data-screen='results'])):not(:has(> [data-screen='results-exercise'])) {
+  /* «Сегодня», «Результаты», «Упражнения» and «Настройки» lay out their own column (paper.css). */
+  :where(.app-chrome):is(main):not(:has(> [data-screen='home'])):not(:has(> [data-screen='results'])):not(:has(> [data-screen='results-exercise'])):not(:has(> [data-screen='exercises'])):not(:has(> [data-screen='settings'])) {
     max-width: 880px;
     margin: 0 auto;
     padding: 24px 24px 48px;
@@ -94,16 +94,6 @@
     background: var(--surface);
     color: var(--text-soft);
     cursor: default;
-  }
-
-  :where(.app-chrome) input[type='date'] {
-    margin-left: 8px;
-    padding: 6px 8px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
   }
 
   :where(.app-chrome) fieldset {
@@ -212,20 +202,6 @@
   /* Short cells read at a glance: «без изменений», «ещё не тренировался» are never broken over two lines. */
   :where(.app-chrome) .results .nowrap {
     white-space: nowrap;
-  }
-
-  :where(.app-chrome) .module-list {
-    padding: 0;
-    list-style: none;
-  }
-
-  :where(.app-chrome) .module-list li {
-    margin: 8px 0;
-  }
-
-  :where(.app-chrome) .module-list button {
-    min-width: 320px;
-    text-align: left;
   }
 
   /* ---------- progress (Task 16): charts ---------- */
@@ -370,12 +346,5 @@
   :where(.app-chrome) .sessions th:last-child {
     text-align: right;
     font-variant-numeric: tabular-nums;
-  }
-
-  /* ---------- restore from an export file (Task 14) ---------- */
-  :where(.app-chrome) .restore progress {
-    width: 100%;
-    max-width: 420px;
-    accent-color: var(--pen);
   }
 }
