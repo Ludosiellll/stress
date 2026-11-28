@@ -5538,6 +5538,44 @@ describe('SessionController — «Задание с ошибкой?» (§3.9, §
     expect(label(h.c.step)).toBe('result:words');
   });
 
+  it('«Задание N» is the number the set screen showed: a whole set, a set resumed after Esc, and the rest after an Esc-saved part whose write was skipped', async () => {
+    // A whole set: tasks 2 and 5 skipped.
+    const whole = await begin(planFreeSet('mental', 3));
+    whole.c.ackInstruction();
+    const all = expectStep(whole.c, 'task_set');
+    whole.clock.advance(MIN);
+    await whole.c.submitTaskSet(answersWith(all.items, [1, 4]));
+    expect(expectStep(whole.c, 'result').view.mistakes.map((m) => m.number)).toEqual([2, 5]);
+
+    // Esc after three right answers, the part stored; the rest from «задание 4», its first two skipped.
+    const resumed = await begin(planFreeSet('mental', 3));
+    resumed.c.ackInstruction();
+    const first = expectStep(resumed.c, 'task_set');
+    resumed.clock.advance(MIN);
+    await resumed.c.discardBlock('user', 0.4, rightAnswers(first.items.slice(0, 3)));
+    const rest = expectStep(resumed.c, 'task_set');
+    expect(rest.from).toBe(4);
+    resumed.clock.advance(MIN);
+    await resumed.c.submitTaskSet(answersWith(rest.items, [0, 1]));
+    expect(expectStep(resumed.c, 'result').view.mistakes.map((m) => m.number)).toEqual([4, 5]);
+
+    // The same, but the Esc-saved part cannot be written and the learner skips it: the rest still reads 4, 5, ….
+    const repo = new SetRepo();
+    const skipped = await begin(planFreeSet('mental', 3), { repo });
+    skipped.c.ackInstruction();
+    const part = expectStep(skipped.c, 'task_set');
+    repo.failures.addBlock = 3;
+    skipped.clock.advance(MIN);
+    await skipped.c.discardBlock('user', 0.4, rightAnswers(part.items.slice(0, 3)));
+    while (skipped.c.step.kind === 'save_error') await skipped.c.abandonPending();
+    const after = expectStep(skipped.c, 'task_set');
+    expect(after.from).toBe(4);
+    skipped.clock.advance(MIN);
+    await skipped.c.submitTaskSet(after.items.map(skippedAnswer));
+    const shown = after.items.map((_, k) => after.from + k);
+    expect(expectStep(skipped.c, 'result').view.mistakes.map((m) => m.number)).toEqual(shown);
+  });
+
   it('keeps the flags stored before and two flags sent at once', async () => {
     const repo = new MemoryRepository();
     const before: FlaggedItem = { pattern: 'v_odd', seed: 7, targetD: 900, given: null, at: T0, appVersion: '0.4.0' };

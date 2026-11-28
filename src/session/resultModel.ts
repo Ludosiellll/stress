@@ -1043,9 +1043,12 @@ function lessonDetail(tip: TipRef | null): DetailRef[] {
   return lesson === null ? [] : [row('set_lesson', [], lesson)];
 }
 
-/** The wrong tasks of a set in their order (§7.3): the number of each in the set, the given answer and the reason («wrong» without one). */
+/**
+ * The wrong tasks of a set in their order (§7.3): the number each was shown at on the set screen (its own `number`; a
+ * result without one, its place in the list), the given answer and the reason («wrong» without one).
+ */
 function mistakesOf(items: readonly SetItemResult[]): Mistake[] {
-  return items.flatMap((r, i): Mistake[] => (r.correct ? [] : [{ number: i + 1, task: r.item.task, given: r.answer.given, reason: r.answer.reason ?? 'wrong' }]));
+  return items.flatMap((r, i): Mistake[] => (r.correct ? [] : [{ number: r.number ?? i + 1, task: r.item.task, given: r.answer.given, reason: r.answer.reason ?? 'wrong' }]));
 }
 
 /**

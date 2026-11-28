@@ -1490,4 +1490,10 @@ describe('«Счёт и логика» sets: the mistakes (spec §7.3)', () => {
     ]);
     expect(outcome([reaction('szmr')]).mistakes).toEqual([]);
   });
+
+  it('a result that carries the number it was shown at keeps it («Задание 4» after a part whose write was skipped)', () => {
+    const items = [scored('m_mul', 1, '41', false), scored('m_div', 2, null, false, 'skipped')].map((r, k) => ({ ...r, number: 4 + k }));
+    const o = exerciseOutcome({ blocks: [logicSet('mental', [{ pattern: 'm_mul', wrong: true }, { pattern: 'm_div', reason: 'skipped' }])], items, history: new Map(), now: NOW });
+    expect(o.mistakes.map((m) => m.number)).toEqual([4, 5]);
+  });
 });

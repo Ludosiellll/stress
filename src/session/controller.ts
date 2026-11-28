@@ -1596,6 +1596,8 @@ export class SessionController {
     const paramsJson = JSON.stringify(setParams(current.ctx, results.map((r) => r.item), current.structTarget));
     const summaryJson = JSON.stringify(setSummary(results, before, applied.state));
     const row = blockRow(id, this.sessionId, { module: exercise, lBefore: 0, lAfter: 0, score: correct / results.length, flags: [] }, { startedAt: active.startedAt, paramsJson }, summaryJson);
+    // The tasks of this block were shown from «задание {done + 1}» (startSet).
+    const offset = run.done;
     const played = (): void => {
       run.done += results.length;
       run.blocksDone++;
@@ -1622,7 +1624,8 @@ export class SessionController {
           if (committed) return Promise.resolve();
           committed = true;
           run.rows.push(row);
-          run.results.push(...results);
+          // Numbered as shown («Задание {from + k}»): a part whose write was skipped moves `done` on but adds no results (I4a).
+          run.results.push(...results.map((r, k): SetItemResult => ({ ...r, number: offset + k + 1 })));
           played();
           this.exerciseStates = states;
           if (ratings !== null) this.ratings = ratings;

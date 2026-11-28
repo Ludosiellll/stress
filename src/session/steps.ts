@@ -194,6 +194,8 @@ export interface MockAnswer {
 
 /** Оценённое задание набора (src/session/taskSet.ts): из него строятся строки logic_items, рейтинг, темп и разбор ошибок. */
 export interface SetItemResult {
+  /** The number the task was shown at in its set, from 1 («Задание 4 из 8»); absent — its place in the list (I4a). */
+  number?: number;
   item: SetItem;
   answer: TaskAnswer;
   correct: boolean;
