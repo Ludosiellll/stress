@@ -91,6 +91,7 @@ export function composeSeriesSet(i: {
   const reviews = Math.min(REVIEW_PER_SET, i.size);
   for (const d of i.due) {
     const kind = d.pattern;
+    // The caller filters `due` to the series kinds (dueReviews with TRAINING_SERIES_PATTERNS); another kind is its error.
     if (!isSeriesKey(kind)) throw new RangeError(`composeSeriesSet: a review of ${kind}, not a number-series kind`);
     if (set.length === reviews || reviewKinds.includes(kind)) continue;
     const seed = i.rng.int(0, MAX_SEED);
