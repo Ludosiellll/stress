@@ -198,3 +198,8 @@ export async function expectFitsViewport(page: Page, what: string): Promise<void
   });
   expect(over, `${what} fits the ${size} window without scrolling`).toEqual([]);
 }
+
+/** The world of the screen on display (`data-world` on `<html>`, spec §9.1, §8.14): the notebook or the device. */
+export async function expectWorld(page: Page, world: 'paper' | 'device', what = 'the screen'): Promise<void> {
+  await expect(page.locator('html'), `${what} is in the ${world} world`).toHaveAttribute('data-world', world);
+}

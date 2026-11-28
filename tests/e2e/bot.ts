@@ -128,7 +128,7 @@ const STOPPERS: readonly Screen[] = ['notice', 'pause', 'save-error', 'history-e
  * an action is returned once (`fresh`): the call marks its root element, so the same screen is not acted on twice while
  * the app is still busy with the first action. `stopAt` is never marked.
  */
-async function claimScreen(page: Page, stopAt: Screen): Promise<{ kind: Screen; reason: string | null; fresh: boolean }> {
+async function claimScreen(page: Page, stopAt: Screen): Promise<{ kind: Screen; reason: string | null; exercise: string | null; fresh: boolean }> {
   type Lists = { ids: readonly string[]; actionable: readonly string[]; passed: readonly string[]; stopAt: string };
   const found = await page.evaluate(({ ids, actionable, passed, stopAt }: Lists) => {
     const session = document.querySelector('.session');
@@ -136,17 +136,18 @@ async function claimScreen(page: Page, stopAt: Screen): Promise<{ kind: Screen; 
     if (root === null) {
       // An empty session screen is between two steps; anything else in it without a mark is a screen the bot cannot know.
       const kind = session === null || session.firstElementChild === null ? 'none' : 'unknown';
-      return { kind, reason: null, fresh: false };
+      return { kind, reason: null, exercise: null, fresh: false };
     }
     const id = root.getAttribute('data-screen') ?? '';
     const kind = ids.includes(id) ? id : 'unknown';
     const reason = root.getAttribute('data-reason');
-    if (!actionable.includes(kind) || (kind === 'notice' && !passed.includes(reason ?? ''))) return { kind, reason, fresh: false };
+    const exercise = root.getAttribute('data-exercise');
+    if (!actionable.includes(kind) || (kind === 'notice' && !passed.includes(reason ?? ''))) return { kind, reason, exercise, fresh: false };
     const seen = (window.__botSeen ??= new WeakSet());
     const fresh = !seen.has(root);
     // The screen the caller stops at is left unclaimed: the next playSession acts on it.
     if (kind !== stopAt) seen.add(root);
-    return { kind, reason, fresh };
+    return { kind, reason, exercise, fresh };
   }, { ids: SCREEN_IDS, actionable: ACTIONABLE, passed: PASSED_NOTICES, stopAt });
   return { ...found, kind: found.kind as Screen };
 }
@@ -520,22 +521,34 @@ export interface PlayOptions {
   timeoutMs?: number;
 }
 
+/** A screen the bot passed, with the `data-exercise` of its root (null: the screen has none, as a block screen). */
+export interface Visit {
+  screen: Screen;
+  exercise: string | null;
+}
+
+/** The screens a session passed, in order (a screen shown twice in a row once), and the same with their exercises. */
+export type Played = Screen[] & { visits: Visit[] };
+
 /**
  * Plays the session on screen to the end (`done`, left on screen; a free session: back on the section it was started
  * from) or until `stopAt`. Fails on an interruption notice (other than a diagnostic replay), a save or read error, a
- * pause, a crash or a screen without a known `data-screen`: a perfect player never sees them.
+ * pause, a crash or a screen without a known `data-screen`: a perfect player never sees them. Returns the screens it
+ * passed; their `visits` carry the `data-exercise` of each (two parts of one block screen are told apart by the rest or
+ * the rule between them).
  */
-export async function playSession(page: Page, o: PlayOptions = {}): Promise<Screen[]> {
+export async function playSession(page: Page, o: PlayOptions = {}): Promise<Played> {
   const stopAt = o.stopAt ?? 'done';
   const deadline = Date.now() + (o.timeoutMs ?? 150_000);
-  const seen: Screen[] = [];
-  let last: Screen = 'none';
+  const seen: Played = Object.assign<Screen[], { visits: Visit[] }>([], { visits: [] });
+  let last: Visit = { screen: 'none', exercise: null };
   for (;;) {
     if (Date.now() > deadline) throw new Error(`playSession: timed out; screens so far: ${seen.join(' → ')}`);
-    const { kind, reason, fresh } = await claimScreen(page, stopAt);
-    if (kind !== last) {
-      seen.push(kind);
-      last = kind;
+    const { kind, reason, exercise, fresh } = await claimScreen(page, stopAt);
+    if (kind !== last.screen || exercise !== last.exercise) {
+      if (kind !== last.screen) seen.push(kind);
+      last = { screen: kind, exercise };
+      seen.visits.push(last);
     }
     if (kind === stopAt) {
       if (fresh && o.onScreen !== undefined) await o.onScreen(kind);

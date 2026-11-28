@@ -719,7 +719,8 @@ test('screens: «Сегодня» — the first day, the taper, both cards to do
   await expect(logic.locator('.done')).toHaveText('Сделано · слабее обычного: Задачи');
   await expect(card.locator('li b').first()).toHaveText('Разминка');
   await expect(card.locator('[data-action]')).toHaveAttribute('data-action', 'primary');
-  await shot(page, 'home-one-done');
+  // `-seeded`: the shots of a played day, `home-one-done` and `home-all-done`, are taken in day.spec.ts.
+  await shot(page, 'home-one-done-seeded');
 
   // Enter on the page starts card 2: the click on «Сегодня» left no focus on the bar (ruling U-R31). Left at the rule of
   // its second exercise, the card is started: «Продолжить».
@@ -738,7 +739,7 @@ test('screens: «Сегодня» — the first day, the taper, both cards to do
   await expect(card).toHaveAttribute('data-state', 'done');
   await expect(logic).toHaveAttribute('data-state', 'done');
   await expect(page.getByText('На сегодня всё. До завтра.')).toBeVisible();
-  await shot(page, 'home-all-done');
+  await shot(page, 'home-all-done-seeded');
 });
 
 /**
