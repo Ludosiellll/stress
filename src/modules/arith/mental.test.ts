@@ -264,6 +264,8 @@ const MUL: PatternChecks = {
   limitMs: (p) => row(MUL_T, num(p, 'stage')) * SECOND,
   // Р10: stage 0 is the 16 products of 2…5, which give 0.94 at best.
   stageMinDistinct: { 0: 0.9 },
+  // Short tables (§2.7): stage 0 is the 16 products of 2…5, stage 3 has 29 pairs (each digit of a times b is at most 9).
+  smallStage: { 0: 16, 3: 29 },
   mustSee: {
     '× 25': (item) => item.params['b'] === 25,
     '× 15': (item) => item.params['b'] === 15,
@@ -579,6 +581,8 @@ const FACT: PatternChecks = {
   minDistinct: 0.9,
   // Р10: the sample of variant a at D 1000 is its seven hard fractions alone, which give 0.86 at best.
   stageMinDistinct: { 0: 0.8 },
+  // Short tables (§2.7): 9 + 7 fractions (a), 16 + the two thirds (b), 9 + 6 percents (c), 5 + 9 squares (d).
+  smallStage: { 0: 16, 1: 18, 2: 15, 3: 14 },
   // The thirds: variant b of 1/3, 2/3 is 33 1/3 %, 66 2/3 %; variant c of 33 1/3 %, 66 2/3 % is 1/3, 2/3. The rest
   // keeps the default rule in conditions.
   answerRule: { maxPlaces: null },

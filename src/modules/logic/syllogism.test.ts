@@ -732,6 +732,8 @@ const REL_CHECKS: PatternChecks = {
   limitMs: () => 25_000,
   // The four verbs of REL_VERBS are the wrappers (params.wrap): all of them come up.
   wraps: 4,
+  // Each form has 24 tasks: 4 verbs × 6 orders of the letters А, Б, В (§3.6.3).
+  smallStage: { 0: 24, 1: 24, 2: 24, 3: 24, 4: 24 },
   mustSee: { ...byForm(REL_NAMES), ...byVerdict },
 };
 

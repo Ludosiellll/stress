@@ -5,7 +5,7 @@
  */
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
-import { fAdd, fCmp, fDiv, fEq, fMul, fSub, frac } from '../../../tests/kit/bigFrac';
+import { fAdd, fCmp, fDec, fDiv, fEq, fMul, fSub, frac } from '../../../tests/kit/bigFrac';
 import type { Params, PatternChecks } from '../../../tests/kit/patternKit';
 import type { Rng } from '../../engine/rng';
 import { NBSP } from '../../engine/text';
@@ -171,8 +171,9 @@ const pairsBuild: Build = (rng) => {
   const rows: Array<readonly [string, string]> = [];
   const params: Record<string, number | string> = { kind: 'same', stage: 0 };
   for (let i = 0; i < 4; i++) {
-    const left = String(rng.int(1000, 9998));
-    const right = rng.int(0, 1) === 0 ? left : left.slice(0, 3) + String((Number(left.slice(3)) + 1) % 10);
+    // 5 to 7 digits, as d_numbers: the solution quotes them, and the group rules must not call them ungrouped numbers.
+    const left = String(rng.int(10_000, 9_999_998));
+    const right = rng.int(0, 1) === 0 ? left : left.slice(0, -1) + String((Number(left.slice(-1)) + 1) % 10);
     rows.push([left, right]);
     params[`left${String(i)}`] = left;
     params[`right${String(i)}`] = right;
@@ -181,11 +182,13 @@ const pairsBuild: Build = (rng) => {
   if (new Set(rows.map(([left]) => left)).size < rows.length) return null;
   const same = rows.filter(([l, r]) => l === r).length;
   const answer = numberAnswer(rat(same));
+  const differ = rows.flatMap(([l, r], i) => (l === r ? [] : [`Пара ${String(i + 1)}: ${l} и ${r} — другая последняя цифра.`]));
+  const more = differ.length > 1 ? ` Ещё ${count(differ.length - 1, PAIR)} с отличием.` : '';
   return {
     difficulty: 850,
     prompt: { kind: 'pairs', stem: 'В скольких парах числа совпадают полностью?', rows },
     answer,
-    solution: [same === 0 ? 'Одинаковых пар нет.' : `Совпадают полностью ${count(same, PAIR)}.`, answerLine(answer)],
+    solution: [differ[0] === undefined ? 'Все пары одинаковы.' : `${differ[0]}${more}`, answerLine(answer)],
     column: null,
     baseLimitMs: 20_000,
     params,
@@ -403,15 +406,15 @@ const IMPURE = toy(
     return a + (calls % 2) === b ? null : sumDraft(stage, a + (calls % 2), b);
   }),
 );
-/** G1: the text depends on the date (as an age counted from the current year would). */
-const LOADED = Date.now();
-const BY_DATE = toy(
-  twist(sumBuild(), (draft) => {
-    const [a, b, stage] = ab(draft);
-    const later = new Date().getTime() - LOADED > 30 * 86_400_000;
-    return stage === 1 && later ? withText(draft, 'Найди сумму двух чисел.', [`${String(a)} + ${String(b)}`]) : draft;
-  }),
-);
+/** G1: the text depends on the clock — the weekday's parity, the morning, the year's parity (each true at some start times). */
+const byClock = (when: (now: Date) => boolean): PatternDef =>
+  toy(
+    twist(sumBuild(), (draft) => {
+      const [a, b, stage] = ab(draft);
+      return stage === 1 && when(new Date()) ? withText(draft, 'Найди сумму двух чисел.', [`${String(a)} + ${String(b)}`]) : draft;
+    }),
+  );
+const BY_CLOCK: readonly PatternDef[] = [byClock((d) => d.getDay() % 2 === 0), byClock((d) => d.getHours() < 12), byClock((d) => d.getFullYear() % 2 === 0)];
 /** G1: Math.random (through an alias the lint rule does not see; the kit must). */
 const math: { random: () => number } = Math;
 const RANDOM = toy(twist(sumBuild(), (draft) => (math.random() < 2 ? draft : null)));
@@ -581,6 +584,80 @@ const TWO_OF_THREE = toy(wrappedBuild((rng) => rng.int(0, 1)), { id: 't_work', d
 /** Р4: wrap 1 is never chosen. */
 const SKIPPED = toy(wrappedBuild((rng) => rng.pick([0, 2])), { dMin: 1000, dMax: 1000 });
 
+/** G7: «58 - 27», a hyphen as the binary minus. */
+const SPACED_MINUS = toy(twist(sumBuild(), (draft) => (ab(draft)[2] === 1 ? withText(draft, 'Вычти.', [`${String(ab(draft)[0])} - ${String(ab(draft)[1])}`]) : draft)));
+/** G7: «23 x 4», a Latin x for «×». */
+const LATIN_TIMES = toy(twist(sumBuild(), (draft) => (ab(draft)[2] === 1 ? withText(draft, 'Сложи два числа.', [`${String(ab(draft)[0])} x ${String(ab(draft)[1])}`]) : draft)));
+/** G6: a wrong intermediate step (one more when a ends in 3), the answer right. */
+const WRONG_STEP = toy(
+  twist(sumBuild(), (draft) => {
+    const [a, b] = ab(draft);
+    const step = a + b + (a % 10 === 3 ? 1 : 0);
+    return { ...draft, solution: [`Сложи по разрядам: ${fmt(rat(a))} + ${fmt(rat(b))} = ${fmt(rat(step))}.`, ...draft.solution.slice(1)] };
+  }),
+);
+/** G5: «a/2 | a : 2 as a decimal | нет ответа» — two options of one value beside a word. */
+const HALVES = toy(
+  (rng) => {
+    const a = 2 * rng.int(1, 9) + 1;
+    const options = [`${String(a)}/2`, fmt(rat(a, 2), 'decimal'), 'нет ответа'];
+    const order = rng.shuffle([0, 1, 2]);
+    const answer: AnswerSpec = { kind: 'choice', key: 0, options: 3 };
+    const prompt = { kind: 'choice', stem: 'Какое число больше?', context: [], options: order.map((i) => options[i] as string), order } as const;
+    return { difficulty: 1000, prompt, answer, solution: ['Сравни.', answerLine(answer, prompt)], column: null, baseLimitMs: 10_000, params: { kind: 'bigger', stage: 0, a } };
+  },
+  { dMin: 1000, dMax: 1000 },
+);
+/** G2: a string param holds the answer as shown. */
+const SHOWN_ECHO = toy(twist(sumBuild(), (draft) => ({ ...draft, params: { ...draft.params, total: String(ab(draft)[0] + ab(draft)[1]) } })));
+/** G2: a numeric param is the choice key, which changes from task to task. */
+const KEY_ECHO = toy(twist(biggerBuild(false), (draft) => ({ ...draft, params: { ...draft.params, right: draft.answer.kind === 'choice' ? draft.answer.key : -1 } })), { dMin: 1000, dMax: 1000 });
+/** A choice whose key is always 0, with a param that is always 0: nothing to read back. */
+const STILL_KEY = toy(
+  twist(biggerBuild(false), (draft) => {
+    const [a, b] = [num(draft.params, 'a'), num(draft.params, 'b')];
+    const options = [String(Math.max(a, b)), String(Math.min(a, b))];
+    const prompt = { kind: 'choice', stem: 'Какое число больше?', context: [], options, order: [0, 1] } as const;
+    const answer: AnswerSpec = { kind: 'choice', key: 0, options: 2 };
+    return { ...draft, prompt, answer, solution: [draft.solution[0] as string, answerLine(answer, prompt)], params: { ...draft.params, first: 0 } };
+  }),
+  { dMin: 1000, dMax: 1000 },
+);
+/** A sentence of exactly n characters, ending with a dot (a context line of a choice). */
+function sentenceOf(n: number, start: string): string {
+  let text = start;
+  while (text.length + 6 <= n - 1) text += ' слово';
+  const rest = n - 1 - text.length;
+  return `${text}${rest > 1 ? ` ${'а'.repeat(rest - 1)}` : 'а'.repeat(rest)}.`;
+}
+/** A choice whose stem and context together are exactly `total` characters (two context lines, each within 240). */
+const longChoice = (total: number): PatternDef =>
+  toy(
+    twist(biggerBuild(false), (draft) => {
+      if (draft.prompt.kind !== 'choice') return draft;
+      const stem = draft.prompt.stem;
+      const room = total - stem.length - 2;
+      const first = Math.floor(room / 2);
+      return { ...draft, prompt: { ...draft.prompt, context: [sentenceOf(first, '1. Это'), sentenceOf(room - first, '2. Это')] } };
+    }),
+    { dMin: 1000, dMax: 1000 },
+  );
+const AT_290 = longChoice(290);
+const AT_291 = longChoice(291);
+
+/** Stages 1 and 2 share nominal D 800: the listing gives each its own ten tasks. */
+const SHARED_ROWS: readonly Row[] = [ROWS[0] as Row, ROWS[1] as Row, { ...(ROWS[2] as Row), d: 800 }];
+const SHARED = toy(twist(sumBuild(SHARED_ROWS), (draft) => ({ ...draft, difficulty: ([700, 800, 800][ab(draft)[2]] as number) + (draft.difficulty % 100) })), { dMax: 820 });
+const SHARED_CHECKS: PatternChecks = {
+  ...SUM_CHECKS,
+  stages: [
+    { stage: 0, target: 700 },
+    { stage: 1, target: 800 },
+    { stage: 2, target: 800 },
+  ],
+  difficulty: (p) => (([700, 800, 800][num(p, 'stage')] as number) + (carries(num(p, 'a'), num(p, 'b')) ? 20 : 0)),
+};
+
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('bigFrac', () => {
@@ -607,6 +684,19 @@ describe('bigFrac', () => {
     expect(() => fDiv(frac(1), frac(0))).toThrow(RangeError);
     expect(() => frac(1.5)).toThrow(RangeError);
     expect(() => frac(2 ** 53)).toThrow(RangeError);
+  });
+
+  it('fDec reads a decimal param exactly, from a number or a string; frac(1.25) still throws', () => {
+    expect(fDec(1.25)).toEqual(frac(5, 4));
+    expect(fDec(0.1)).toEqual(frac(1, 10));
+    expect(fDec('1,25')).toEqual(frac(5, 4));
+    expect(fDec('−0,5')).toEqual(frac(-1, 2));
+    expect(fDec(-3)).toEqual(frac(-3));
+    expect(fDec(' 12.500 ')).toEqual(frac(25, 2));
+    expect(() => fDec(1e-7)).toThrow(RangeError);
+    expect(() => fDec('1/2')).toThrow(RangeError);
+    expect(() => fDec('')).toThrow(RangeError);
+    expect(() => frac(1.25)).toThrow(RangeError);
   });
 
   it('obeys the field laws (property)', () => {
@@ -667,7 +757,10 @@ describe('checkItem', () => {
   it('G2: a declared drawn answer is hidden from the reference', () => {
     const echo = { ...money, params: { ...money.params, total: 12_500 } };
     expect(check(echo, ECHO_CHECKS)).not.toThrow();
-    expect(check(echo, { ...ECHO_CHECKS, drawnAnswer: ['total'] })).toThrow(/params\.total is not a number/);
+    expect(check(echo, { ...ECHO_CHECKS, drawnAnswer: ['total'] })).toThrow(
+      /^G2 \[m_addsub:7 · targetD 900\]: the reference threw: params\.total is not a number \(keys hidden by drawnAnswer: total\)/,
+    );
+    expect(check(echo, { ...SUM_CHECKS, reference: { sum: () => fDiv(frac(1), frac(0)) } })).toThrow(/^G2 \[.*the reference threw: fDiv: division by zero$/);
   });
 
   it('G3/G5: the conditions of the checks, with the task named', () => {
@@ -692,6 +785,8 @@ describe('checkItem', () => {
     expect(run(options(['12', '12']))).toThrow(/^G5 \[.*twice/);
     expect(run(options(['7/2', '3 1/2']))).toThrow(/^G5 \[.*same value/);
     expect(run(options(['0,5', '1/2']))).toThrow(/^G5 \[.*same value/);
+    // The options that are numbers are compared even when another is a word.
+    expect(run({ ...choice, answer: { kind: 'choice', key: 0, options: 3 }, prompt: { ...choice.prompt, options: ['1/2', '0,5', '50 %'], order: [0, 1, 2] } } as TaskItem)).toThrow(/^G5 \[.*same value/);
     expect(run({ ...choice, prompt: { ...choice.prompt, order: [1, 1] } } as TaskItem)).toThrow(/^G5 \[/);
   });
 
@@ -703,6 +798,39 @@ describe('checkItem', () => {
     expect(check({ ...money, solution: [money.solution[0] as string, money.solution[1] as string] }, { ...SUM_CHECKS, solutionLines: [3, 4] })).toThrow(
       /^G6 \[.*2 lines/,
     );
+  });
+
+  it('G6: every «=» chain of the solution is true; chains with words, units or times are skipped', () => {
+    const solved = (line: string): TaskItem => ({ ...plain, solution: [line, plain.solution[1] as string] });
+    const truths = [
+      '58 + 27: 58 + 20 = 78, 78 + 7 = 85.',
+      '67 × 8 = 60 × 8 + 7 × 8 = 480 + 56 = 536.',
+      '96 : 8: 80 : 8 = 10, 16 : 8 = 2, вместе 12.',
+      '9 : 8 = 9/8 = 1,125.',
+      '1/8 = 0,125 = 12,5 %.',
+      '25 % = 25/100 = 1/4.',
+      '12 : 48 · 100 = 25 %.',
+      '2 1/3 = 7/3, а 7/3 × 3 = 7.',
+      '23 − 51 = −28.',
+      '(23 + 45) : 16 = 4,25.',
+      `5430 + 7070 = 12${NBSP}500.`,
+      '7 × 6 = 42 → 42 − 12 = 30 → 30 : 5 = 6.',
+      // Skipped: a time, a word, a unit, a lone side.
+      'С 8:05 до 9:20 — это 9:20 − 8:05 = 1:15.',
+      '1/3 = 0,333… = 33 1/3 %.',
+      'Если x = 5, то 5 + 3 = 8.',
+      'За 2 ч — 2 · 60 = 120 км.',
+      'Всего: 3 + 5 = 8.',
+    ];
+    for (const line of truths) expect(check(solved(line)), line).not.toThrow();
+    const lies: readonly [string, string][] = [
+      ['47 × 3 = 140.', '47 × 3 = 140'],
+      ['58 + 27: 58 + 20 = 78, 78 + 7 = 86.', '78 + 7 = 86'],
+      ['1/8 = 0,125 = 12 %.', '1/8 = 0,125 = 12 %'],
+      ['2 + 2 = 4 = 5.', '2 + 2 = 4 = 5'],
+      ['67 × 8 = 60 × 8 + 7 = 487.', '67 × 8 = 60 × 8 + 7 = 487'],
+    ];
+    for (const [line, chain] of lies) expect(check(solved(line)), line).toThrow(new RegExp(`^G6 \\[.*a false equality «${chain.replace(/[()+*/.]/g, '\\$&')}»`));
   });
 
   it('G6: a shown answer that does not read back', () => {
@@ -743,9 +871,22 @@ describe('checkItem', () => {
     // A decimal part, the parts of a fraction and of a mixed number are not grouped.
     expect(check(said('Сложи 0,12345 и 12345/100000.'), { ...TEXT_CHECKS, unlisted: ['0,12345', '12345', '100000'] })).not.toThrow();
     expect(check(said(`Купили на 12${NBSP}500 рублей.`), TEXT_CHECKS)).not.toThrow();
-    // The cells of pairs are digit strings, not numbers in text.
-    const pairs: TaskItem = { ...plain, prompt: { kind: 'pairs', stem: 'В скольких парах числа совпадают полностью?', rows: [['123456789', '123456789']] } };
+    // The cells of pairs are digit strings, not numbers in text; the solution may quote them.
+    const pairs: TaskItem = { ...plain, prompt: { kind: 'pairs', stem: 'В скольких парах числа совпадают полностью?', rows: [['123456789', '123456788']] } };
     expect(check(pairs)).not.toThrow();
+    const quoting = (line: string): TaskItem => ({ ...pairs, solution: [line, plain.solution[1] as string] });
+    expect(check(quoting('Пара 1: 123456789 и 123456788 — другая последняя цифра.'))).not.toThrow();
+    expect(check(quoting('Пара 1: 123456789 и 12345678 — другая цифра.'))).toThrow(/^G7 \[.*«12345678» without groups/);
+  });
+
+  it('G7: ASCII look-alikes of the signs — a spaced hyphen, «x», «*», a Cyrillic «х», a spaced «/»', () => {
+    for (const line of ['5430 - 7070', '5430 x 7070', '5430*7070', '5430 х 7070', '5430 / 7070']) {
+      expect(check(said('Посчитай.', [line])), line).toThrow(/^G7 \[.*(spaced hyphen|«x» or «\*»|spaced «\/»)/);
+    }
+    expect(check(said('Сложи 5430 и 7070 - это просто.'))).toThrow(/^G7 \[.*spaced hyphen/);
+    expect(check(said('Посчитай.', ['5430 × 7070']))).not.toThrow();
+    expect(check(said('Посчитай.', ['5430 : 7070']))).not.toThrow();
+    expect(check(said('Посчитай долю.', ['5430/7070']))).not.toThrow();
   });
 
   it('G7: strict agreement — exactly the plural form, the lenient rule only after a word that changes the case', () => {
@@ -782,6 +923,15 @@ describe('checkItem', () => {
     expect(() => {
       checkItem(BIGGER, long, BIGGER_CHECKS);
     }).toThrow(/^G7 \[.*stem with its context is longer than 240/);
+  });
+
+  it('G7: promptLimit raises the limit of the prompt text alone; other strings stay within 240', () => {
+    const text = `Сложи ${'много '.repeat(40)}чисел.`;
+    expect(text.length).toBe(252);
+    expect(check(said(text))).toThrow(/^G7 \[.*longer than 240 \(252\)/);
+    expect(check(said(text), { ...SUM_CHECKS, promptLimit: 260 })).not.toThrow();
+    expect(check(said(text), { ...SUM_CHECKS, promptLimit: 250 })).toThrow(/^G7 \[.*longer than 250 \(252\)/);
+    expect(check(said('Сложи.', [`${'1 + '.repeat(62)}1`]), { ...SUM_CHECKS, promptLimit: 400, unlisted: ['1'] })).toThrow(/^G7 \[.*longer than 240 \(249\)/);
   });
 
   it('§2.6 rule 3: a positive answer with at most three places by default; answerRule opts out', () => {
@@ -877,12 +1027,12 @@ describe('describePattern rejects a broken toy', () => {
   it('registers G1, a case per stage, the range, the samples, G9, G1 again and G10 (and the listing only with LIST)', () => {
     const names = patternCases('m_addsub', SUM_CHECKS).map((c) => c.name);
     expect(names.filter((n) => !n.startsWith('listing'))).toEqual([
-      'G1: equal tasks for equal seeds, at another time too; different seeds, different tasks in ≥ 0.95 of 1000 pairs',
+      'G1: equal tasks for equal seeds, at two instants; different seeds, different tasks in ≥ 0.95 of 1000 pairs',
       'G2–G8, stage 0 at targetD 700: 1000 tasks, the stage comes up, different tasks ≥ 0.95',
       'G2–G8, stage 1 at targetD 800: 1000 tasks, the stage comes up, different tasks ≥ 0.95',
       'G2–G8, stage 2 at targetD 900: 1000 tasks, the stage comes up, different tasks ≥ 0.95',
       'G2–G8 and the G4 choice: 1000 targets in [dMin; dMax]',
-      'samples: every reference kind, every wrap and mustSee case comes up, dMin and dMax are reached, no param repeats the answer',
+      'samples: every reference kind, every wrap and mustSee case comes up, dMin and dMax are reached, no param repeats the answer, every stage has 30 different tasks or its smallStage',
       'G9: a candidate in the first 200 attempts, targetD 600…1800 by 50, seeds 1…40',
       'G1: the first tasks again after the samples (no state carried across calls)',
       'G10: names for the advice',
@@ -891,7 +1041,7 @@ describe('describePattern rejects a broken toy', () => {
 
   it('G1: hidden state, a task that depends on the date, Math.random', () => {
     rejects(IMPURE, SUM_CHECKS, 'G1:', /G1 \[m_mul:\d+ · targetD \d+\]: the same seed and target gave another task/);
-    rejects(BY_DATE, SUM_CHECKS, 'G1:', /G1 \[m_mul:\d+ · targetD \d+\]: .*at another date/);
+    for (const def of BY_CLOCK) rejects(def, SUM_CHECKS, 'G1:', /G1 \[m_mul:\d+ · targetD \d+\]: .*at another instant/);
     rejects(RANDOM, SUM_CHECKS, 'G1:', /G1 \[m_mul:\d+ · targetD \d+\]: the generator called Math\.random/);
     rejects(RANDOM, SUM_CHECKS, 'G9:', /G1 \[m_mul:1 · targetD 600\]: the generator called Math\.random/);
   });
@@ -1021,6 +1171,86 @@ describe('describePattern rejects a broken toy', () => {
     const never: PatternChecks = { ...SUM_CHECKS, stages: [...SUM_CHECKS.stages, { stage: 1, target: 1000 }, { stage: 2, target: 1000 }] };
     rejects(SUM, never, 'G2–G8, stage 1 at targetD 1000', /Р3 \[m_addsub\]: stage 1 never came up at targetD 1000 \(came up: 2\)/);
     rejects(SUM, { ...SUM_CHECKS, stages: SUM_CHECKS.stages.slice(0, 2) }, 'G2–G8 and', /Р3 \[m_addsub:.*stage 2 is not among the stages checks\.stages lists for this target \(0, 1\)/);
+  });
+
+  it('G7: a choice at 290 characters passes with promptLimit 290; at 291 it fails, and at 290 without it', () => {
+    const task = withToy(AT_290, () => generateTask('m_mul', 1, 1000));
+    expect(task.prompt.kind === 'choice' ? [task.prompt.stem, ...task.prompt.context].join(' ').length : 0).toBe(290);
+    passes(AT_290, { ...BIGGER_CHECKS, promptLimit: 290 }, 'G2–G8, stage 0');
+    rejects(AT_291, { ...BIGGER_CHECKS, promptLimit: 290 }, 'G2–G8, stage 0', /G7 \[m_mul:.*the stem with its context is longer than 290 \(291\)/);
+    rejects(AT_290, BIGGER_CHECKS, 'G2–G8, stage 0', /G7 \[m_mul:.*the stem with its context is longer than 240 \(290\)/);
+    for (const promptLimit of [239, 401, 250.5]) expect(() => patternCases('m_addsub', { ...SUM_CHECKS, promptLimit })).toThrow(/promptLimit/);
+  });
+
+  it('G7 (round 2): «58 - 27», «23 x 4»', () => {
+    rejects(SPACED_MINUS, SUM_CHECKS, 'G2–G8, stage 1', /G7 \[m_mul:.*spaced hyphen/);
+    rejects(LATIN_TIMES, SUM_CHECKS, 'G2–G8, stage 1', /G7 \[m_mul:.*«x» or «\*» between numbers/);
+  });
+
+  it('G6: a wrong intermediate step in the solution', () => {
+    rejects(WRONG_STEP, SUM_CHECKS, 'G2–G8, stage 1', /G6 \[m_mul:\d+ · targetD 800\]: a false equality «\d*3 \+ \d+ = \d+»/);
+  });
+
+  it('G5: two options of one value beside an option that is a word', () => {
+    rejects(HALVES, BIGGER_CHECKS, 'G2–G8, stage 0', /G5 \[m_mul:.*same value/);
+  });
+
+  it('G2: a reference that throws is tagged in the stage case', () => {
+    rejects(ECHO, { ...ECHO_CHECKS, drawnAnswer: ['total'] }, 'G2–G8, stage 0', /G2 \[m_mul:\d+ · targetD 700\]: the reference threw: params\.total is not a number \(keys hidden by drawnAnswer: total\)/);
+  });
+
+  it('G2: a string param that holds the shown answer; a numeric param that is a changing choice key', () => {
+    rejects(SHOWN_ECHO, SUM_CHECKS, 'samples', /G2 \[m_mul\]: .*kind sum: params\.total equal the answer/);
+    passes(SHOWN_ECHO, { ...SUM_CHECKS, drawnAnswer: ['total'] }, 'samples');
+    rejects(KEY_ECHO, BIGGER_CHECKS, 'samples', /G2 \[m_mul\]: .*kind bigger: params\.right equal the answer/);
+    // The bigger number stands first in the original order: the key is always 0, and so is params.first.
+    passes(STILL_KEY, { ...BIGGER_CHECKS, reference: { bigger: () => ({ key: 0 }) } }, 'samples');
+  });
+
+  it('G1: fewer than 30 different tasks in a stage need smallStage, with the count the sample shows', () => {
+    const lowShare: PatternChecks = { ...SUM_CHECKS, stageMinDistinct: { 1: 0.85 } };
+    rejects(STAGE_TEN, lowShare, 'samples', /G1 \[m_mul\]: .*stage 1: only 10 different tasks in the samples, fewer than 30; a short table declares smallStage: \{ 1: 10 \}/);
+    passes(STAGE_TEN, { ...lowShare, smallStage: { 1: 10 } }, 'samples');
+    rejects(STAGE_TEN, { ...lowShare, smallStage: { 1: 12 } }, 'samples', /G1 \[m_mul\]: .*stage 1: 10 different tasks in the samples, smallStage says 12/);
+    rejects(SUM, { ...SUM_CHECKS, smallStage: { 0: 20 } }, 'samples', /G1 \[m_addsub\]: .*stage 0: 56 different tasks in the samples, smallStage says 20/);
+    expect(() => patternCases('m_addsub', { ...SUM_CHECKS, smallStage: { 0: 30 } })).toThrow(/smallStage 0: 30/);
+    expect(() => patternCases('m_addsub', { ...SUM_CHECKS, smallStage: { 5: 3 } })).toThrow(/smallStage 5/);
+  });
+
+  it('the listing: stages that share a target each get ten tasks of their own; LIST picks a pattern and a stage', () => {
+    const before = process.env.LIST;
+    const printed = (list: string, def: PatternDef, checks: PatternChecks): string => {
+      const out: string[] = [];
+      const write = vi.spyOn(process.stdout, 'write').mockImplementation((s: string | Uint8Array) => {
+        out.push(String(s));
+        return true;
+      });
+      try {
+        process.env.LIST = list;
+        withToy(def, () => {
+          for (const c of patternCases(def.id as TaskPatternId, checks)) if (c.name.startsWith('listing')) c.run();
+        });
+      } finally {
+        write.mockRestore();
+        if (before === undefined) delete process.env.LIST;
+        else process.env.LIST = before;
+      }
+      return out.join('');
+    };
+    const all = printed('1', SHARED, SHARED_CHECKS);
+    const blocks = all.split(/ступень \d+, targetD \d+:\n/).slice(1);
+    expect(blocks).toHaveLength(3);
+    blocks.forEach((block, stage) => {
+      const heads = block.split('\n').filter((l) => l.startsWith('['));
+      expect(heads).toHaveLength(10);
+      for (const head of heads) expect(head).toContain(`[m_mul · ${String(stage)} · `);
+    });
+    const two = printed('m_mul:2', SHARED, SHARED_CHECKS);
+    expect(two).toContain('ступень 2, targetD 800:');
+    expect(two).not.toContain('ступень 1,');
+    expect(printed(':0', SHARED, SHARED_CHECKS)).toContain('ступень 0, targetD 700:');
+    expect(printed('m_mul', SHARED, SHARED_CHECKS).match(/ступень/g)).toHaveLength(3);
+    expect(printed('m_div', SHARED, SHARED_CHECKS)).toBe('');
   });
 
   it('the listing: the seed on each line, NBSP as «␣», the notes and the grid of a column', () => {

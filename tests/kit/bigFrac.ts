@@ -34,6 +34,20 @@ export function frac(n: number | bigint, d: number | bigint = 1n): Frac {
   return norm(big(n, 'numerator'), big(d, 'denominator'));
 }
 
+/**
+ * A decimal read exactly: a number by its shortest decimal notation (1.25 → 5/4), a string with a dot or a comma and
+ * «-» or «−» («1,25», «−0.5»). RangeError for a notation with an exponent (1e-7), more than 15 places or no number.
+ * frac(1.25) still throws: a reference says when it reads a decimal.
+ */
+export function fDec(value: number | string): Frac {
+  const text = typeof value === 'number' ? String(value) : value.trim().replace('−', '-').replace(',', '.');
+  const m = /^(-?)(\d+)(?:\.(\d{1,15}))?$/.exec(text);
+  if (m === null) throw new RangeError(`fDec: «${String(value)}» is not a plain decimal`);
+  const places = (m[3] ?? '').length;
+  const digits = BigInt((m[2] as string) + (m[3] ?? ''));
+  return norm(m[1] === '-' ? -digits : digits, 10n ** BigInt(places));
+}
+
 export function fAdd(a: Frac, b: Frac): Frac {
   return norm(a.n * b.d + b.n * a.d, a.d * b.d);
 }
