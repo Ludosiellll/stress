@@ -9,7 +9,7 @@ import { block, item, session } from '../data/repository.contract';
 import { logicDeriveInput } from '../data/export';
 import type { BlockRow, LogicItemRow, SessionRow } from '../data/rows';
 import { localDayIso } from '../engine/dates';
-import { planDay, planLogic } from '../engine/dayPlan';
+import { planDay, planLogic, planMock } from '../engine/dayPlan';
 import { deriveModuleStates } from '../engine/derive';
 import { deriveExerciseStates } from '../engine/deriveLogic';
 import { EMPTY_RESULTS, diagnosticSegmentSeed, planDiagnostic } from '../engine/diagnostic';
@@ -97,7 +97,7 @@ describe('loadDayInput: what the plan of the day reads (spec §6.6)', () => {
       { sessionId: 't', module: 'rdo', flags: ['test_format'], items: 0 },
     ]);
     expect(i.logic).toEqual({ states: deriveExerciseStates([], []), setDurationsMs: {} });
-    expect(i).toMatchObject({ today: TODAY, mock: null });
+    expect(i).toMatchObject({ today: TODAY, mock: { lastMockAt: null, logicDays: 0, postponedOn: null, startedMocks: 0 } });
   });
 
   it('midnight: a session started at 23:50 yesterday and finished at 00:10 today is yesterday’s, its blocks too', async () => {
@@ -580,5 +580,114 @@ describe('the card «Счёт и логика» on «Сегодня» (spec §6.
     expect((await loadHomeModel(repo, TODAY)).cards.logic.minutesText).toBe(`около 15${NB}минут`);
     await repo.saveSettings({ testDate: TODAY });
     expect((await loadHomeModel(repo, TODAY)).cards.logic).toMatchObject({ rows: [{ name: 'Устный счёт', line: 'быстрый счёт в уме' }], minutesText: `около 4${NB}минут` });
+  });
+});
+
+describe('«Как на тесте» on «Сегодня» (spec §5.7, §6.5, §8.2; ruling U-R50)', () => {
+  const ended = (n: number, time: string): Partial<SessionRow> => ({ kind: 'logic', endedAt: at(n, time) });
+  /** Card 1 finished with one set `n` days ago. */
+  async function setsDay(repo: MemoryRepository, n: number, id = `l${String(n)}`): Promise<void> {
+    await repo.createSession(session(id, at(n), ended(n, '10:30:00')));
+    await storedSet(repo, `${id}-1`, id, at(n, '10:01:00'), 'mental', 18, 20);
+  }
+  /** A test `n` days ago with `score` of 50 stored; `stored: false` — its write was given up on (no block). */
+  async function test(repo: MemoryRepository, id: string, n: number, score: number, o: { finished?: boolean; stored?: boolean } = {}): Promise<void> {
+    await repo.createSession(session(id, at(n, '12:00:00'), { kind: 'mock', phase: 'none', endedAt: o.finished === false ? null : at(n, '12:20:00') }));
+    if (o.stored !== false) await repo.addBlock(block(`${id}-b`, id, at(n, '12:01:00'), { module: 'mock', lBefore: 0, lAfter: 0, score: score / 50, summaryJson: JSON.stringify({ score, total: 50 }) }), [], []);
+  }
+
+  it('loadDayInput: the last stored test, the days of sets since it, the day put off, every test started', async () => {
+    const repo = await usualDay();
+    expect((await loadDayInput(repo, TODAY)).mock).toEqual({ lastMockAt: null, logicDays: 0, postponedOn: null, startedMocks: 0 });
+    await setsDay(repo, 20);
+    await test(repo, 'm1', 15, 22);
+    await setsDay(repo, 12);
+    // Two finished sessions of sets on one day are one day; an unfinished one and a free set are none.
+    await setsDay(repo, 9, 'a');
+    await setsDay(repo, 9, 'b');
+    await repo.createSession(session('open', at(8), { kind: 'logic' }));
+    await repo.createSession(session('free', at(7), { kind: 'free', endedAt: at(7, '10:20:00') }));
+    // A test left before its result, and one whose write was given up on: started, never stored.
+    await test(repo, 'gone', 6, 0, { finished: false, stored: false });
+    await test(repo, 'lost', 5, 30, { stored: false });
+    await setsDay(repo, 0);
+    await repo.saveSettings({ mockPostponedOn: '2026-11-20' });
+    const i = await loadDayInput(repo, TODAY);
+    expect(i.mock).toEqual({ lastMockAt: at(15, '12:01:00'), logicDays: 2, postponedOn: '2026-11-20', startedMocks: 3 });
+  });
+
+  it('a test of any origin starts the week again: the days of sets count from the last one stored', async () => {
+    const repo = await usualDay();
+    await setsDay(repo, 4);
+    await setsDay(repo, 3);
+    await test(repo, 'm1', 2, 20);
+    await setsDay(repo, 1);
+    expect((await loadDayInput(repo, TODAY)).mock).toMatchObject({ lastMockAt: at(2, '12:01:00'), logicDays: 1, startedMocks: 1 });
+  });
+
+  it('due (two days of sets behind, no test yet): card 1 is «Как на тесте», about 20 minutes, its two lines and the link to put it off', async () => {
+    const repo = await usualDay();
+    await setsDay(repo, 2);
+    await setsDay(repo, 1);
+    const m = await loadHomeModel(repo, TODAY);
+    expect(m.cards.logic).toMatchObject({
+      part: 'logic',
+      mode: 'mock',
+      state: 'todo',
+      expanded: true,
+      title: 'Как на тесте',
+      minutesText: `около 20${NB}минут`,
+      rows: [],
+      notes: ['50 заданий за 15 минут, как на настоящем тесте.', 'Потом — разбор ошибок.'],
+      doneLine: null,
+      postponeLabel: 'Не сегодня — обычная тренировка',
+    });
+    expect(m.cards.logic.plan).toEqual(planMock(0));
+    expect(m.next).toBe('logic');
+  });
+
+  it('put off today («Не сегодня» wrote mockPostponedOn): the usual sets; due again tomorrow', async () => {
+    const repo = await usualDay();
+    await setsDay(repo, 2);
+    await setsDay(repo, 1);
+    await repo.saveSettings({ mockPostponedOn: TODAY });
+    const m = await loadHomeModel(repo, TODAY);
+    expect(m.cards.logic).toMatchObject({ mode: 'sets', title: 'Счёт и логика', postponeLabel: null });
+    expect(m.cards.logic.rows.map((r) => r.name)[0]).toBe('Устный счёт');
+    expect((await loadHomeModel(repo, dayOf(-1))).cards.logic.mode).toBe('mock');
+  });
+
+  it('a week after a test with two days of sets since: due again; with one: the sets (U-R50)', async () => {
+    const repo = await usualDay();
+    await test(repo, 'm1', 8, 24);
+    await setsDay(repo, 7);
+    expect((await loadHomeModel(repo, TODAY)).cards.logic.mode).toBe('sets');
+    await setsDay(repo, 2);
+    expect((await loadHomeModel(repo, TODAY)).cards.logic.mode).toBe('mock');
+    expect((await loadHomeModel(repo, TODAY)).cards.logic.plan).toEqual(planMock(1));
+  });
+
+  it('done today: the line of its score and level; a result that was not saved: «Сделано»', async () => {
+    const repo = await usualDay();
+    await setsDay(repo, 2);
+    await setsDay(repo, 1);
+    await test(repo, 'm0', 0, 27);
+    const m = await loadHomeModel(repo, TODAY);
+    expect(m.cards.logic).toMatchObject({ mode: 'mock', state: 'done', expanded: false, doneLine: 'Сделано · 27 из 50 · уровень выше среднего', postponeLabel: null, minutesText: '' });
+    expect(m.next).toBe('reaction');
+    const lost = await usualDay();
+    await setsDay(lost, 2);
+    await setsDay(lost, 1);
+    await test(lost, 'm0', 0, 27, { stored: false });
+    expect((await loadHomeModel(lost, TODAY)).cards.logic).toMatchObject({ mode: 'mock', state: 'done', doneLine: 'Сделано' });
+  });
+
+  it('a test left before its end stays to do, with the tasks of the next test', async () => {
+    const repo = await usualDay();
+    await setsDay(repo, 2);
+    await setsDay(repo, 1);
+    await test(repo, 'gone', 0, 0, { finished: false, stored: false });
+    const m = await loadHomeModel(repo, TODAY);
+    expect(m.cards.logic).toMatchObject({ mode: 'mock', state: 'todo', plan: planMock(1) });
   });
 });

@@ -22,7 +22,8 @@ describe('ScreenGallery (`?e2e=1&probe=gallery:{name}`)', () => {
     const roots = document.querySelectorAll('.session.app-chrome > [data-screen]');
     expect(roots).toHaveLength(1);
     expect(document.documentElement.dataset.world).toBe(GALLERY[name]?.world);
-    expect(findForbidden(linted())).toEqual([]);
+    // The texts of «Как на тесте» may count points and name a level (§12.4, ruling U-R22).
+    expect(findForbidden(linted(), { mock: name.startsWith('mock-') })).toEqual([]);
   });
 
   it('the entries the screenshots of task U5a need', () => {
@@ -173,6 +174,29 @@ describe('ScreenGallery (`?e2e=1&probe=gallery:{name}`)', () => {
     cleanup();
     render(<ScreenGallery name="mistakes-column" />);
     expect(screen.getAllByRole('img', { name: /^Запись в столбик/ })).toHaveLength(2);
+  });
+
+  it('«Как на тесте» of task I5b: the result after an earlier test and the first one by the real rules, the test of fifty tasks', () => {
+    render(<ScreenGallery name="mock-result" />);
+    const page = document.querySelector('[data-screen="mock-result"]') as HTMLElement;
+    expect(page.querySelector('.keyline')?.textContent).toBe('27 из 50 · в прошлый раз 24');
+    expect(page.querySelector('.verdict')?.textContent).toBe('Выше среднего');
+    expect([...page.querySelectorAll('.pair dt')].map((d) => [d.textContent, d.nextElementSibling?.textContent])).toEqual([
+      ['Получается', 'слова и числовые ряды'],
+      ['Стоит подтянуть', 'задачи на счёт и логические выводы'],
+      ['Без ответа', 'в основном задачи на счёт'],
+    ]);
+    expect(page.querySelectorAll('.dash li')).toHaveLength(2);
+    expect(page.querySelector('.btn-row .dim')?.textContent).toBe('13 неверных, 10 без ответа');
+    expect(screen.getByRole('button', { name: 'Разобрать ошибки (Enter)' })).toBeTruthy();
+    cleanup();
+    render(<ScreenGallery name="mock-result-first" />);
+    expect(document.querySelector('.keyline')?.textContent).toBe('19 из 50');
+    expect(document.querySelector('.goal-short')?.textContent).toBe('До цели не хватает 6.');
+    cleanup();
+    render(<ScreenGallery name="mock-test" />);
+    expect(document.querySelectorAll('.strip-cell')).toHaveLength(50);
+    expect(document.querySelector('.mock-time')?.textContent).toBe('Осталось 15:00');
   });
 
   it('an unknown name says so', () => {

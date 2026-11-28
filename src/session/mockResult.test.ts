@@ -8,7 +8,7 @@ import type { TaskItem } from '../modules/tasks/types';
 import { setActiveBanks } from '../modules/verbal/source';
 import { mockAnswers as answersOf, wrongGiven, type MockKind as Kind } from '../testing/sessionPlayers';
 import { FIXTURE_BANKS } from '../../tests/fixtures/banks';
-import { mockParams, mockResult, mockRows, mockSlotsOf, mockSummary, previousMock, repairMockAnswers, type MockResultModel } from './mockResult';
+import { mockParams, mockResult, mockRows, mockSlotsOf, mockSummary, previousMock, repairMockAnswers, repairUsedMs, storedMocks, type MockResultModel } from './mockResult';
 import type { MockAnswer } from './steps';
 
 /** The fifty tasks of the first test and the twelve of the e2e scale (banks of the fixtures). */
@@ -146,6 +146,23 @@ describe('repairMockAnswers (U-R44 a)', () => {
       `${TASKS[3]?.id ?? ''}: visits Infinity → 0`,
       `${TASKS[4]?.id ?? ''}: visits -2 → 0`,
     ]);
+  });
+});
+
+describe('repairUsedMs (U-R44 a, U-R48)', () => {
+  it('a time used that is a number ≥ 0 stays, without a repair line', () => {
+    const answers = answersOf(TASKS, () => 'right', () => 5000);
+    expect(repairUsedMs(0, answers, LIMIT)).toEqual({ usedMs: 0, repair: null });
+    expect(repairUsedMs(123_456, answers, LIMIT)).toEqual({ usedMs: 123_456, repair: null });
+  });
+
+  it('one that is not a finite number, or below 0, is the sum of the times per task, at most the limit, with a line', () => {
+    const answers = answersOf(TASKS, () => 'right', () => 5000);
+    for (const bad of [Number.NaN, -1, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(repairUsedMs(bad, answers, LIMIT)).toEqual({ usedMs: 250_000, repair: `usedMs ${String(bad)} → 250000` });
+    }
+    const slow = answersOf(TASKS, () => 'right', () => 30_000);
+    expect(repairUsedMs(-5, slow, LIMIT)).toEqual({ usedMs: LIMIT, repair: `usedMs -5 → ${String(LIMIT)}` });
   });
 });
 
@@ -370,5 +387,34 @@ describe('the stored test (spec §5.6)', () => {
     ];
     expect(previousMock(blocks)).toEqual({ score: 24, at: '2026-11-20T10:00:00.000Z' });
     expect(previousMock([{ ...block('w', '2026-11-01T10:00:00.000Z', {}), summaryJson: '{' }])).toBeNull();
+  });
+});
+
+describe('storedMocks (spec §5.6, §7.11)', () => {
+  const row = (id: string, startedAt: string, summaryJson: string, module: BlockRow['module'] = 'mock'): BlockRow => ({
+    id,
+    sessionId: `s-${id}`,
+    module,
+    lBefore: 0,
+    lAfter: 0,
+    paramsJson: '{}',
+    score: 0,
+    flags: [],
+    startedAt,
+    summaryJson,
+  });
+  it('the tests whose score and number of tasks read, in the order they were started; any other row is passed over', () => {
+    const blocks = [
+      row('b', '2026-11-20T10:00:00', JSON.stringify({ score: 24, total: 50 })),
+      row('a', '2026-11-13T10:00:00', JSON.stringify({ score: 6, total: 12 })),
+      row('x', '2026-11-14T10:00:00', 'not json'),
+      row('y', '2026-11-15T10:00:00', JSON.stringify({ score: 51, total: 50 })),
+      row('z', '2026-11-16T10:00:00', JSON.stringify({ score: 3 })),
+      row('w', '2026-11-17T10:00:00', JSON.stringify({ score: 3, total: 50 }), 'mental'),
+    ];
+    expect(storedMocks(blocks)).toEqual([
+      { sessionId: 's-a', at: '2026-11-13T10:00:00', score: 6, total: 12 },
+      { sessionId: 's-b', at: '2026-11-20T10:00:00', score: 24, total: 50 },
+    ]);
   });
 });

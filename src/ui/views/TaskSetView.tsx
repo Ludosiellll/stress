@@ -62,7 +62,7 @@ const TICK_MS = 250;
 const optionsOf = (prompt: Prompt): Options | null => (prompt.kind === 'choice' || prompt.kind === 'pick2' ? prompt : null);
 
 /** data-e2e-answer (§8.6): a number or a letter by encodeAnswer, options by the keys they are shown under («3», «2,5»). */
-function e2eAnswer(task: TaskItem): string {
+export function e2eAnswer(task: TaskItem): string {
   const options = optionsOf(task.prompt);
   const { answer } = task;
   if (options === null || (answer.kind !== 'choice' && answer.kind !== 'pick2')) return encodeAnswer(answer);

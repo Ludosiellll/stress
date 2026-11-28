@@ -8,7 +8,9 @@ import type { SessionPlan } from '../engine/planner';
 import { isLogicExerciseId, LOGIC_EXERCISE_IDS, SET_SIZE, type LogicExerciseId, type SeriesRatingKey } from '../engine/types';
 import { higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf, whole } from '../engine/verdict';
 import { EXERCISES } from '../modules/registry';
+import { storedMocks } from '../session/mockResult';
 import { buildResultHistory, kindOf, type ResultHistory } from '../session/resultModel';
+import { MOCK_FIRST_LINE, MOCK_GOAL_LINE, mockChartLabel, mockLastLine } from '../session/wording/mock';
 import {
   bestLine,
   bestSetLine,
@@ -39,7 +41,7 @@ import { localDate } from './format';
  * «Проверки», and the page of an exercise. The numbers come from the result model of the card (buildResultHistory,
  * usualOf, shownValue, verdictOf): «обычно сейчас» is the number after «обычно» on a card built now (§7.12, rule 6); the
  * words about the difficulty of a set come from the rating, by the rule the cache is rebuilt by (applySet in the order of
- * deriveExerciseStates). The words are src/session/wording. Section 1 «Как на тесте» is null until task I5b.
+ * deriveExerciseStates). Section 1 «Как на тесте» reads the stored tests (storedMocks). The words are src/session/wording.
  */
 
 /** Section 3, in the order of §7.11. */
@@ -79,9 +81,29 @@ export interface CheckRow {
   title: string;
 }
 
+/** A point of the chart of section 1: the score, and the score on the scale of 50 (a test of the e2e scale has 12). */
+export interface MockPoint {
+  score: number;
+  of50: number;
+}
+
+/** Section 1 «Как на тесте» (§7.11): the last test, the goal, a small chart of the scores in the order of the tests. */
+export interface MockSection {
+  /** «Последний раз: 27 из 50 — уровень выше среднего (27 ноября)»; null — no test stored. */
+  lastLine: string | null;
+  /** «27 из 50», the number of that line (drawn large); null — none. */
+  score: string | null;
+  /** «Цель — 25 и больше». */
+  goalLine: string;
+  /** «Первый тест — на третий день тренировок.» while no test is stored; null after. */
+  emptyLine: string | null;
+  /** Every stored test in order, the days of the first and the last, the name for a screen reader; null — none. */
+  chart: { points: readonly MockPoint[]; from: string; to: string; label: string } | null;
+}
+
 export interface ResultsModel {
-  /** Section 1, task I5b. */
-  mock: null;
+  /** Section 1. */
+  mock: MockSection;
   /** Section 2, in the order of the catalogue. */
   logic: readonly LogicRow[];
   reaction: readonly ResultsRow[];
@@ -268,6 +290,28 @@ function logicRowOf(exercise: LogicExerciseId, history: ResultHistory, line: rea
   return { ...base, usual: usual === null ? RESULTS_EMPTY.long : usualSetText(usual, SET_SIZE[exercise]), word: word === null ? null : difficultyWord(word) };
 }
 
+const MOCK_SCALE = 50;
+
+/** Section 1 from the stored tests (a test whose write was given up on, or whose row does not read, is not there). */
+function mockSection(blocks: readonly BlockRow[], now: Date): MockSection {
+  const tests = storedMocks(blocks);
+  const first = tests[0];
+  const last = tests.at(-1);
+  if (first === undefined || last === undefined) return { lastLine: null, score: null, goalLine: MOCK_GOAL_LINE, emptyLine: MOCK_FIRST_LINE, chart: null };
+  return {
+    lastLine: mockLastLine(last, now),
+    score: `${String(last.score)} из ${String(last.total)}`,
+    goalLine: MOCK_GOAL_LINE,
+    emptyLine: null,
+    chart: {
+      points: tests.map((t) => ({ score: t.score, of50: Math.round((t.score * MOCK_SCALE) / t.total) })),
+      from: chartDay(first.at, now),
+      to: chartDay(last.at, now),
+      label: mockChartLabel(tests.map((t) => t.score)),
+    },
+  };
+}
+
 /** The model of the page from the stored rows (one read of blocks, sessions and logic items; diagnostics by `at`). */
 export function resultsModel(
   blocks: readonly BlockRow[],
@@ -279,7 +323,7 @@ export function resultsModel(
   const history = buildResultHistory(blocks, sessions);
   const lines = ratingTimelines(sessions, blocks, items);
   return {
-    mock: null,
+    mock: mockSection(blocks, now),
     logic: LOGIC_EXERCISE_IDS.map((e) => logicRowOf(e, history, lines.get(e) ?? [], now)),
     reaction: REACTION_ROWS.map((e) => rowOf(e, history, now)),
     memory: { row: rowOf('memory', history, now), spanLine: lastSpan(diagnostics) },

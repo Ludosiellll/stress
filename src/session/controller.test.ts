@@ -5476,11 +5476,32 @@ describe('SessionController — «Как на тесте» (§5.2–§5.6, §11.
     const s = expectStep(h.c, 'mock_block');
     const answers = mockAnswers(s.items, KINDS);
     await expect(h.c.submitMock(answers.slice(1), MIN)).rejects.toThrow(RangeError);
-    await expect(h.c.submitMock(answers, -1)).rejects.toThrow(RangeError);
     expect(h.c.step).toBe(s);
     expect(repo.writes).toEqual(['createSession']);
     await h.c.submitMock(answers, MIN);
     expect(label(h.c.step)).toBe('mock_result');
+  });
+
+  it('a time used that is not a finite number or below 0 is the sum of the times per task, at most the limit, logged once; the test is stored (U-R48)', async () => {
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const repo = new MockLog();
+      const h = await begin(planMock(0), { repo });
+      const s = expectStep(h.c, 'mock_block');
+      await h.c.submitMock(mockAnswers(s.items, KINDS, () => 4000), bad);
+      expect(expectStep(h.c, 'mock_result').view.score).toBe(27);
+      expect(repo.writes).toEqual(['createSession', 'appendLog', 'addBlock']);
+      const [row] = await repo.listBlocks();
+      expect(JSON.parse(row?.summaryJson ?? '{}')).toMatchObject({ usedMs: 200_000, limitMs: 900_000 });
+      const log = (await repo.listLog(10)).filter((l) => l.message === 'session: answers repaired');
+      expect(log).toHaveLength(1);
+      expect(log[0]?.detail).toContain(`usedMs ${String(bad)} → 200000`);
+    }
+    // Long times per task: the sum is cut at the limit.
+    const h = await begin(planMock(0));
+    const s = expectStep(h.c, 'mock_block');
+    await h.c.submitMock(mockAnswers(s.items, KINDS, () => 60_000), -1);
+    const [row] = await h.repo.listBlocks();
+    expect(JSON.parse(row?.summaryJson ?? '{}')).toMatchObject({ usedMs: 900_000 });
   });
 
   it('the plan: one segment of «Как на тесте» in a session of its kind; anything else is refused at start, nothing is written', async () => {

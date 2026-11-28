@@ -1,5 +1,6 @@
 import type { Repository } from '../data/repository';
 import type { SessionRow, Settings } from '../data/rows';
+import { planMock } from '../engine/dayPlan';
 import { trainingDayNumber } from '../engine/layouts';
 import type { PhaseInfo } from '../engine/phases';
 import { planFree, planFreeSet, type FreeLayout, type ModuleState, type SessionPlan } from '../engine/planner';
@@ -44,7 +45,7 @@ const GROUPS: readonly (readonly [ExerciseGroupId, string])[] = [
 
 /**
  * The exercises of a group, in the order of the catalogue (§8.3): «Счёт и логика» its nine exercises (each a set, number
- * series too; «Как на тесте» comes with its screen, task I5b), the other groups their modules.
+ * series too), the other groups their modules. «Как на тесте» follows the nine (loadExercisesModel).
  */
 function groupExercises(group: ExerciseGroupId): ExerciseId[] {
   const ids = EXERCISE_ORDER.filter((id) => id !== 'mock' && EXERCISES[id].group === group) as ExerciseId[];
@@ -93,16 +94,17 @@ export function freePlan(exercise: ExerciseId, r: FreeRecipe): SessionPlan {
 }
 
 /**
- * «Упражнения» on the local day `today` (YYYY-MM-DD): each card plays the free plan of its exercise (freePlan). When an
- * exercise was done last is the day of the session of its latest block (the day of a session is the day it started,
- * §6.6), of any kind.
+ * «Упражнения» on the local day `today` (YYYY-MM-DD): each card plays the free plan of its exercise (freePlan); the card
+ * «Как на тесте» after the nine of «Счёт и логика» plays the next test (planMock of every test started, §5.2), and the
+ * week of the weekly one runs from it (§5.7). When an exercise was done last is the day of the session of its latest
+ * block (the day of a session is the day it started, §6.6), of any kind; of the test, its latest stored one.
  */
 export async function loadExercisesModel(repo: Repository, today: string): Promise<ExercisesModel> {
   const [states, sessions, settings, levels] = await Promise.all([
     repo.getModuleStates(),
     repo.listSessions(),
     repo.getSettings(),
-    Promise.all([...REACTION_CARD_MODULES, ...LOGIC_EXERCISE_IDS].map((m) => repo.listBlockLevels(m))),
+    Promise.all([...REACTION_CARD_MODULES, ...LOGIC_EXERCISE_IDS, 'mock' as const].map((m) => repo.listBlockLevels(m))),
   ]);
   const blocks = levels.flat();
   const recipe = freeRecipe({ states, sessions, settings, blocks }, today);
@@ -120,8 +122,15 @@ export async function loadExercisesModel(repo: Repository, today: string): Promi
     last: lastDoneText(last.get(id) ?? null, today),
     plan: freePlan(id, recipe),
   });
+  const test: ExerciseCard = {
+    id: 'mock',
+    title: EXERCISES.mock.title,
+    about: EXERCISES.mock.about,
+    last: lastDoneText(last.get('mock') ?? null, today),
+    plan: planMock(sessions.filter((s) => s.kind === 'mock').length),
+  };
   return {
-    groups: GROUPS.map(([id, title]) => ({ id, title, cards: groupExercises(id).map(card) })),
+    groups: GROUPS.map(([id, title]) => ({ id, title, cards: [...groupExercises(id).map(card), ...(id === 'logic' ? [test] : [])] })),
     lessons: [],
   };
 }

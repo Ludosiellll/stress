@@ -11,6 +11,8 @@ export interface AnswerFieldProps {
   disabled: boolean;
   /** Enter: the text as typed (TaskSetView checks it). */
   onSubmit: (raw: string) => void;
+  /** The text the field opens with: an answer given before (the test lets a task be opened again, §5.3). */
+  initial?: string;
 }
 
 /** The stored answer text is cut to 32 characters and a longer text is never right: typing stops there (U-R44 a). */
@@ -22,8 +24,8 @@ const MAX_INPUT = 32;
  * the sheet does not jump. A letter is written by its key on any keyboard layout (the key of «Ф» gives «Ф»). Enter gives
  * the text to the screen; Space, the key to skip, is the screen's.
  */
-export default function AnswerField({ spec, hint, disabled, onSubmit }: AnswerFieldProps) {
-  const [text, setText] = useState('');
+export default function AnswerField({ spec, hint, disabled, onSubmit, initial = '' }: AnswerFieldProps) {
+  const [text, setText] = useState(initial);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
   const unit = spec.kind === 'number' ? spec.unitLabel : null;

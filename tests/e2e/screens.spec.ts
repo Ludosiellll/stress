@@ -4,6 +4,7 @@ import { MemoryRepository } from '../../src/data/memoryRepository';
 import type { BlockRow, LogicItemRow } from '../../src/data/rows';
 import { PATTERN_IDS, SET_SIZE, type ExerciseId, type LogicExerciseId, type ModuleId } from '../../src/engine/types';
 import {
+  answerMockTask,
   cancelPendingPresses,
   chooseExportFile,
   exportedFile,
@@ -1568,13 +1569,13 @@ test('screens: «Упражнения» and «Настройки», light and da
   // «Простая реакция» yesterday, «Цвет и слово» three days ago.
   await restoreBundle(page, await historyBundle(page, { sessions: [{ daysAgo: 1, blocks: [{}] }, { daysAgo: 3, blocks: [{ module: 'stroop' }] }] }));
 
-  // «Упражнения»: nine cards of «Счёт и логика», nine of «Реакция и внимание» and one of «Память», in two columns, when
-  // each was done last (task I2b2 brings the first group).
+  // «Упражнения»: nine cards of «Счёт и логика» and «Как на тесте» (task I5b), nine of «Реакция и внимание» and one of
+  // «Память», in two columns, when each was done last (task I2b2 brings the first group).
   await goTo(page, 'exercises');
   const cards = page.locator('[data-screen="exercises"] [data-exercise]');
-  await expect(cards).toHaveCount(19);
+  await expect(cards).toHaveCount(20);
   expect(await cards.evaluateAll((els) => els.map((e) => e.getAttribute('data-exercise')))).toEqual([
-    'mental', 'written', 'percent', 'problems', 'numseries', 'words', 'proverbs', 'inference', 'details',
+    'mental', 'written', 'percent', 'problems', 'numseries', 'words', 'proverbs', 'inference', 'details', 'mock',
     'pzmr', 'szmr', 'gonogo', 'rdo', 'pomeh', 'stroop', 'taskswitch', 'gorbov', 'schulte', 'memory',
   ]);
   await expect(page.locator('[data-screen="exercises"] h2')).toHaveText(['Счёт и логика', 'Реакция и внимание', 'Память']);
@@ -1582,6 +1583,8 @@ test('screens: «Упражнения» and «Настройки», light and da
   await expect(page.locator('[data-exercise="pzmr"]')).toContainText('вчера');
   await expect(page.locator('[data-exercise="stroop"]')).toContainText('3 дня назад');
   await expect(page.locator('[data-exercise="szmr"]')).toContainText('ещё не делал');
+  await expect(page.locator('[data-exercise="mock"]')).toContainText('50 разных заданий за 15 минут.');
+  await expect(page.locator('[data-exercise="mock"]')).toContainText('Пройти сейчас');
   const [first, second] = await Promise.all([page.locator('[data-exercise="pzmr"]').boundingBox(), page.locator('[data-exercise="szmr"]').boundingBox()]);
   expect(first?.y).toBe(second?.y);
   expect((second?.x ?? 0) - (first?.x ?? 0) - (first?.width ?? 0)).toBeCloseTo(12, 0);
@@ -1996,4 +1999,113 @@ test('screens: the mistakes from the gallery — the page, the link from the key
   await page.locator('[data-screen="mistakes"] [data-action="primary"]').scrollIntoViewIfNeeded();
   await expect(page.locator('[data-screen="mistakes"] [data-action="primary"]')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+// ---------- «Как на тесте» (task I5b; mockup frames 1в, 6, 8; spec §5.3, §5.5, §7.11, §8.2, §8.9) ----------
+
+test('screens: «Как на тесте» — its day on «Сегодня», the start screen in 1280 × 800 and 720 (mockup frame 1в; spec §8.2, §8.9)', async ({ page }) => {
+  await openApp(page, E2E_URL);
+  await restoreBundle(page, await historyBundle(page, { sessions: [{ daysAgo: 2, kind: 'logic' }, { daysAgo: 1, kind: 'logic' }] }));
+  const logic = dayCard(page, 'logic');
+  await expect(logic.locator('h2')).toHaveText('Как на тесте');
+  await expect(logic.locator('[data-postpone]')).toBeVisible();
+  await shot(page, 'home-mock-day');
+  await pressUntil(page, 'Enter', () => page.locator('[data-screen="intro"]').isVisible());
+  await expect(page.getByRole('button', { name: 'Начать (Enter)' })).toBeFocused();
+  await shot(page, 'mock-intro');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expectFitsViewport(page, 'the start screen of the test');
+  await shot(page, 'mock-intro-720');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Esc goes back to «Сегодня»: the test was not started.
+  await pressUntil(page, 'Escape', () => page.locator('[data-screen="home"]').isVisible());
+  await expect(logic).toHaveAttribute('data-state', 'todo');
+});
+
+test('screens: «Как на тесте» — the test of fifty tasks: options, a number, skipped tasks, «Закончить?»; every task fits 1280 × 720 (spec §5.3, §9.7 p. 5)', async ({ page }) => {
+  await openPaperGallery(page, 'mock-test');
+  const test = page.locator('[data-screen="mock"]');
+  const cell = (n: number) => test.locator('.strip-cell').nth(n - 1);
+  await expect(test.locator('.strip-row')).toHaveCount(2);
+  await expect(test.locator('.strip-cell')).toHaveCount(50);
+  await expect(test).toHaveAttribute('data-answer-kind', 'choice');
+  await shot(page, 'mock-item-choice');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expectFitsViewport(page, 'task 1 of the test');
+  await shot(page, 'mock-item-choice-720');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await cell(10).click();
+  await expect(test).toHaveAttribute('data-item', '10');
+  await expect(test).toHaveAttribute('data-answer-kind', 'number');
+  await expect(test.getByRole('textbox', { name: 'Ответ' })).toBeFocused();
+  await shot(page, 'mock-item-number');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expectFitsViewport(page, 'task 10 of the test');
+  await shot(page, 'mock-item-number-720');
+  // Every task of the test, the longest pairs and conclusions among them, fits the lower window.
+  for (let n = 1; n <= 50; n++) {
+    await cell(n).click();
+    await expect(test).toHaveAttribute('data-item', String(n));
+    await expectFitsViewport(page, `task ${String(n)} of the test`);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // A fresh test (each task opened above has its dot now): tasks 1–9, 3 and 6 skipped with Space (a dot), the others
+  // answered (filled), 10 on screen (ringed).
+  await openPaperGallery(page, 'mock-test');
+  for (let n = 1; n <= 9; n++) {
+    await expect(test).toHaveAttribute('data-item', String(n));
+    if (n === 3 || n === 6) await pressUntil(page, ' ', () => test.getAttribute('data-item').then((i) => i !== String(n)));
+    else await answerMockTask(page);
+  }
+  await expect(test).toHaveAttribute('data-item', '10');
+  await expect(test.locator('.strip-cell[data-state="skipped"]')).toHaveCount(2);
+  await expect(test.locator('.strip-cell[data-state="answered"]')).toHaveCount(7);
+  await expect(test.locator('.strip-cell[aria-current="step"]')).toHaveText('10');
+  await shot(page, 'mock-strip-skipped');
+  // «Закончить»: how many are left, «Вернуться» the main button.
+  await test.locator('.actions [data-action="secondary"]').click();
+  const ask = test.getByRole('alertdialog');
+  await expect(ask).toContainText('Закончить? Без ответа осталось 43 задания.');
+  await expect(ask.locator('[data-action="primary"]')).toBeFocused();
+  await shot(page, 'mock-finish-confirm');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expectFitsViewport(page, 'the question of «Закончить»');
+  await page.setViewportSize({ width: 1280, height: 800 });
+});
+
+test('screens: «Как на тесте» — the result after an earlier test, the first one, «Подробнее» (mockup frame 6; spec §5.5)', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openPaperGallery(page, 'mock-result');
+  const result = page.locator('[data-screen="mock-result"]');
+  await expect(result.locator('.keyline')).toHaveText('27 из 50 · в прошлый раз 24');
+  await expect(result.getByRole('img', { name: 'Уровень: выше среднего, 27 баллов. Цель — 25 и больше.' })).toBeVisible();
+  await expect(result.locator('[data-action="primary"]')).toBeFocused();
+  await shot(page, 'mock-result');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expectFitsViewport(page, 'the result of the test with «Подробнее» folded');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openPaperGallery(page, 'mock-result-first');
+  await expect(page.locator('[data-screen="mock-result"] .keyline')).toHaveText('19 из 50');
+  await expect(page.locator('[data-screen="mock-result"] .goal-short')).toHaveText('До цели не хватает 6.');
+  await shot(page, 'mock-result-first');
+  await openPaperGallery(page, 'mock-result-details');
+  const more = page.locator('[data-screen="mock-result"] details');
+  await more.locator('summary').click();
+  await expect(more).toHaveAttribute('open', '');
+  await expect(more.locator('.kv').first()).toContainText('верно');
+  await more.locator('.kv').last().scrollIntoViewIfNeeded();
+  await shot(page, 'mock-result-details');
+});
+
+test('screens: «Результаты» with tests — section 1, the last one and the chart of the scores (mockup frame 8; spec §7.11)', async ({ page }) => {
+  await openApp(page, E2E_URL);
+  const test = (daysAgo: number, score: number) => ({ daysAgo, kind: 'mock' as const, blocks: [{ module: 'mock' as const, summaryJson: JSON.stringify({ score, total: 50 }) }] });
+  await restoreBundle(page, await historyBundle(page, { sessions: [test(28, 19), test(21, 22), test(14, 21), test(7, 24), test(0, 27)] }));
+  await goTo(page, 'results');
+  const section = page.getByRole('region', { name: 'Как на тесте' });
+  await expect(section.locator('.mock-last')).toHaveText('Последний раз: 27 из 50 — уровень выше среднего (сегодня)');
+  await expect(section.getByRole('img', { name: 'Баллы 5 тестов: 19, 22, 21, 24, 27. Цель — 25 и больше.' })).toBeVisible();
+  await expect(section.locator('circle')).toHaveCount(5);
+  await shot(page, 'results-mock');
 });

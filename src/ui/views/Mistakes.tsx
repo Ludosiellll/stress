@@ -20,6 +20,8 @@ export interface MistakesProps {
   /** «Назад» after a set, «На главную» after «Как на тесте» (§8.8). */
   backLabel: string;
   onBack: () => void;
+  /** Esc, when it is not the main button: after «Как на тесте» Enter goes home and Esc back to the result (§8.8). */
+  onEscape?: () => void;
 }
 
 /** The options of a task with options, as they were shown; nothing to press (no keys, no marks: the answers are written under it). */
@@ -36,11 +38,12 @@ const isTyped = (prompt: MistakeView['prompt']): boolean => prompt.kind !== 'cho
  * «Ошибки (N)», then each wrong task in its order — the cross and «Задание {i}», the task as it looked, «Твой ответ»
  * struck out («—» without one), «Верный ответ» with its unit, the small link «Задание с ошибкой?», the steps of the
  * solution without «Ответ: …» and the written work. The page scrolls; it opens at the top with the focus on the heading.
- * Enter and Esc go back (`backLabel` is the main button); the link takes Tab and its own Enter, which flags the task and
+ * Enter and Esc go back (`backLabel` is the main button; after the test Esc goes back to its result and Enter home,
+ * `onEscape`); the link takes Tab and its own Enter, which flags the task and
  * leaves the screen open (U-R41). Once flagged, the link becomes «Отмечено. Это задание больше не появится.» and keeps
  * the focus where the link was.
  */
-export default function Mistakes({ title, items, flagged, onFlag, backLabel, onBack }: MistakesProps) {
+export default function Mistakes({ title, items, flagged, onFlag, backLabel, onBack, onEscape = onBack }: MistakesProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const root = useRef<HTMLElement>(null);
   /** The task whose link was pressed: its line takes the focus once it is flagged. */
@@ -58,7 +61,10 @@ export default function Mistakes({ title, items, flagged, onFlag, backLabel, onB
   }, [flagged]);
 
   useKeyDown((e) => {
-    if (e.key === 'Escape' || (isEnter(e) && !fromControl(e))) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onEscape();
+    } else if (isEnter(e) && !fromControl(e)) {
       e.preventDefault();
       onBack();
     }

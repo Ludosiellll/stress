@@ -62,7 +62,7 @@ import {
 } from './blocks';
 import { cardDone, warmupToday, type CardWarmup } from './cardDone';
 import { instructionView } from './instructionView';
-import { mockParams, mockResult, mockRows, mockSummary, previousMock, repairMockAnswers } from './mockResult';
+import { mockParams, mockResult, mockRows, mockSummary, previousMock, repairMockAnswers, repairUsedMs } from './mockResult';
 import {
   appendPast,
   hasPlayedMode,
@@ -840,16 +840,17 @@ export class SessionController {
 
   /**
    * The answers of the test on screen (§5.3, §5.4: one per task, in order) and the time it took (RangeError before
-   * anything changes for answers that are not those of its tasks, or a time that is not a number ≥ 0): the per-task times
-   * and visits a screen cannot have measured are repaired (repairMockAnswers, one error-log line, U-R44 a), its result is
-   * scored, the test is stored as one block with its tasks (storeMock), then its result.
+   * anything changes for answers that are not those of its tasks): the per-task times, the visits and the time used that a
+   * screen cannot have measured are repaired (repairMockAnswers, repairUsedMs; one error-log line, U-R44 a, U-R48), its
+   * result is scored, the test is stored as one block with its tasks (storeMock), then its result.
    */
   async submitMock(answers: readonly MockAnswer[], usedMs: number): Promise<void> {
     const step = this.take('mock_block');
     const run = this.mockRun();
     const { answers: fixed, repairs } = repairMockAnswers(answers, step.limitMs);
-    const result = mockResult({ items: step.items, answers: fixed, usedMs, limitMs: step.limitMs, previous: this.previousMock, at: run.startedAt });
-    this.logRepairs(repairs);
+    const used = repairUsedMs(usedMs, fixed, step.limitMs);
+    const result = mockResult({ items: step.items, answers: fixed, usedMs: used.usedMs, limitMs: step.limitMs, previous: this.previousMock, at: run.startedAt });
+    this.logRepairs(used.repair === null ? repairs : [...repairs, used.repair]);
     await this.exclusive(() => this.storeMock(run, result));
   }
 

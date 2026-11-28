@@ -6,7 +6,7 @@ import { isModuleId } from '../../engine/types';
 import { mockLevelOf } from '../../engine/mockPlan';
 import { EXERCISES } from '../../modules/registry';
 import type { ExerciseOutcome } from '../resultModel';
-import { LEVEL_WORDS } from './mock';
+import { LEVEL_WORDS, MOCK_CARD_NOTES } from './mock';
 import { resultTitle } from './result';
 
 /**
@@ -146,6 +146,17 @@ export function cardTexts(
       rows: [],
       compactLine: note,
       notes: [note],
+      doneLine: doneText,
+      postponeLabel: done ? null : POSTPONE_LABEL,
+    };
+  }
+  if (part.mode === 'mock') {
+    return {
+      title: TITLES.mock,
+      minutesText: done ? '' : minutesText(part.minutes),
+      rows: [],
+      compactLine: MOCK_CARD_NOTES[0] ?? '',
+      notes: MOCK_CARD_NOTES,
       doneLine: doneText,
       postponeLabel: done ? null : POSTPONE_LABEL,
     };

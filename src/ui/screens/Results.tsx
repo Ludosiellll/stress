@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { EXERCISES } from '../../modules/registry';
+import { MOCK_LABELS } from '../../session/wording/mock';
 import { logicRowLabel, RESULTS_TEXT, rowLabel } from '../../session/wording/results';
 import { useApp } from '../AppContext';
 import { logEvent } from '../errorLog';
-import { loadResultsModel, type LogicRow, type PageExerciseId, type ResultsModel, type ResultsRow } from '../resultsModel';
+import { loadResultsModel, type LogicRow, type MockSection, type PageExerciseId, type ResultsModel, type ResultsRow } from '../resultsModel';
 import { dataAction, dataScreen } from '../screenIds';
 import Progress from './Progress';
 
@@ -85,12 +87,102 @@ function SetHead() {
   );
 }
 
+/** The chart of section 1 (mockup frame 8, `.chart`): 300 × 132, the scores from 0 at the bottom to 50 at the top. */
+/** The label of the goal stands left of its line, out of the way of the dots and their scores. */
+const CHART = { width: 300, top: 14, bottom: 108, left: 76, right: 282, goalFrom: 60, edge: 8, dates: 128 } as const;
+const SCALE = 50;
+const GOAL = 25;
+const yOf = (of50: number): number => Math.round((CHART.bottom - (of50 / SCALE) * (CHART.bottom - CHART.top)) * 10) / 10;
+
+/**
+ * The scores of the tests in their order (§7.11): the axis 0–50, the dashed line of the goal 25 with its label, a dot per
+ * test, the scores of the first and the last written by their dots, the days of the first and the last under them.
+ */
+function MockChart({ chart }: { chart: NonNullable<MockSection['chart']> }) {
+  const n = chart.points.length;
+  const xOf = (i: number): number => (n === 1 ? (CHART.left + CHART.right) / 2 : Math.round((CHART.left + (i * (CHART.right - CHART.left)) / (n - 1)) * 10) / 10);
+  const dots = chart.points.map((p, i) => ({ x: xOf(i), y: yOf(p.of50), score: p.score }));
+  const ends = n === 1 ? dots : [dots[0], dots.at(-1)].filter((d) => d !== undefined);
+  const goal = yOf(GOAL);
+  return (
+    <svg className="chart" viewBox={`0 0 ${String(CHART.width)} 132`} role="img" aria-label={chart.label}>
+      <line className="ch-goal" x1={CHART.goalFrom} y1={goal} x2={CHART.width - CHART.edge} y2={goal} />
+      <text x={0} y={goal + 4}>
+        {MOCK_LABELS.chartGoal}
+      </text>
+      {n > 1 && <polyline className="ch-line" points={dots.map((d) => `${String(d.x)},${String(d.y)}`).join(' ')} />}
+      {dots.map((d, i) => (
+        <circle key={i} className="ch-dot" cx={d.x} cy={d.y} r={5} />
+      ))}
+      {ends.map((d, i) => (
+        <text key={i} className="ch-val" x={d.x} y={d.y < 32 ? d.y + 22 : d.y - 11} textAnchor="middle">
+          {d.score}
+        </text>
+      ))}
+      {n === 1 ? (
+        <text x={(CHART.left + CHART.right) / 2} y={CHART.dates} textAnchor="middle">
+          {chart.to}
+        </text>
+      ) : (
+        <>
+          <text x={CHART.left - 6} y={CHART.dates}>
+            {chart.from}
+          </text>
+          <text x={CHART.width - CHART.edge} y={CHART.dates} textAnchor="end">
+            {chart.to}
+          </text>
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** « — уровень выше среднего (27 ноября)» under the score: the dash is read and copied with the line, not drawn. */
+function MockLevel({ rest }: { rest: string }) {
+  const dash = rest.startsWith(' — ') ? ' — ' : '';
+  return (
+    <span className="mock-level">
+      {dash !== '' && <span className="mock-sep">{dash}</span>}
+      {rest.slice(dash.length)}
+    </span>
+  );
+}
+
+/**
+ * Section 1 «Как на тесте» (§7.11; mockup frame 8, `.mock`): «Последний раз: {балл} из 50 — уровень {слово} ({дата})»
+ * with the score drawn large, the goal, and the chart of the scores beside them; before the first test, the line of when
+ * it comes.
+ */
+function MockPart({ section }: { section: MockSection }) {
+  const { lastLine, score } = section;
+  const at = lastLine === null || score === null ? -1 : lastLine.indexOf(score);
+  return (
+    <section className="sec" aria-labelledby="results-mock">
+      <h2 id="results-mock">{EXERCISES.mock.title}</h2>
+      <div className="card mock">
+        <div className="mock-text">
+          {lastLine !== null && score !== null && at >= 0 && (
+            <p className="mock-last">
+              <span className="mock-when">{lastLine.slice(0, at)}</span>
+              <span className="mock-score">{score}</span>
+              <MockLevel rest={lastLine.slice(at + score.length)} />
+            </p>
+          )}
+          {section.emptyLine !== null && <p className="mock-empty">{section.emptyLine}</p>}
+          <p className="mock-goal">{section.goalLine}</p>
+        </div>
+        {section.chart !== null && <MockChart chart={section.chart} />}
+      </div>
+    </section>
+  );
+}
+
 /** The heading of the checks inside the old «Прогресс» (Progress.tsx, the section «Контрольные диагностики»). */
 const CHECKS_HEADING = '#diagnostics-title';
 
 /**
- * «Результаты» (spec §7.11; mockup frame 8): «Счёт и логика», «Реакция и внимание», «Память», «Проверки» and
- * «Подробнее» — section 1 comes with task I5b. «Подробнее» is folded; inside it the old «Прогресс», unchanged and
+ * «Результаты» (spec §7.11; mockup frame 8): «Как на тесте», «Счёт и логика», «Реакция и внимание», «Память»,
+ * «Проверки» and «Подробнее». «Подробнее» is folded; inside it the old «Прогресс», unchanged and
  * loaded when it is opened (ruling U-R38). A check opens it scrolled to its checks, once they are drawn: the checks
  * live there (the focus stays on «Подробнее», so Tab goes on from it). Esc does nothing on a section (§8.1).
  */
@@ -169,6 +261,7 @@ export default function Results({ onOpen, focus }: ResultsProps) {
   const row = (r: ResultsRow) => <Row key={r.exercise} row={r} focused={r.exercise === focus} onOpen={() => { onOpen(r.exercise); }} />;
   return (
     <div className="results-page" {...dataScreen('results')}>
+      <MockPart section={model.mock} />
       <section className="sec rows-sets" aria-labelledby="results-logic">
         <h2 id="results-logic">{RESULTS_TEXT.logic}</h2>
         <SetHead />

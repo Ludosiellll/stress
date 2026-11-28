@@ -136,6 +136,16 @@ describe('Mistakes (spec §8.8, §3.9; mockup frame 5б)', () => {
     expect(onBack).toHaveBeenCalledTimes(2);
   });
 
+  it('after «Как на тесте»: Enter goes home (the main button), Esc back to the result (§8.8)', async () => {
+    const onEscape = vi.fn();
+    const { onBack } = draw({ backLabel: 'На главную', onEscape });
+    await nextTask();
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+    expect([onEscape.mock.calls.length, (onBack as ReturnType<typeof vi.fn>).mock.calls.length]).toEqual([1, 0]);
+    fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+    expect([onEscape.mock.calls.length, (onBack as ReturnType<typeof vi.fn>).mock.calls.length]).toEqual([1, 1]);
+  });
+
   it('the link takes Tab and Enter: Enter on it flags the task and does not close the screen (U-R41)', async () => {
     const items = views();
     const { onFlag, onBack } = draw({ items });

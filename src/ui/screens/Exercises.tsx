@@ -4,6 +4,7 @@ import { useApp } from '../AppContext';
 import { logEvent } from '../errorLog';
 import { loadExercisesModel, type ExercisesModel } from '../exercisesModel';
 import { localDate } from '../format';
+import { MOCK_LABELS } from '../../session/wording/mock';
 import { dataScreen } from '../screenIds';
 
 export interface ExercisesProps {
@@ -16,7 +17,8 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 /**
  * «Упражнения» (spec §8.10; mockup frame 9а): one line on top, then the groups — «Счёт и логика», «Реакция и внимание»,
  * «Память» —, each a grid of cards in two columns. A card is a button (`data-exercise`): a click or Enter on it starts the
- * exercise on its own (a set of «Счёт и логика», 5 minutes of the others). A group without a card is not shown, nor is
+ * exercise on its own (a set of «Счёт и логика», 5 minutes of the others); the card «Как на тесте» after the nine of
+ * «Счёт и логика» starts the test and says so («Пройти сейчас», §8.10). A group without a card is not shown, nor is
  * the link to the lessons (task I4b, ruling U-R38). Nothing takes the focus: Tab goes from the top bar into the cards.
  */
 export default function Exercises({ onStart }: ExercisesProps) {
@@ -70,6 +72,7 @@ export default function Exercises({ onStart }: ExercisesProps) {
                       <span>{c.last}</span>
                     </span>
                     <span className="ex-about">{c.about}</span>
+                    {c.id === 'mock' && <span className="ex-go">{MOCK_LABELS.playNow}</span>}
                   </button>
                 </li>
               ))}

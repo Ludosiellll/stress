@@ -2,7 +2,10 @@ import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Segment } from '../engine/planner';
 import type { BlockRow, SessionRow } from '../data/rows';
 import { defaultExerciseState, type ExerciseState } from '../engine/deriveLogic';
+import { hashString } from '../engine/rng';
+import { MOCK_SLOTS, type MockGroup } from '../engine/mockPlan';
 import { SET_SIZE, type BlockFlag, type LayoutId, type LogicExerciseId, type ModuleId, type PatternId, type ReactionModuleId } from '../engine/types';
+import { buildMock } from '../modules/mock/compose';
 import { TRAINING_FAMILIES } from '../modules/numseries/families';
 import { generateItem } from '../modules/numseries/generate';
 import { seriesTask } from '../modules/numseries/tasks';
@@ -16,7 +19,9 @@ import { FULL_BANKS } from '../modules/verbal/source';
 import { cardDone, warmupToday } from '../session/cardDone';
 import { planBlock, type BlockPlan, type PlanContext } from '../session/blocks';
 import { instructionView, type InstructionOptions } from '../session/instructionView';
+import { mockResult } from '../session/mockResult';
 import { buildResultHistory, exerciseOutcome, type ExerciseOutcome, type WarmupToday } from '../session/resultModel';
+import { mockResultView, type MockResultView } from '../session/wording/mock';
 import { cardDoneView } from '../session/wording/cardDone';
 import type { SetItem, SetItemResult, StepOf, TaskAnswer } from '../session/steps';
 import { flagKey, scoreSet, setSummary } from '../session/taskSet';
@@ -24,10 +29,12 @@ import { MISTAKES_BACK, mistakeView, resultCard, type MistakeView } from '../ses
 import CardDone from '../ui/views/CardDone';
 import Instruction from '../ui/views/Instruction';
 import Mistakes from '../ui/views/Mistakes';
+import MockResult from '../ui/views/MockResult';
+import MockView from '../ui/views/MockView';
 import ResultCard from '../ui/views/ResultCard';
 import TaskSetView from '../ui/views/TaskSetView';
 import type { TaskProbeId } from './e2eHooks';
-import { wrongGiven } from './sessionPlayers';
+import { mockAnswers, wrongGiven, type MockKind } from './sessionPlayers';
 
 /**
  * The screen gallery for the e2e screenshots (`?e2e=1&probe=gallery:{name}`): one session screen drawn from a prepared
@@ -439,6 +446,61 @@ function MistakesDemo({ title, items, flagged = [] }: { title: string; items: re
   );
 }
 
+// ---------- «Как на тесте» (task I5b): the first test of the active banks, through the real mockResult ----------
+
+/** The fifty tasks of the first test (buildMock of its seed over the active banks: the small ones in e2e mode). */
+const mockTasks = (): TaskItem[] => buildMock(hashString('mock:1'), { lastShown: () => new Map(), flagged: [] });
+
+/** What the player did with the tasks of each group, in their order in the test; a task not named is right. */
+type MockPlay = Partial<Record<MockGroup, readonly MockKind[]>>;
+
+/** The kind of answer of each place: the k-th task of its group gets the k-th kind of the group's list. */
+function mockKinds(play: MockPlay): (i: number) => MockKind {
+  return (i) => {
+    const group = MOCK_SLOTS[i]?.group ?? 'problems';
+    const k = MOCK_SLOTS.slice(0, i).filter((s) => s.group === group).length;
+    return play[group]?.[k] ?? 'right';
+  };
+}
+
+/** The result of the first test played by `play` in `usedMs`, against `previous` (§5.5), as the controller builds it. */
+function mockView(play: MockPlay, usedMs: number, previous: { score: number; at: string } | null): MockResultView {
+  const items = mockTasks();
+  const answers = mockAnswers(items, mockKinds(play), () => 15_000);
+  return mockResultView(mockResult({ items, answers, usedMs, limitMs: 900_000, previous, at: TODAY.toISOString() }));
+}
+
+const r = 'right';
+const w = 'wrong';
+const n = 'none';
+/**
+ * As in frame 6: 27 of 50 a week after 24 — words and series go well, sums and conclusions less, most of the tasks left
+ * without an answer are sums; 13 wrong, 10 without an answer, 20 seconds left (§5.5 gives two tips then).
+ */
+const MOCK_USUAL: MockPlay = {
+  words: [r, r, r, r, r, r, w],
+  series: [r, r, w],
+  proverbs: [r, r, r, r, w, n],
+  knowledge: [r, r, n],
+  details: [r, w, r, w],
+  inference: [w, r, w, w, n],
+  problems: [r, w, n, w, r, w, n, w, n, w, n, n, n, n],
+};
+/** A first test below the goal: 19 of 50, nothing much better or weaker than the rest. */
+const MOCK_FIRST: MockPlay = {
+  words: [r, w, r, w, w, w, r, w, r, r, w, w, n],
+  series: [r, w, n, r, w],
+  proverbs: [r, w, r, n, w, r],
+  knowledge: [r, w, r],
+  details: [w, r, w, r],
+  inference: [r, w, n, w, r],
+  problems: [w, r, n, w, r, n, w, w, n, w, n, r, w, n],
+};
+
+function mockResultPage(view: MockResultView): ReactNode {
+  return <MockResult view={view} onMistakes={nothing} onHome={nothing} />;
+}
+
 export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
   'result-device-better': device(() => result(BETTER)),
   'result-device-worse-flag': device(() => result(WORSE)),
@@ -488,6 +550,12 @@ export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
   'mistakes-dark': { world: 'paper', theme: 'dark', render: () => <MistakesDemo title={EXERCISES.percent.title} items={PERCENT_MISTAKES} /> },
   'mistakes-flagged': paper(() => <MistakesDemo title={EXERCISES.words.title} items={WORDS_MISTAKES} flagged={[0]} />),
   'mistakes-column': paper(() => <MistakesDemo title={EXERCISES.written.title} items={COLUMN_MISTAKES} />),
+  // «Как на тесте» (mockup frame 6): a result after an earlier test, the first one, one whose «Подробнее» the e2e opens;
+  // and the test of fifty tasks itself, which the e2e plays into (the strip, a skipped task, the question of «Закончить»).
+  'mock-result': paper(() => mockResultPage(mockView(MOCK_USUAL, 880_000, { score: 24, at: new Date(TODAY.getTime() - 7 * DAY_MS).toISOString() }))),
+  'mock-result-first': paper(() => mockResultPage(mockView(MOCK_FIRST, 900_000, null))),
+  'mock-result-details': paper(() => mockResultPage(mockView(MOCK_USUAL, 880_000, { score: 24, at: new Date(TODAY.getTime() - 7 * DAY_MS).toISOString() }))),
+  'mock-test': paper(() => <MockView step={{ kind: 'mock_block', items: mockTasks(), limitMs: 900_000 }} exposeAnswer busy={false} onSubmit={nothing} onAbort={nothing} />),
   'card-done-device': device(() => (
     <CardDone
       view={cardDoneView(

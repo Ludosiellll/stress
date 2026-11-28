@@ -52,6 +52,14 @@ async function logicDone(repo: MemoryRepository): Promise<void> {
   await storedSet(repo, 'l1', 'l', daysFromNow(0, 8), 'mental', 18, 20);
 }
 
+/** Card 1 finished with sets on each of these days ago: from two of them «Как на тесте» is due (§5.7). */
+async function setsDays(repo: MemoryRepository, days: readonly number[]): Promise<void> {
+  for (const n of days) {
+    await repo.createSession(session(`s${String(n)}`, daysFromNow(-n, 8).toISOString(), { kind: 'logic', endedAt: daysFromNow(-n, 9).toISOString() }));
+    await storedSet(repo, `s${String(n)}-1`, `s${String(n)}`, daysFromNow(-n, 8), 'mental', 18, 20);
+  }
+}
+
 type StartFn = (plan: SessionPlan, otherCard: PartId | null) => void;
 
 async function renderHome(repo = new MemoryRepository()) {
@@ -196,6 +204,46 @@ describe('Home: the day (spec §8.2; mockup frames 1а, 1б)', () => {
     expect(screen.queryByRole('button', { name: /Не сегодня/ })).toBeNull();
     fireEvent.click(within(screen.getByRole('region', { name: 'Реакция и внимание' })).getByRole('button', { name: 'Начать' }));
     expect(onStart.mock.calls[0]?.[0]).toMatchObject({ kind: 'training' });
+  });
+
+  it('the day of «Как на тесте» (frame 1в): card 1 «Как на тесте», «около 20 минут», its two lines, «Начать» (Enter) starts the test', async () => {
+    const repo = await usualDay();
+    await setsDays(repo, [2, 1]);
+    const { onStart } = await renderHome(repo);
+    const test = screen.getByRole('region', { name: 'Как на тесте' });
+    expect(card('logic')?.dataset.state).toBe('todo');
+    expect(within(test).getByText('около 20 минут')).toBeTruthy();
+    expect(within(test).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['50 заданий за 15 минут, как на настоящем тесте.', 'Потом — разбор ошибок.']);
+    expect(within(test).getByRole('button', { name: 'Начать (Enter)' }).dataset.action).toBe('primary');
+    expect(card('logic')?.querySelector('[data-postpone]')?.textContent).toBe('Не сегодня — обычная тренировка');
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(onStart.mock.calls[0]?.[0]).toMatchObject({ kind: 'mock' });
+    expect(onStart.mock.calls[0]?.[1]).toBe('reaction');
+  });
+
+  it('«Не сегодня — обычная тренировка» under the test writes today to mockPostponedOn and reads the day again: the sets', async () => {
+    const repo = await usualDay();
+    await setsDays(repo, [2, 1]);
+    const { onStart } = await renderHome(repo);
+    fireEvent.click(within(card('logic') as HTMLElement).getByRole('button', { name: 'Не сегодня — обычная тренировка' }));
+    await settleUntil(() => screen.queryByRole('region', { name: 'Счёт и логика' }) !== null, 'the sets');
+    const settings = await repo.getSettings();
+    expect([settings.mockPostponedOn, settings.checkPostponedOn]).toEqual([localDate(), null]);
+    expect(card('logic')?.querySelector('[data-postpone]')).toBeNull();
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(onStart.mock.calls[0]?.[0]).toMatchObject({ kind: 'logic' });
+  });
+
+  it('a test done today: the line of its score and level with the tick', async () => {
+    const repo = await usualDay();
+    await setsDays(repo, [2, 1]);
+    const at = daysFromNow(0, 8).toISOString();
+    await repo.createSession(session('m', at, { kind: 'mock', phase: 'none', endedAt: daysFromNow(0, 9).toISOString() }));
+    await repo.addBlock(block('m1', 'm', at, { module: 'mock', summaryJson: JSON.stringify({ score: 27, total: 50 }) }), [], []);
+    await renderHome(repo);
+    expect(card('logic')?.dataset.state).toBe('done');
+    expect(card('logic')?.querySelector('.done')?.textContent).toBe('Сделано · 27 из 50 · уровень выше среднего');
+    expect(card('logic')?.querySelector('.mark')).not.toBeNull();
   });
 
   it('a failed «Не сегодня» shows the error state, logged; «Повторить» reads the day again (U-R40)', async () => {

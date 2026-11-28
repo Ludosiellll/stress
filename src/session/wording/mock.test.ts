@@ -10,16 +10,32 @@ import { FIXTURE_BANKS } from '../../../tests/fixtures/banks';
 import { mockResult, type MockResultModel } from '../mockResult';
 import { findForbidden } from './glossary';
 import {
+  ABORT_QUESTION,
+  EMPTY_ANSWER_HINT,
   FIGURES_NOTE,
   GOAL_LABEL,
   GROUP_NAMES,
   LEVEL_SCALE,
   LEVEL_WORDS,
+  MINUTE_LEFT_LINE,
+  MOCK_CARD_NOTES,
+  MOCK_FIRST_LINE,
+  MOCK_GOAL_LINE,
+  MOCK_INTRO,
+  MOCK_LABELS,
+  MOCK_SCREEN_STRINGS,
   MOCK_TIPS,
   NOT_SAVED_LINE,
+  allAnsweredLine,
+  finishQuestion,
   levelScaleName,
-  mockHeader,
+  mockCellName,
+  mockChartLabel,
+  mockIntroLines,
+  mockLastLine,
   mockResultView,
+  mockTaskHeader,
+  mockTimeLeft,
   scoreLine,
   type MockResultView,
 } from './mock';
@@ -83,8 +99,6 @@ describe('mockResultView: the head of the result (spec §5.5)', () => {
     expect(view(firsts(14)).levelText).toBe('Ниже среднего');
     expect(view(firsts(24)).levelText).toBe('Средний');
     expect(view(firsts(30)).levelText).toBe('Высокий');
-    expect(mockHeader(50)).toBe('Как на тесте · 50 заданий');
-    expect(mockHeader(12)).toBe('Как на тесте · 12 заданий');
   });
 
   it('the number: «27 из 50 · в прошлый раз 24»; on the first test «27 из 50»', () => {
@@ -306,8 +320,97 @@ describe('mockResultView: one list of tasks, one score (Review Focus 2, spec §7
   });
 
   it('every fixed string passes the word lint of «Как на тесте»', () => {
-    for (const s of [...Object.values(MOCK_TIPS), ...Object.values(GROUP_NAMES), ...Object.values(LEVEL_WORDS), ...LEVEL_SCALE, GOAL_LABEL, FIGURES_NOTE, mockHeader(50)]) {
+    for (const s of [
+      ...Object.values(MOCK_TIPS),
+      ...Object.values(GROUP_NAMES),
+      ...Object.values(LEVEL_WORDS),
+      ...LEVEL_SCALE,
+      GOAL_LABEL,
+      FIGURES_NOTE,
+      ...MOCK_SCREEN_STRINGS,
+      ...mockIntroLines(50, 900_000),
+      mockTaskHeader(7, 50),
+      mockTimeLeft(761_000),
+      finishQuestion(9),
+      allAnsweredLine(252_000),
+      ...MOCK_CARD_NOTES,
+      MOCK_GOAL_LINE,
+      MOCK_FIRST_LINE,
+      mockLastLine({ score: 27, total: 50, at: AT }, new Date(AT)),
+      mockChartLabel([19, 22, 27]),
+      ...(['blank', 'skipped', 'answered'] as const).map((s) => mockCellName(7, s)),
+    ]) {
       expect(findForbidden(s, { mock: true }), s).toEqual([]);
     }
+  });
+});
+
+describe('the test screen (spec §5.3)', () => {
+  it('«Как на тесте · задание {i} из {n}» and «Осталось {мм:сс}», whole seconds rounded up', () => {
+    expect(mockTaskHeader(7, 50)).toBe('Как на тесте · задание 7 из 50');
+    expect(mockTaskHeader(1, 12)).toBe('Как на тесте · задание 1 из 12');
+    expect(mockTimeLeft(900_000)).toBe('Осталось 15:00');
+    expect(mockTimeLeft(899_001)).toBe('Осталось 15:00');
+    expect(mockTimeLeft(899_000)).toBe('Осталось 14:59');
+    expect(mockTimeLeft(61_000)).toBe('Осталось 01:01');
+    expect(mockTimeLeft(400)).toBe('Осталось 00:01');
+    expect(mockTimeLeft(0)).toBe('Осталось 00:00');
+    expect(mockTimeLeft(-5)).toBe('Осталось 00:00');
+  });
+
+  it('the hint on an empty answer, the minute left, the keys, the questions of Esc and «Закончить»', () => {
+    expect(EMPTY_ANSWER_HINT).toBe('Введи ответ или нажми Пробел, чтобы пропустить.');
+    expect(MINUTE_LEFT_LINE).toBe('Осталась минута');
+    expect(ABORT_QUESTION).toBe('Прервать? Результат не сохранится. Время идёт.');
+    expect(MOCK_LABELS).toMatchObject({ stay: 'Продолжить', abort: 'Прервать', finish: 'Закончить', back: 'Вернуться', backToAnswers: 'Вернуться к ответам' });
+    expect(finishQuestion(1)).toBe('Закончить? Без ответа осталось 1 задание.');
+    expect(finishQuestion(3)).toBe('Закончить? Без ответа осталось 3 задания.');
+    expect(finishQuestion(9)).toBe('Закончить? Без ответа осталось 9 заданий.');
+    expect(finishQuestion(21)).toBe('Закончить? Без ответа осталось 21 задание.');
+    expect(allAnsweredLine(252_000)).toBe('На все задания есть ответ. Осталось 04:12.');
+  });
+
+  it('a cell of the strip is named by its number and what it holds (the shape draws it, never the colour alone)', () => {
+    expect(mockCellName(7, 'blank')).toBe('Задание 7: не открывалось');
+    expect(mockCellName(7, 'skipped')).toBe('Задание 7: пропущено, вернуться');
+    expect(mockCellName(7, 'answered')).toBe('Задание 7: есть ответ');
+  });
+
+  it('the start screen: the four lines of §8.9 with the numbers of the test played', () => {
+    expect(MOCK_INTRO).toEqual({ title: 'Как на тесте', start: 'Начать', back: 'Назад' });
+    expect(mockIntroLines(50, 900_000)).toEqual([
+      '50 заданий · 15 минут · без подсказок по ходу.',
+      'Приготовь бумагу и ручку. Калькулятор не нужен.',
+      'Отвечай в любом порядке: Пробел пропускает задание, к нему можно вернуться.',
+      'Баллы дают только за верные ответы, за ошибки не снимают.',
+    ]);
+    // The e2e scale: twelve tasks in a minute.
+    expect(mockIntroLines(12, 60_000)[0]).toBe('12 заданий · 1 минута · без подсказок по ходу.');
+  });
+
+  it('the result: its buttons, the heading of the tips, «Подробнее»', () => {
+    expect(MOCK_LABELS).toMatchObject({ mistakes: 'Разобрать ошибки', home: 'На главную', tips: 'Советы на следующий раз', details: 'Подробнее', detailsHint: 'по видам заданий, время, прошлый раз' });
+  });
+});
+
+describe('«Как на тесте» on «Сегодня», «Упражнения» and «Результаты» (spec §8.2, §8.10, §7.11)', () => {
+  it('the lines of the card of the day and the button of «Упражнения»', () => {
+    expect(MOCK_CARD_NOTES).toEqual(['50 заданий за 15 минут, как на настоящем тесте.', 'Потом — разбор ошибок.']);
+    expect(MOCK_LABELS.playNow).toBe('Пройти сейчас');
+  });
+
+  it('section 1: «Последний раз: {балл} из 50 — уровень {слово} ({дата})», the goal, the line without a test', () => {
+    const today = new Date(2026, 10, 30, 15, 0);
+    expect(mockLastLine({ score: 27, total: 50, at: AT }, today)).toBe('Последний раз: 27 из 50 — уровень выше среднего (27 ноября)');
+    expect(mockLastLine({ score: 13, total: 50, at: new Date(2026, 10, 30, 9, 0).toISOString() }, today)).toBe('Последний раз: 13 из 50 — уровень низкий (сегодня)');
+    // The level of the e2e scale is that of round(score · 50 / total).
+    expect(mockLastLine({ score: 6, total: 12, at: AT }, today)).toBe('Последний раз: 6 из 12 — уровень выше среднего (27 ноября)');
+    expect(MOCK_GOAL_LINE).toBe('Цель — 25 и больше');
+    expect(MOCK_FIRST_LINE).toBe('Первый тест — на третий день тренировок.');
+  });
+
+  it('the name of the chart: the scores in order and the goal', () => {
+    expect(mockChartLabel([27])).toBe('Баллы 1 теста: 27. Цель — 25 и больше.');
+    expect(mockChartLabel([19, 22, 21, 24, 27])).toBe('Баллы 5 тестов: 19, 22, 21, 24, 27. Цель — 25 и больше.');
   });
 });

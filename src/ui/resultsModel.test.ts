@@ -87,7 +87,7 @@ describe('«Реакция и внимание» and «Память» (spec §7.
     expect(m.reaction.map((r) => r.title)).toEqual(REACTION_ROWS.map((e) => EXERCISES[e].title));
     for (const r of [...m.reaction, m.memory.row]) expect(r).toMatchObject({ now: 'ещё не тренировал', then: null, word: null });
     expect(m.memory.row.title).toBe('Память');
-    expect(m).toMatchObject({ mock: null, checks: [] });
+    expect(m).toMatchObject({ checks: [] });
     expect(m.memory.spanLine).toBeNull();
   });
 
@@ -519,5 +519,61 @@ describe('the page of an exercise of «Счёт и логика» (spec §7.11)'
     expect(p.ratingChart?.points).toHaveLength(2);
     expect(p.plan).toMatchObject({ kind: 'free', segments: [{ module: 'percent', purpose: 'logic', budgetMs: 0, items: 10 }] });
     expect((await loadResultsModel(repo, NOW)).logic.find((r) => r.exercise === 'percent')?.usual).toBe('8 из 10');
+  });
+});
+
+describe('«Как на тесте» (spec §7.11, section 1; mockup frame 8)', () => {
+  /** A stored test `days` before NOW: its session and its block with `score` of `total`. */
+  function test(id: string, days: number, score: number, total = 50): { session: SessionRow; block: BlockRow } {
+    return {
+      session: session(id, ago(days), { kind: 'mock', phase: 'none', endedAt: ago(days, 20) }),
+      block: block(`${id}-b`, id, ago(days, 1), { module: 'mock', lBefore: 0, lAfter: 0, score: score / total, summaryJson: JSON.stringify({ score, total }) }),
+    };
+  }
+  const sectionOf = (tests: ReadonlyArray<{ session: SessionRow; block: BlockRow }>) =>
+    resultsModel(
+      tests.map((t) => t.block),
+      tests.map((t) => t.session),
+      [],
+      NOW,
+      [],
+    ).mock;
+
+  it('no test yet: «Первый тест — на третий день тренировок.», the goal, no line of the last one, no chart', () => {
+    expect(sectionOf([])).toEqual({ lastLine: null, score: null, goalLine: 'Цель — 25 и больше', emptyLine: 'Первый тест — на третий день тренировок.', chart: null });
+  });
+
+  it('«Последний раз: {балл} из 50 — уровень {слово} ({дата})», the goal, the chart of the scores in order (axis 0–50, goal 25)', () => {
+    const m = sectionOf([test('m3', 0, 27), test('m1', 29, 19), test('m2', 15, 22)]);
+    expect(m.lastLine).toBe('Последний раз: 27 из 50 — уровень выше среднего (сегодня)');
+    expect(m.score).toBe('27 из 50');
+    expect(m.goalLine).toBe('Цель — 25 и больше');
+    expect(m.emptyLine).toBeNull();
+    expect(m.chart).toEqual({
+      points: [
+        { score: 19, of50: 19 },
+        { score: 22, of50: 22 },
+        { score: 27, of50: 27 },
+      ],
+      from: '30 октября',
+      to: '28 ноября',
+      label: 'Баллы 3 тестов: 19, 22, 27. Цель — 25 и больше.',
+    });
+    expect(sectionOf([test('m1', 3, 13)]).lastLine).toBe('Последний раз: 13 из 50 — уровень низкий (25 ноября)');
+  });
+
+  it('a test of the e2e scale is drawn on the scale of 50; a row that does not read and a test that was not stored are not there', () => {
+    const lost = { session: session('lost', ago(1), { kind: 'mock', phase: 'none', endedAt: ago(1, 20) }), block: null };
+    const bad = test('bad', 2, 0);
+    const m = resultsModel([test('e', 4, 6, 12).block, { ...bad.block, summaryJson: 'not json' }], [test('e', 4, 6, 12).session, bad.session, lost.session], [], NOW, []).mock;
+    expect(m.lastLine).toBe('Последний раз: 6 из 12 — уровень выше среднего (24 ноября)');
+    expect(m.chart?.points).toEqual([{ score: 6, of50: 25 }]);
+  });
+
+  it('section 1 leaves the rows of «Счёт и логика» as they were: a test moves no set (§5.6)', () => {
+    const t = test('m1', 1, 30);
+    const without = resultsModel([], [], [], NOW, []);
+    const withTest = resultsModel([t.block], [t.session], [], NOW, []);
+    expect(withTest.logic).toEqual(without.logic);
   });
 });

@@ -23,7 +23,8 @@ import { Rand } from './models/learner';
  * - «Проверка» on the 1st day and then every 14;
  * - the plan read again after part of the sets is the rest of the first one.
  * Then card 1 every 3rd and every 7th day (ruling U-R47), the sparse rhythms of a learner who trains twice a week or
- * once: each exercise comes round within a bound in sessions that follows from the priority (see there).
+ * once: each exercise comes round within a bound in sessions that follows from the priority (see there); and once a
+ * week with «Как на тесте» (ruling U-R50): two days of sets for each test, the sets never crowded out.
  */
 
 const DAYS = 60;
@@ -99,8 +100,8 @@ interface Rhythm {
 /**
  * Plays both cards on day 1 and then every `every` days (default: 60 days in a row). Card 1: when it plans sets, the
  * first `k` of them and `p` tasks of the next are stored, the day is read again (its plan must be the rest), then the
- * rest is stored and the session finishes; the test is taken on its day (`mock: false` — no input for it, as Home until
- * task I5b). Card 2: a check on the day it is due, else a training (no state of the card changes: only its schedule is
+ * rest is stored and the session finishes; the test is taken on its day (`mock: false` — no input for it; `logicDays`
+ * counts the days of sets since the last test, as Home reads it, ruling U-R50). Card 2: a check on the day it is due, else a training (no state of the card changes: only its schedule is
  * checked here). An exercise without a set has the rating R0, as the cache gives it.
  */
 function simulate(model: Model, seed: number, rhythm: Rhythm): DaySeen[] {
@@ -141,6 +142,8 @@ function simulate(model: Model, seed: number, rhythm: Rhythm): DaySeen[] {
     if (plan.logic.mode === 'mock') {
       mock.lastMockAt = timeOf(day, 9);
       mock.startedMocks += 1;
+      // The days of card 1 done with sets count from the last test on (ruling U-R50).
+      mock.logicDays = 0;
     } else {
       // Part of the sets, then the day read again: the rest of the first plan, never another plan (§6.6, decision 36).
       const segments = plan.logic.plan.segments;
@@ -264,5 +267,23 @@ describe('the plan of the day over 60 days (spec §6.7)', () => {
         }
       });
     }
+  }
+
+  /**
+   * Once a week with «Как на тесте» (ruling U-R50): the test waits for two days of sets since the last one, so of three
+   * weekly sessions two are sets and one the test — never the test week after week (seven days pass between any two
+   * weekly sessions). The sets keep the bounds of the sparse rhythms: the days of the test are not sessions of sets.
+   */
+  for (const model of MODELS) {
+    it(`${model.name}, once a week with «Как на тесте»: two weeks of sets, then the test; every exercise in time`, () => {
+      for (const seed of SEEDS) {
+        const seen = simulate(model, seed, { testDay: null, every: 7, sessions: 30 });
+        const kinds = seen.map((d) => d.plan.logic.mode);
+        expect(kinds, `seed ${String(seed)}`).toEqual(Array.from({ length: 30 }, (_, t) => (t % 3 === 2 ? 'mock' : 'sets')));
+        for (const d of seen.filter((x) => x.plan.logic.mode === 'sets')) expect(d.sets).toHaveLength(4);
+        const over = [...NUMERIC_EXERCISES.flatMap((e) => gapsOver(seen, e, 2, 2)), ...VERBAL_EXERCISES.flatMap((e) => gapsOver(seen, e, 4, 4))];
+        expect(over, `seed ${String(seed)}`).toEqual([]);
+      }
+    });
   }
 });

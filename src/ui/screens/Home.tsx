@@ -93,13 +93,15 @@ export default function Home({ onStart, onSettings }: HomeProps) {
     const other = cards.find((c) => c.part !== card.part && c.state !== 'done');
     onStart(card.plan, other?.part ?? null);
   };
-  const postpone = (): void => {
-    repo.saveSettings({ checkPostponedOn: today }).then(
+  /** «Не сегодня»: the test puts off «Как на тесте» (mockPostponedOn), the check «Проверка» (checkPostponedOn). */
+  const postpone = (card: DayCardModel): void => {
+    const test = card.mode === 'mock';
+    repo.saveSettings(test ? { mockPostponedOn: today } : { checkPostponedOn: today }).then(
       () => {
         setAttempt((n) => n + 1);
       },
       (e: unknown) => {
-        void logEvent(repo, 'error', `Главная: не удалось отложить проверку: ${errorText(e)}`);
+        void logEvent(repo, 'error', `Главная: не удалось отложить ${test ? 'тест' : 'проверку'}: ${errorText(e)}`);
         setShown(null);
         setError(errorText(e));
       },
@@ -148,7 +150,7 @@ export default function Home({ onStart, onSettings }: HomeProps) {
           card={card}
           primary={card.part === model.next}
           onStart={() => { start(card); }}
-          {...(card.postponeLabel === null ? {} : { onPostpone: postpone })}
+          {...(card.postponeLabel === null ? {} : { onPostpone: () => { postpone(card); } })}
         />
       ))}
       {lines.length > 0 && (

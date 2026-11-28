@@ -1,12 +1,13 @@
 import { Component, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode, type RefObject } from 'react';
 import type { Repository } from '../../data/repository';
 import type { PartId } from '../../engine/dayPlan';
+import { mockLimitMs, mockSlotNumbers } from '../../engine/mockPlan';
 import { playsOnPaper, type SessionPlan } from '../../engine/planner';
 import type { Platform } from '../../platform';
 import { isBlockStep, SessionController, type SessionStartOptions } from '../../session/controller';
 import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type DiscardOutcome, type SeriesAnswer, type Step, type TaskAnswer } from '../../session/steps';
 import { flagKey } from '../../session/taskSet';
-import { mockHeader, NOT_SAVED_LINE, scoreLine } from '../../session/wording/mock';
+import { MOCK_LABELS } from '../../session/wording/mock';
 import { MISTAKES_BACK, type MistakeView } from '../../session/wording/result';
 import { setPauseLine } from '../../session/wording/service';
 import { e2eHooks } from '../../testing/e2eHooks';
@@ -19,13 +20,15 @@ import CardDone from '../views/CardDone';
 import Done from '../views/Done';
 import Instruction from '../views/Instruction';
 import Mistakes from '../views/Mistakes';
+import MockIntro from '../views/MockIntro';
+import MockResult from '../views/MockResult';
+import MockView from '../views/MockView';
 import MemoryView from '../views/MemoryView';
 import NumSeriesView from '../views/NumSeriesView';
 import { FatiguePrompt, HistoryError, Lesson, Notice, PauseMenu, SaveError } from '../views/Prompts';
 import ReactionView from '../views/ReactionView';
 import Rest from '../views/Rest';
 import ResultCard from '../views/ResultCard';
-import StepPending from '../views/StepPending';
 import TableView from '../views/TableView';
 import TaskSetView from '../views/TaskSetView';
 import Warnings from '../views/Warnings';
@@ -40,6 +43,8 @@ export type SessionDriver = Pick<
   | 'submitNumSeries'
   | 'submitMemory'
   | 'submitTaskSet'
+  | 'submitMock'
+  | 'continueAfterMockResult'
   | 'discardBlock'
   | 'continueAfterResult'
   | 'continueAfterRest'
@@ -214,14 +219,17 @@ function SessionFlow({
   }, [stepKind, fullscreen]);
 
   // A free session has no end screen: once it is done (after «Готово» on its last result, §7.9) it leaves for the
-  // section it was started from (fullscreen is off from the effect above). Once only, whatever re-renders.
+  // section it was started from (fullscreen is off from the effect above). «Как на тесте» ends on «На главную» (§8.8):
+  // «Сегодня», wherever it was started. Once only, whatever re-renders.
   const leaves = step?.kind === 'done' && step.view.kind === 'none';
   const left = useRef(false);
+  const homeAfter = useRef(false);
   useEffect(() => {
     if (!leaves || left.current) return;
     left.current = true;
-    onExit();
-  }, [leaves, onExit]);
+    if (homeAfter.current) onHome();
+    else onExit();
+  }, [leaves, onExit, onHome]);
 
   // After every render: if focus is not on something inside the session screen, put it on the heading.
   useEffect(() => {
@@ -359,11 +367,14 @@ function SessionFlow({
 
   // A running reaction block handles Escape itself, unless its diagnostic restart is used up (the hint is shown from
   // here); a save error must be resolved first, and a history read error offers its own way home.
-  // The mistakes screen takes Escape itself: back to its result (§8.13).
-  const mistakesShown = step !== null && step.kind === 'result' && mistakesOf === step;
+  // The mistakes screen takes Escape itself: back to its result (§8.13). The test asks «Прервать?» itself (§5.3), and its
+  // result has nothing to pause: the test is over, and leaving before «На главную» would leave the session unfinished.
+  const mistakesShown = step !== null && (step.kind === 'result' || step.kind === 'mock_result') && mistakesOf === step;
   const escapeListens =
     step !== null &&
     !mistakesShown &&
+    step.kind !== 'mock_block' &&
+    step.kind !== 'mock_result' &&
     pause === null &&
     !busy &&
     (notice !== null ||
@@ -399,6 +410,19 @@ function SessionFlow({
 
   switch (phase.kind) {
     case 'check':
+      // «Как на тесте» starts from its own screen (§8.9), with the numbers of the test that will be played.
+      if (plan.kind === 'mock') {
+        return (
+          <MockIntro
+            tasks={mockSlotNumbers(hooks.scale).length}
+            limitMs={mockLimitMs(hooks.scale)}
+            onStart={() => {
+              begin(FALLBACK_FRAME_MS);
+            }}
+            onBack={exit}
+          />
+        );
+      }
       return playsOnPaper(plan) ? <NoCheck onReady={begin} /> : <Warnings measureFrames={measureFrames} onReady={begin} onBack={exit} />;
     case 'starting':
       return <p className="screen-center" {...dataScreen('loading')}>Загрузка…</p>;
@@ -612,17 +636,50 @@ function SessionFlow({
         />
       );
     case 'mock_block':
-      // No screen of «Как на тесте» yet (task I5b): nothing in the interface leads here before it.
-      return <StepPending screen="mock" title={mockHeader(step.items.length)} onExit={exit} />;
-    case 'mock_result':
       return (
-        <StepPending
-          screen="mock-result"
-          title={`${step.view.title} · ${scoreLine(step.view)}`}
-          lines={step.view.notSaved ? [NOT_SAVED_LINE] : []}
-          onExit={exit}
+        <MockView
+          key={stepId(step)}
+          step={step}
+          exposeAnswer={hooks.enabled}
+          busy={busy}
+          onSubmit={(answers, usedMs) => {
+            run((c) => c.submitMock(answers, usedMs));
+          }}
+          // «Прервать»: nothing of the test is stored, only its session row stays; the weekly test stays due (§5.3).
+          onAbort={exit}
         />
       );
+    case 'mock_result': {
+      // «На главную» from the result or from its mistakes: the session ends, then «Сегодня» (§8.8).
+      const home = (): void => {
+        homeAfter.current = true;
+        run((c) => c.continueAfterMockResult());
+      };
+      if (mistakesShown) {
+        return (
+          <Mistakes
+            title={step.view.title}
+            items={step.view.mistakes}
+            flagged={flagged}
+            onFlag={flagTask}
+            backLabel={MOCK_LABELS.home}
+            onBack={home}
+            onEscape={() => {
+              setMistakesOf(null);
+            }}
+          />
+        );
+      }
+      return (
+        <MockResult
+          view={step.view}
+          onMistakes={() => {
+            setMistakesOf(step);
+          }}
+          onHome={home}
+        />
+      );
+    }
     case 'lesson':
       return (
         <Lesson

@@ -1655,3 +1655,466 @@
 :where(.app-chrome) .mistakes > .btn {
   margin: 20px 0 24px;
 }
+
+/* ---------- «Как на тесте» (§5.3, §5.5, §8.9, §9.5; mockup frames 6, 8): the test, its start, its result, its section ---------- */
+
+/* The header: the task and its number on the left, «Осталась минута» and the time left on the right, one line. */
+:where(.app-chrome) .mock-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  column-gap: 24px;
+  min-height: 24px;
+  margin-bottom: 12px;
+}
+
+:where(.app-chrome) .mock-head h2 {
+  margin: 0;
+  color: var(--text-soft);
+  font: 400 16px/24px var(--font-ui);
+}
+
+:where(.app-chrome) .mock-head h2 b {
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+:where(.app-chrome) .mock-note {
+  margin: 0;
+  color: var(--text);
+  font: 500 15px/24px var(--font-ui);
+}
+
+:where(.app-chrome) .mock-time {
+  margin: 0;
+  color: var(--text);
+  font: 500 18px/24px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  word-spacing: -0.18em;
+}
+
+/* The strip: a cell of the notebook (24 px) per task, 4 px apart — 25 of them fill the 720 px column. */
+:where(.app-chrome) .strip {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+:where(.app-chrome) .strip-row {
+  display: flex;
+  gap: 4px;
+}
+
+:where(.app-chrome) .strip-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--text-soft);
+  font: 500 13px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  cursor: pointer;
+}
+
+:where(.app-chrome) .strip-cell:hover {
+  border-color: var(--text-soft);
+}
+
+/* Skipped («вернуться»): a dot under the number, the border darker. */
+:where(.app-chrome) .strip-cell[data-state='skipped'] {
+  padding-bottom: 7px;
+  border-color: var(--text-soft);
+  color: var(--text);
+}
+
+:where(.app-chrome) .strip-dot {
+  position: absolute;
+  bottom: 3px;
+  left: calc(50% - 2.5px);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+/* Answered: the cell filled in the pen, like a box ticked on an answer sheet. */
+:where(.app-chrome) .strip-cell[data-state='answered'] {
+  border-color: var(--pen);
+  background: var(--pen);
+  color: var(--surface);
+}
+
+/* The task on screen: a ring in the pen around the cell, whatever it holds. */
+:where(.app-chrome) .strip-cell[aria-current='step'] {
+  outline: 2px solid var(--pen);
+  outline-offset: 1px;
+}
+
+:where(.app-chrome) .mock .actions .mock-finish {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Three hints between the two buttons: each keeps to one line, the third goes under the first two. */
+:where(.app-chrome) .mock .keys-line {
+  flex-wrap: wrap;
+}
+
+:where(.app-chrome) .mock .keys-line span {
+  white-space: nowrap;
+}
+
+/* A question of the test (Esc, «Закончить») in the place of the task: the time goes on above it. */
+:where(.app-chrome) .mock-ask {
+  padding: 32px 47px;
+}
+
+:where(.app-chrome) .mock-ask-text {
+  margin: 0;
+  font: 400 22px/32px var(--font-ui);
+}
+
+:where(.app-chrome) .mock-ask .actions {
+  margin-top: 24px;
+}
+
+/* The start screen: the title and four lines on the session column, the buttons under them. */
+:where(.app-chrome) .mock-intro .t-title {
+  margin: 0 0 20px;
+}
+
+:where(.app-chrome) .intro-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:where(.app-chrome) .intro-lines li {
+  margin-top: 10px;
+  font: 400 20px/30px var(--font-ui);
+}
+
+:where(.app-chrome) .intro-lines li:first-child {
+  margin-top: 0;
+  font-weight: 500;
+}
+
+:where(.app-chrome) .mock-intro .actions {
+  margin-top: 36px;
+}
+
+/* The result (mockup frame 6): the scale of five parts with the bracket of the goal over the two right ones. */
+:where(.app-chrome) .levels {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 18px;
+}
+
+:where(.app-chrome) .levels .goal-pad {
+  grid-column: 1 / 4;
+}
+
+:where(.app-chrome) .levels .goal {
+  grid-column: 4 / 6;
+  margin-bottom: 6px;
+  padding-top: 4px;
+  border-top: 2px solid var(--text);
+  font: 400 15px/1.4 var(--font-ui);
+  text-align: center;
+}
+
+:where(.app-chrome) .lvl {
+  display: block;
+  color: var(--text-soft);
+  font: 400 14px/1.35 var(--font-ui);
+}
+
+:where(.app-chrome) .lvl i {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  margin-bottom: 6px;
+  border-radius: 3px;
+  background: var(--grid);
+  font-style: normal;
+}
+
+:where(.app-chrome) .lvl.is-on {
+  color: var(--text);
+  font-weight: 600;
+}
+
+:where(.app-chrome) .lvl.is-on i {
+  background: var(--pen);
+  color: var(--surface);
+  font: 500 16px/1 var(--font-mono);
+}
+
+:where(.app-chrome) .lvl-name {
+  display: block;
+}
+
+:where(.app-chrome) .lvl small {
+  display: block;
+  color: var(--text-soft);
+  font: 500 13px/1.5 var(--font-mono);
+}
+
+/* «низкий · до 13»: the dot is for reading and copying, the range stands under the word; so is the dash of section 1. */
+:where(.app-chrome) .lvl-sep,
+:where(.app-chrome) .mock-sep {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:where(.app-chrome) .page .goal-short {
+  margin-top: 10px;
+  font-size: 16px;
+}
+
+/* «Получается — слова и числовые ряды»: the label in a column of 150 px, softer. */
+:where(.app-chrome) .page .pair {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 18px 0 0;
+}
+
+:where(.app-chrome) .page .pair-row {
+  display: contents;
+}
+
+:where(.app-chrome) .page .pair dt {
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .page .pair dd {
+  margin: 0;
+}
+
+:where(.app-chrome) .page .pair-plain {
+  margin-top: 18px;
+}
+
+:where(.app-chrome) .page .sub {
+  margin: 16px 0 0;
+  font: 600 18px/1.5 var(--font-ui);
+}
+
+:where(.app-chrome) .page .dash li {
+  position: relative;
+  margin-top: 4px;
+  padding-left: 22px;
+}
+
+:where(.app-chrome) .page .dash li::before {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: 0;
+  width: 10px;
+  height: 2px;
+  background: var(--text-soft);
+}
+
+:where(.app-chrome) .mock-result .btn-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+:where(.app-chrome) .mock-result .btn-row .btn {
+  margin: 0;
+}
+
+:where(.app-chrome) .mock-result .btn-row .dim {
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .mock-result .figures {
+  color: var(--text-soft);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+:where(.app-chrome) .mock-result .more {
+  margin-top: 14px;
+}
+
+/* «Результаты», section 1 (mockup frame 8, `.mock`): the last test on the left, its chart on the right. */
+:where(.app-chrome) .results-page .mock {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding: 20px 24px 16px 28px;
+}
+
+:where(.app-chrome) .results-page .mock-last {
+  margin: 0;
+}
+
+:where(.app-chrome) .results-page .mock-when {
+  display: block;
+  color: var(--text-soft);
+  font-size: 15px;
+}
+
+:where(.app-chrome) .results-page .mock-score {
+  display: block;
+  font: 500 32px/1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  word-spacing: -0.18em;
+}
+
+:where(.app-chrome) .results-page .mock-level {
+  display: block;
+  font-weight: 600;
+}
+
+:where(.app-chrome) .results-page .mock-empty {
+  margin: 0;
+}
+
+:where(.app-chrome) .results-page .mock-goal {
+  margin: 4px 0 0;
+  color: var(--text-soft);
+  font-size: 15px;
+}
+
+:where(.app-chrome) .results-page .mock .chart {
+  flex: none;
+  width: 300px;
+  height: 132px;
+}
+
+:where(.app-chrome) .results-page .mock .ch-goal {
+  stroke: var(--text-soft);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+:where(.app-chrome) .results-page .mock .ch-line {
+  fill: none;
+  stroke: var(--pen);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+:where(.app-chrome) .results-page .mock .ch-dot {
+  fill: var(--pen);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+:where(.app-chrome) .results-page .mock .chart text {
+  font: 500 13px var(--font-mono);
+  fill: var(--text-soft);
+}
+
+:where(.app-chrome) .results-page .mock .chart .ch-val {
+  fill: var(--text);
+  font-size: 15px;
+}
+
+/* «Упражнения»: the card of the test says what it does. */
+:where(.app-chrome) .ex-go {
+  display: block;
+  margin-top: 6px;
+  color: var(--pen);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A lower window (1280 × 720): the test and its result keep to the window (§9.7 p. 5). */
+@media (max-height: 760px) {
+  :where(.app-chrome) .mock-head {
+    margin-bottom: 8px;
+  }
+
+  :where(.app-chrome) .strip {
+    margin-bottom: 12px;
+  }
+
+  :where(.app-chrome) .mock-intro .actions {
+    margin-top: 28px;
+  }
+
+  /* The result: the same parts, less air between them and a slightly smaller hand and text, so a result with three lines by
+   * kind and two tips stays in the window with «Подробнее» folded. */
+  :where(.app-chrome) .page.mock-result {
+    padding-top: 18px;
+  }
+
+  :where(.app-chrome) .page.mock-result .verdict {
+    margin: 4px 0 6px;
+    font-size: 44px;
+  }
+
+  :where(.app-chrome) .page.mock-result .keyline {
+    line-height: 28px;
+  }
+
+  :where(.app-chrome) .page.mock-result .levels {
+    margin-top: 8px;
+  }
+
+  :where(.app-chrome) .page.mock-result .levels .goal {
+    margin-bottom: 4px;
+  }
+
+  :where(.app-chrome) .page.mock-result .lvl i {
+    height: 24px;
+    margin-bottom: 4px;
+  }
+
+  :where(.app-chrome) .page.mock-result .pair {
+    gap: 2px 16px;
+    margin-top: 10px;
+  }
+
+  :where(.app-chrome) .page.mock-result .pair,
+  :where(.app-chrome) .page.mock-result .pair-plain,
+  :where(.app-chrome) .page.mock-result .dash {
+    font-size: 17px;
+    line-height: 25px;
+  }
+
+  :where(.app-chrome) .page.mock-result .sub {
+    margin-top: 10px;
+  }
+
+  :where(.app-chrome) .page.mock-result .dash li {
+    margin-top: 2px;
+  }
+
+  :where(.app-chrome) .page.mock-result .dash li::before {
+    top: 12px;
+  }
+
+  :where(.app-chrome) .page.mock-result .btn-row {
+    margin: 12px 0 10px;
+  }
+
+  :where(.app-chrome) .page.mock-result .more {
+    margin-top: 6px;
+  }
+}

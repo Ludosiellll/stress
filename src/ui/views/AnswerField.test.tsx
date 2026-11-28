@@ -38,6 +38,14 @@ describe('AnswerField', () => {
     expect(field().maxLength).toBe(32);
   });
 
+  it('opens with the answer given before, when there is one (a task of the test opened again, §5.3)', () => {
+    const onSubmit = vi.fn();
+    render(<AnswerField spec={number('ч')} hint={null} disabled={false} onSubmit={onSubmit} initial="12,5" />);
+    expect(field().value).toBe('12,5');
+    fireEvent.keyDown(field(), { key: 'Enter', code: 'Enter' });
+    expect(onSubmit).toHaveBeenCalledWith('12,5');
+  });
+
   it('no unit: nothing after the field', () => {
     const { container } = render(<AnswerField spec={number(null)} hint={null} disabled={false} onSubmit={vi.fn()} />);
     expect(container.querySelector('.unit')).toBeNull();

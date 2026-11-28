@@ -3,6 +3,7 @@ import { expect, type Page } from '@playwright/test';
 import { exportBundle } from '../../src/data/export';
 import { MemoryRepository } from '../../src/data/memoryRepository';
 import type { BlockRow } from '../../src/data/rows';
+import type { SessionKind } from '../../src/engine/types';
 import { LETTER_KEY_CODES } from '../../src/modules/numseries/letters';
 import type { StimulusEvent } from '../../src/testing/e2eHooks';
 import { SCREEN_IDS, type ScreenId } from '../../src/ui/screenIds';
@@ -115,7 +116,7 @@ export type Screen = ScreenId | 'none' | 'unknown';
  * Screens the driver acts on; it waits through the others (`checking`, `loading`, `reaction`). A `notice` is acted on
  * only for a diagnostic replay (`data-reason` `timing` or `restart`).
  */
-const ACTIONABLE: readonly Screen[] = ['warn', 'instruction', 'rest', 'table', 'series', 'memory', 'taskset', 'lesson', 'result', 'fatigue', 'notice', 'done'];
+const ACTIONABLE: readonly Screen[] = ['intro', 'warn', 'instruction', 'rest', 'table', 'series', 'memory', 'taskset', 'mock', 'lesson', 'result', 'mock-result', 'mistakes', 'fatigue', 'notice', 'done'];
 /** Notices a perfect player still meets: a diagnostic block replayed after dropped frames or restarted by the first Esc. */
 const PASSED_NOTICES: readonly string[] = ['timing', 'restart'];
 /** The sections a session returns to: a free session ends on one of them, without an end screen (§7.9). */
@@ -325,6 +326,125 @@ export async function playTaskSet(page: Page, o: TaskSetOptions = {}): Promise<s
   }
 }
 
+export interface MockOptions {
+  /** The first tasks to skip with Space on their first visit (they are answered when Enter brings them back round). */
+  skipFirst?: number;
+  /** Tasks never answered, by their number (Space on every visit): they stay without an answer. */
+  leaveBlank?: readonly number[];
+  /** Tasks answered wrong, by their number (a number plus 1, another letter, each option the next one round). */
+  wrongAt?: readonly number[];
+  /** How the test ends once every task to answer has its answer: «Закончить» clicked (default), or the keys only. */
+  finish?: 'click' | 'keys';
+}
+
+/** What the test screen shows: the task on screen, its kind and answer, its options, the cells, an open question. */
+interface MockSeen {
+  item: number;
+  kind: string;
+  answer: string;
+  options: number;
+  cells: string[];
+  asking: boolean;
+}
+
+/** What the test screen shows now. */
+function readMock(page: Page): Promise<MockSeen> {
+  return page.locator('.session [data-screen="mock"]').evaluate((el) => ({
+    item: Number(el.getAttribute('data-item')),
+    kind: el.getAttribute('data-answer-kind') ?? '',
+    answer: el.getAttribute('data-e2e-answer') ?? '',
+    options: el.querySelectorAll('.choices li').length,
+    cells: [...el.querySelectorAll('.strip-cell')].map((c) => c.getAttribute('data-state') ?? ''),
+    asking: el.querySelector('[role="alertdialog"]') !== null,
+  }));
+}
+
+/**
+ * Answers the task of the test on screen by Enter (right, or `wrong`: a number plus 1, another letter, each option the
+ * next one round) and waits until the screen moves on; returns its kind. Options by their keys once the screen listens.
+ */
+export async function answerMockTask(page: Page, wrong = false): Promise<string> {
+  const root = page.locator('.session [data-screen="mock"]');
+  const t = await readMock(page);
+  expect(t.answer, 'the test exposes data-e2e-answer in e2e mode').not.toBe('');
+  const moved = (): Promise<boolean> => readMock(page).then((x) => x.asking || x.item !== t.item);
+  if (t.kind === 'choice' || t.kind === 'pick2') {
+    const right = t.answer.split(',').map(Number);
+    const keys = wrong ? nextOptions(right, t.options) : right;
+    for (const [i, key] of keys.entries()) {
+      await pressUntil(page, String(key), () => root.locator('.choices li[aria-checked="true"]').count().then((c) => c === i + 1));
+    }
+    await pressUntil(page, 'Enter', moved);
+  } else {
+    const field = root.getByRole('textbox', { name: 'Ответ' });
+    await expect(field).toBeFocused();
+    const given = !wrong ? t.answer : t.kind === 'letter' ? (t.answer === 'А' ? 'Б' : 'А') : wrongNumber(t.answer);
+    await field.fill(given);
+    await field.press('Enter');
+    await expect.poll(moved, { message: `task ${String(t.item)}: «${given}» was taken (no hint about the notation)` }).toBe(true);
+  }
+  return t.kind;
+}
+
+/**
+ * Plays «Как на тесте» on screen (§5.3, §11.6) to its result: every task by Enter — a number or a letter typed into the
+ * field, options by their keys —, the first `skipFirst` tasks skipped with Space and answered when Enter brings them back,
+ * the `leaveBlank` ones skipped every time, the `wrongAt` ones answered wrong; then «Закончить» and, with tasks left
+ * without an answer, «Закончить» of its question; when every task has its answer, the question comes by itself and its
+ * Enter finishes. Keys are pressed only once the screen listens (the press-until idiom). Returns the kind of every task
+ * answered, in the order answered.
+ */
+export async function playMock(page: Page, o: MockOptions = {}): Promise<string[]> {
+  const root = page.locator('.session [data-screen="mock"]');
+  await expect(root).toBeVisible();
+  const read = (): Promise<MockSeen> => readMock(page);
+  const blank = new Set(o.leaveBlank ?? []);
+  const skipped = new Set<number>();
+  const kinds: string[] = [];
+  /** The screen has moved on from task `item` (another task, or the question). */
+  const movedFrom = (item: number) => (): Promise<boolean> => read().then((x) => x.asking || x.item !== item);
+  for (;;) {
+    const t = await read();
+    const toAnswer = t.cells.filter((c, i) => c !== 'answered' && !blank.has(i + 1)).length;
+    if (t.asking || toAnswer === 0) break;
+    if (blank.has(t.item) || (t.item <= (o.skipFirst ?? 0) && !skipped.has(t.item))) {
+      skipped.add(t.item);
+      await pressUntil(page, ' ', movedFrom(t.item));
+      continue;
+    }
+    kinds.push(await answerMockTask(page, o.wrongAt?.includes(t.item) === true));
+  }
+  const ask = root.getByRole('alertdialog');
+  if (!(await read()).asking) {
+    if (o.finish === 'keys') {
+      // Tab from the task to «Закончить» (its main button «Ответить» first), then Enter.
+      const finish = root.locator('.actions [data-action="secondary"]');
+      await expect(async () => {
+        await page.keyboard.press('Tab');
+        await expect(finish).toBeFocused({ timeout: 500 });
+      }).toPass({ timeout: 10_000 });
+      await page.keyboard.press('Enter');
+    } else {
+      await root.locator('.actions [data-action="secondary"]').click();
+    }
+    await expect(ask).toBeVisible();
+  }
+  // With tasks left, «Закончить» is the second button of the question; with every answer given, its main one (Enter).
+  const left = (await read()).cells.some((c) => c !== 'answered');
+  if (left) {
+    if (o.finish === 'keys') {
+      await page.keyboard.press('Tab');
+      await expect(ask.locator('[data-action="secondary"]')).toBeFocused();
+      await page.keyboard.press('Enter');
+    } else await ask.locator('[data-action="secondary"]').click();
+  } else {
+    await expect(ask.locator('[data-action="primary"]')).toBeFocused();
+    await page.keyboard.press('Enter');
+  }
+  await expect(page.locator('.session [data-screen="mock-result"]')).toBeVisible();
+  return kinds;
+}
+
 /**
  * Presses `key` until `done` holds: a set screen listens to the window from the task after it came up (useKeyDown), so
  * a key sent at once can be lost. Only for keys a further press does not undo once `done` holds.
@@ -449,12 +569,12 @@ export async function chooseExportFile(page: Page, text: string): Promise<void> 
 }
 
 /**
- * An export file with a training history: each session at local noon `daysAgo` local calendar days before the page's
- * today, in the page's time zone (the app counts days there, whatever this process's zone is), ended 10 minutes
- * later, with its blocks a minute apart. A block takes the given fields over a ПЗМР block at level 0. Written by the
+ * An export file with a training history: each session (a training unless `kind` says otherwise) at local noon `daysAgo`
+ * local calendar days before the page's today, in the page's time zone (the app counts days there, whatever this
+ * process's zone is), ended 10 minutes later, with its blocks a minute apart. A block takes the given fields over a ПЗМР block at level 0. Written by the
  * app's own exportBundle, so a restore reads it as a real file.
  */
-export async function historyBundle(page: Page, o: { sessions: { daysAgo: number; blocks?: Partial<BlockRow>[] }[] }): Promise<string> {
+export async function historyBundle(page: Page, o: { sessions: { daysAgo: number; kind?: SessionKind; blocks?: Partial<BlockRow>[] }[] }): Promise<string> {
   const noons = await page.evaluate(
     (days) =>
       days.map((n) => {
@@ -470,7 +590,8 @@ export async function historyBundle(page: Page, o: { sessions: { daysAgo: number
     const start = noons[i] as number;
     const at = (minutes: number): string => new Date(start + minutes * 60_000).toISOString();
     const sessionId = `e2e-session-${String(i)}`;
-    await repo.createSession({ id: sessionId, startedAt: at(0), endedAt: at(10), kind: 'training', phase: 'base', appVersion: '0.2.0' });
+    const kind = s.kind ?? 'training';
+    await repo.createSession({ id: sessionId, startedAt: at(0), endedAt: at(10), kind, phase: kind === 'mock' ? 'none' : 'base', appVersion: '0.2.0' });
     for (const [k, over] of (s.blocks ?? []).entries()) {
       const row: BlockRow = {
         id: `${sessionId}-block-${String(k)}`,
@@ -566,13 +687,19 @@ export async function playSession(page: Page, o: PlayOptions = {}): Promise<Play
     }
     if (o.onScreen !== undefined) await o.onScreen(kind);
     switch (kind) {
+      case 'intro':
       case 'warn':
       case 'instruction':
       case 'rest':
       case 'lesson':
       case 'result':
+      case 'mock-result':
+      case 'mistakes':
       case 'notice':
         await act(page, 'primary');
+        break;
+      case 'mock':
+        await playMock(page);
         break;
       case 'table':
         await playTable(page);

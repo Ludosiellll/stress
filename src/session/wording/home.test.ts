@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { DayPart } from '../../engine/dayPlan';
+import { planMock, type DayPart } from '../../engine/dayPlan';
 import { planDiagnostic } from '../../engine/diagnostic';
+import { NBSP } from '../../engine/text';
 import type { Segment, SessionPlan } from '../../engine/planner';
 import type { ExerciseOutcome, Verdict } from '../resultModel';
 import { findForbidden } from './glossary';
@@ -204,6 +205,21 @@ describe('the line of a done «Как на тесте» (spec §7.9)', () => {
     });
     expect(cardTexts(mock, { firstCheck: false, rehearsal: false, outcomes: [] }).doneLine).toBe('Сделано');
     expect(cardTexts(mock, { firstCheck: false, rehearsal: false, outcomes: [], mock: null }).doneLine).toBe('Сделано');
+  });
+
+  it('a card «Как на тесте» to do (§8.2): «около 20 минут», its two lines, no rows, the link to put it off; done — no link', () => {
+    const todo = reaction({ part: 'logic', mode: 'mock', state: 'todo', plan: planMock(0), minutes: 20, exercises: ['mock'] });
+    expect(cardTexts(todo, { firstCheck: false, rehearsal: false, outcomes: [] })).toEqual({
+      title: 'Как на тесте',
+      minutesText: `около 20${NBSP}минут`,
+      rows: [],
+      compactLine: '50 заданий за 15 минут, как на настоящем тесте.',
+      notes: ['50 заданий за 15 минут, как на настоящем тесте.', 'Потом — разбор ошибок.'],
+      doneLine: null,
+      postponeLabel: 'Не сегодня — обычная тренировка',
+    });
+    const done = reaction({ part: 'logic', mode: 'mock', state: 'done', plan: { kind: 'mock', seed: 1, segments: [] }, minutes: 0, exercises: [] });
+    expect(cardTexts(done, { firstCheck: false, rehearsal: false, outcomes: [] }).postponeLabel).toBeNull();
   });
 
   it('passes the word lint of «Как на тесте»', () => {

@@ -150,6 +150,17 @@ export function repairMockAnswers(answers: readonly MockAnswer[], limitMs: numbe
   return { answers: fixed, repairs };
 }
 
+/**
+ * The time used by a test as a screen reported it, repaired when a screen cannot have measured it (U-R48): a number ≥ 0
+ * stays; one that is not a finite number, or below 0, becomes the sum of the times per task (`answers`, already
+ * repaired), at most the limit, with its line «usedMs {was} → {now}».
+ */
+export function repairUsedMs(usedMs: number, answers: readonly MockAnswer[], limitMs: number): { usedMs: number; repair: string | null } {
+  if (Number.isFinite(usedMs) && usedMs >= 0) return { usedMs, repair: null };
+  const sum = Math.min(answers.reduce((s, a) => s + a.timeMs, 0), limitMs);
+  return { usedMs: sum, repair: `usedMs ${String(usedMs)} → ${String(sum)}` };
+}
+
 /** The group of each task, counted. */
 function groupsOf(items: readonly MockItemResult[]): MockGroupResult[] {
   return MOCK_GROUPS.flatMap((group): MockGroupResult[] => {
@@ -323,6 +334,41 @@ function storedScore(row: BlockRow): number | null {
     const parsed: unknown = JSON.parse(row.summaryJson);
     const score: unknown = typeof parsed === 'object' && parsed !== null ? (parsed as { score?: unknown }).score : undefined;
     return typeof score === 'number' && Number.isInteger(score) && score >= 0 ? score : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A stored test whose score and number of tasks read (§5.6): its session, its start, its score of `total`. */
+export interface StoredMock {
+  sessionId: string;
+  at: string;
+  score: number;
+  total: number;
+}
+
+/**
+ * The stored tests (blocks of «Как на тесте») whose summaryJson reads — a whole score of a whole number of tasks above it
+ * —, in the order they were started. A row that does not read is passed over, as the derivations pass over what they
+ * cannot read.
+ */
+export function storedMocks(blocks: readonly BlockRow[]): StoredMock[] {
+  return blocks
+    .filter((b) => b.module === 'mock')
+    .sort((a, b) => compareTime(a.startedAt, b.startedAt))
+    .flatMap((b): StoredMock[] => {
+      const score = storedScore(b);
+      const total = storedTotal(b);
+      return score === null || total === null || score > total ? [] : [{ sessionId: b.sessionId, at: b.startedAt, score, total }];
+    });
+}
+
+/** summaryJson.total of a stored test; null when it does not read as a whole number above 0. */
+function storedTotal(row: BlockRow): number | null {
+  try {
+    const parsed: unknown = JSON.parse(row.summaryJson);
+    const total: unknown = typeof parsed === 'object' && parsed !== null ? (parsed as { total?: unknown }).total : undefined;
+    return typeof total === 'number' && Number.isInteger(total) && total > 0 ? total : null;
   } catch {
     return null;
   }

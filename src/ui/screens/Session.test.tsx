@@ -2,7 +2,7 @@ import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from '@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MemoryRepository } from '../../data/memoryRepository';
 import { EMPTY_RESULTS, type DiagnosticResults } from '../../engine/diagnostic';
-import type { PartId } from '../../engine/dayPlan';
+import { planMock, type PartId } from '../../engine/dayPlan';
 import { planFree, planFreeSet, type SessionPlan } from '../../engine/planner';
 import { CARD_AUDIO, CARD_LESSON } from '../../modules/memory/params';
 import type { TimedSeriesItem } from '../../modules/numseries/generate';
@@ -12,7 +12,8 @@ import type { DiscardOutcome, SessionStartOptions } from '../../session/controll
 import type { TaskItem } from '../../modules/tasks/types';
 import { DIAGNOSTIC_RESTART_NOTICE, UNRELIABLE_REPLAY_NOTICE, type LegacyCheckDone, type Step, type StepOf } from '../../session/steps';
 import type { CardDoneView } from '../../session/wording/cardDone';
-import { NOT_SAVED_LINE, type MockResultView } from '../../session/wording/mock';
+import { mockResult } from '../../session/mockResult';
+import { NOT_SAVED_LINE, mockResultView, type MockResultView } from '../../session/wording/mock';
 import { flagKey } from '../../session/taskSet';
 import { mistakeView, type ResultCardView } from '../../session/wording/result';
 import { frameStamps, manualFrames, mockCanvas, nextTask, settleUntil, stamped, type ManualFrames } from '../../testing/domFakes';
@@ -161,6 +162,27 @@ const SET: StepOf<'task_set'> = {
   of: 8,
 };
 
+/** A test of one task (the controller plays 50 or 12; the screen plays what it is given). */
+const MOCK_STEP: StepOf<'mock_block'> = { kind: 'mock_block', items: [TASK], limitMs: 900_000 };
+
+/** The result of a test with two mistakes: a wrong answer and one without an answer. */
+const MOCK_VIEW: MockResultView = {
+  title: 'Как на тесте · 27 ноября',
+  score: 27,
+  total: 50,
+  previous: 24,
+  level: 4,
+  levelText: 'Выше среднего',
+  goalLine: null,
+  typeRows: [{ label: 'Получается', text: 'слова' }],
+  tips: ['Считай на бумаге: записывай промежуточные числа.'],
+  countsLine: '1 неверный, 1 без ответа',
+  figuresNote: 'В настоящем тесте есть 4 задания с фигурами. Здесь вместо них 2 задания на внимание и 2 ряда.',
+  details: [{ label: 'Время', value: '12:34 из 15:00' }],
+  mistakes: [mistakeView({ number: 3, task: TASK, given: '5', reason: 'wrong' }), mistakeView({ number: 7, task: { ...TASK, id: 't_towards:7', seed: 7 }, given: null, reason: 'skipped' })],
+  notSaved: false,
+};
+
 /** A free set (planFreeSet): the notebook, no computer check before it (§8.9). */
 const SET_PLAN: SessionPlan = planFreeSet('problems', 3);
 
@@ -201,6 +223,8 @@ function fakeDriver(first: Step): FakeDriver {
     ackNotice: vi.fn(),
     ackLesson: vi.fn(),
     flagItem: vi.fn(() => Promise.resolve()),
+    submitMock: vi.fn(() => Promise.resolve()),
+    continueAfterMockResult: vi.fn(() => Promise.resolve()),
   };
 }
 
@@ -654,43 +678,120 @@ describe('Session steps', () => {
     expect(startSession).toHaveBeenCalledTimes(2);
   });
 
-  it('«Как на тесте» and its result have no screen yet (task I5b): their steps say what they hold, the way out leaves the session', async () => {
-    const test: StepOf<'mock_block'> = { kind: 'mock_block', items: [], limitMs: 900_000 };
-    const first = await renderSession(fakeDriver(test));
+  it('«Как на тесте» starts from its screen (§8.9): the four lines, no computer check; «Назад» leaves, «Начать» starts the session', async () => {
+    const repo = new MemoryRepository();
+    const startSession = vi.fn<(o: SessionStartOptions) => Promise<SessionDriver>>(() => Promise.resolve(fakeDriver(MOCK_STEP)));
+    const onExit = vi.fn();
+    // Battery power and frames that never come: a check would wait on them; the test has none.
+    renderWithApp(
+      <Session plan={planMock(0)} onExit={onExit} onHome={vi.fn()} measureFrames={() => new Promise<number[]>(() => undefined)} startSession={startSession} />,
+      createFakePlatform({ repo, charging: false }),
+      repo,
+    );
+    await settleUntil(() => shownScreen() === 'intro', 'the start screen');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Как на тесте');
+    expect([...document.querySelectorAll('[data-screen="intro"] li')].map((li) => li.textContent)).toEqual([
+      '50 заданий · 15 минут · без подсказок по ходу.',
+      'Приготовь бумагу и ручку. Калькулятор не нужен.',
+      'Отвечай в любом порядке: Пробел пропускает задание, к нему можно вернуться.',
+      'Баллы дают только за верные ответы, за ошибки не снимают.',
+    ]);
+    expect(screen.queryByText(/Проверка экрана|зарядк/u)).toBeNull();
+    expect(startSession).not.toHaveBeenCalled();
+    await click('Начать (Enter)');
+    await settleUntil(() => shownScreen() === 'mock', 'the test');
+    expect(startSession).toHaveBeenCalledTimes(1);
+    expect(startSession.mock.calls[0]?.[0]).toMatchObject({ plan: planMock(0) });
+    cleanup();
+
+    const back = vi.fn();
+    renderWithApp(<Session plan={planMock(0)} onExit={back} onHome={vi.fn()} startSession={startSession} />, createFakePlatform({ repo }), repo);
+    await settleUntil(() => shownScreen() === 'intro', 'the start screen');
+    await click('Назад');
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(startSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('the test is MockView: «Закончить» sends its answers and the time to submitMock; Esc asks «Прервать?», never the pause', async () => {
+    const c = fakeDriver(MOCK_STEP);
+    const r = await renderSession(c);
     expect(shownScreen()).toBe('mock');
-    expect(screen.getByRole('heading', { name: 'Как на тесте · 0 заданий' })).toBeTruthy();
-    await click('Закончить на сегодня');
-    expect(first.onExit).toHaveBeenCalledTimes(1);
-    cleanup();
+    expect(document.querySelector('[data-screen="mock"]')?.getAttribute('data-item')).toBe('1');
+    await press('Escape');
+    expect(screen.getByRole('alertdialog').textContent).toContain('Прервать? Результат не сохранится. Время идёт.');
+    expect(screen.queryByRole('heading', { name: 'Пауза' })).toBeNull();
+    await click('Продолжить (Enter)');
+    await click('Закончить');
+    await click('Закончить');
+    expect(c.submitMock).toHaveBeenCalledTimes(1);
+    const [answers, usedMs] = c.submitMock.mock.calls[0] ?? [[], -1];
+    expect(answers.map((a) => [a.itemId, a.given])).toEqual([[TASK.id, null]]);
+    expect(usedMs).toBeGreaterThanOrEqual(0);
+    expect(r.onExit).not.toHaveBeenCalled();
+  });
 
-    const view: MockResultView = {
-      title: 'Как на тесте · 27 ноября',
-      score: 27,
-      total: 50,
-      previous: 24,
-      level: 4,
-      levelText: 'Выше среднего',
-      goalLine: null,
-      typeRows: [],
-      tips: [],
-      countsLine: null,
-      figuresNote: '',
-      details: [],
-      mistakes: [],
-      notSaved: false,
-    };
-    const result = await renderSession(fakeDriver({ kind: 'mock_result', view }));
+  it('«Прервать» leaves the session with nothing sent: no result is stored (§5.3)', async () => {
+    const c = fakeDriver(MOCK_STEP);
+    const r = await renderSession(c);
+    await press('Escape');
+    await click('Прервать');
+    expect(r.onExit).toHaveBeenCalledTimes(1);
+    expect(c.submitMock).not.toHaveBeenCalled();
+    expect(c.continueAfterMockResult).not.toHaveBeenCalled();
+  });
+
+  it('the result is MockResult: «Разобрать ошибки» opens the mistakes, whose main button is «На главную»; Esc goes back to the result', async () => {
+    const c = fakeDriver({ kind: 'mock_result', view: MOCK_VIEW });
+    c.continueAfterMockResult.mockImplementation(() => {
+      c.step = { kind: 'done', sessionId: 's', view: { kind: 'none' } };
+      return Promise.resolve();
+    });
+    const r = await renderSession(c);
     expect(shownScreen()).toBe('mock-result');
-    expect(screen.getByRole('heading', { name: 'Как на тесте · 27 ноября · 27 из 50 · в прошлый раз 24' })).toBeTruthy();
+    // Esc on the result has nothing to pause.
+    await press('Escape');
+    expect(screen.queryByRole('heading', { name: 'Пауза' })).toBeNull();
+    await press('Enter');
+    expect(shownScreen()).toBe('mistakes');
+    expect(document.querySelector('[data-screen="mistakes"] .who')?.textContent).toBe('Как на тесте · 27 ноября');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Ошибки (2)');
+    expect(screen.getByRole('button', { name: 'На главную (Enter)' }).dataset.action).toBe('primary');
+    await press('Escape');
+    expect(shownScreen()).toBe('mock-result');
+    await click('Разобрать ошибки (Enter)');
+    await press('Enter');
+    expect(c.continueAfterMockResult).toHaveBeenCalledTimes(1);
+    await settleUntil(() => r.onHome.mock.calls.length > 0, '«Сегодня»');
+    // «На главную»: «Сегодня», wherever the test was started (§8.8).
+    expect(r.onExit).not.toHaveBeenCalled();
+  });
+
+  it('the review after the test: the wrong answers by their place in the test, then those without an answer, each «Задание N» of the strip (§5.5, §8.8)', async () => {
+    // Twelve tasks (the e2e test): wrong at the places 9 and 3, none at 12 and 2, the rest right.
+    const items = Array.from({ length: 12 }, (_, i): TaskItem => ({ ...TASK, id: `t_towards:${String(i + 1)}`, seed: i + 1 }));
+    const given = (i: number): string | null => (i === 8 || i === 2 ? '5' : i === 11 || i === 1 ? null : '4');
+    const answers = items.map((t, i) => ({ itemId: t.id, given: given(i), timeMs: 1000, visits: 1 }));
+    const view = mockResultView(mockResult({ items, answers, usedMs: 20_000, limitMs: 60_000, previous: null, at: '2026-11-27T10:00:00' }));
+    await renderSession(fakeDriver({ kind: 'mock_result', view }));
+    await click('Разобрать ошибки (Enter)');
+    expect([...document.querySelectorAll('.err-n')].map((h) => h.textContent)).toEqual(['Задание 3', 'Задание 9', 'Задание 2', 'Задание 12']);
+    expect([...document.querySelectorAll('.err .given')].map((g) => g.textContent)).toEqual(['5', '5', '—', '—']);
+  });
+
+  it('a result without mistakes: «На главную» (Enter) ends the session for «Сегодня»; one not saved says so', async () => {
+    const c = fakeDriver({ kind: 'mock_result', view: { ...MOCK_VIEW, mistakes: [], countsLine: null } });
+    c.continueAfterMockResult.mockImplementation(() => {
+      c.step = { kind: 'done', sessionId: 's', view: { kind: 'none' } };
+      return Promise.resolve();
+    });
+    const r = await renderSession(c);
+    expect(screen.queryByRole('button', { name: /Разобрать ошибки/u })).toBeNull();
     expect(screen.queryByText(NOT_SAVED_LINE)).toBeNull();
-    expect(actionOf('Закончить на сегодня')).toBe('exit');
-    await click('Закончить на сегодня');
-    expect(result.onExit).toHaveBeenCalledTimes(1);
+    await click('На главную (Enter)');
+    await settleUntil(() => r.onHome.mock.calls.length > 0, '«Сегодня»');
+    expect(c.continueAfterMockResult).toHaveBeenCalledTimes(1);
     cleanup();
-
-    // A result whose write was given up on says it was not saved (U-R44 c).
-    await renderSession(fakeDriver({ kind: 'mock_result', view: { ...view, notSaved: true } }));
-    expect(shownScreen()).toBe('mock-result');
+    await renderSession(fakeDriver({ kind: 'mock_result', view: { ...MOCK_VIEW, notSaved: true } }));
     expect(screen.getByText('Результат не сохранён: в «Результатах» его не будет.')).toBeTruthy();
   });
 

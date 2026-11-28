@@ -1,8 +1,8 @@
-import { MOCK_GOAL, type MockGroup } from '../../engine/mockPlan';
+import { MOCK_GOAL, mockLevelOf, type MockGroup } from '../../engine/mockPlan';
 import { plural } from '../../engine/text';
 import { EXERCISES } from '../../modules/registry';
 import type { MockResultModel, MockTipId } from '../mockResult';
-import { dayMonth, mistakeView, type MistakeView } from './result';
+import { dated, dayMonth, mistakeView, type MistakeView } from './result';
 
 /**
  * The result of «Как на тесте» in plain words (spec §5.5): the strings of a MockResultModel. Every number comes from the
@@ -83,11 +83,6 @@ export const NOT_SAVED_LINE = 'Результат не сохранён: в «Р
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const names = (groups: readonly MockGroup[]): string => groups.map((g) => GROUP_NAMES[g]).join(' и ');
 
-/** «Как на тесте · 50 заданий»: what the test on screen holds. */
-export function mockHeader(tasks: number): string {
-  return `${EXERCISES.mock.title} · ${String(tasks)} ${plural(tasks, 'задание', 'задания', 'заданий')}`;
-}
-
 /** The number (§5.5): «27 из 50 · в прошлый раз 24»; on the first test «27 из 50». */
 export function scoreLine(v: Pick<MockResultView, 'score' | 'total' | 'previous'>): string {
   const now = `${String(v.score)} из ${String(v.total)}`;
@@ -142,6 +137,109 @@ function details(m: MockResultModel): MockResultView['details'] {
     ...(m.previous === null ? [] : [{ label: 'Прошлый раз', value: `${String(m.previous.score)}${dateOf(m.previous.at, m.at)}` }]),
     { label: capital(GOAL_LABEL), value: m.short === null ? 'достигнута.' : `не хватает ${String(m.short)}.` },
   ];
+}
+
+// ---------- the test on screen (§5.3), its start (§8.9), its card (§8.2, §8.10) and section 1 of «Результаты» (§7.11) ----------
+
+/** «Как на тесте · задание 7 из 50». */
+export function mockTaskHeader(i: number, n: number): string {
+  return `${EXERCISES.mock.title} · задание ${String(i)} из ${String(n)}`;
+}
+
+/** «Осталось 12:41»: the seconds left rounded up, so the clock reads 00:00 only when the time is out. */
+export function mockTimeLeft(leftMs: number): string {
+  return `Осталось ${clock(Math.ceil(Math.max(0, leftMs) / 1000) * 1000)}`;
+}
+
+/** Once, a minute before the end (§5.3): no blinking, no sound. */
+export const MINUTE_LEFT_LINE = 'Осталась минута';
+/** Enter without an answer (§5.3). */
+export const EMPTY_ANSWER_HINT = 'Введи ответ или нажми Пробел, чтобы пропустить.';
+/** Esc (§5.3). */
+export const ABORT_QUESTION = 'Прервать? Результат не сохранится. Время идёт.';
+
+/** The labels of the test, of its questions, of its result and of its cards. */
+export const MOCK_LABELS = {
+  /** The question of Esc: the main button, the second one. */
+  stay: 'Продолжить',
+  abort: 'Прервать',
+  /** «Закончить» under the task and in its question. */
+  finish: 'Закончить',
+  back: 'Вернуться',
+  backToAnswers: 'Вернуться к ответам',
+  /** The line of keys under the task. */
+  skip: 'пропустить',
+  move: 'другое задание',
+  choose: 'выбрать',
+  space: 'Пробел',
+  /** The name of the strip for a screen reader. */
+  strip: 'Задания теста',
+  /** The result (§5.5). */
+  mistakes: 'Разобрать ошибки',
+  home: 'На главную',
+  tips: 'Советы на следующий раз',
+  details: 'Подробнее',
+  detailsHint: 'по видам заданий, время, прошлый раз',
+  /** The card of «Упражнения» (§8.10). */
+  playNow: 'Пройти сейчас',
+  /** The line of the goal on the chart of «Результаты» (mockup frame 8). */
+  chartGoal: `цель ${String(MOCK_GOAL)}`,
+} as const;
+
+/** Every fixed string of the screens of the test (the word lint reads them). */
+export const MOCK_SCREEN_STRINGS: readonly string[] = [MINUTE_LEFT_LINE, EMPTY_ANSWER_HINT, ABORT_QUESTION, NOT_SAVED_LINE, ...Object.values(MOCK_LABELS)];
+
+const tasks = (n: number): string => `${String(n)} ${plural(n, 'задание', 'задания', 'заданий')}`;
+
+/** «Закончить? Без ответа осталось {N} {заданий}.» */
+export function finishQuestion(blank: number): string {
+  return `Закончить? Без ответа осталось ${tasks(blank)}.`;
+}
+
+/** «Закончить» with every task answered: «На все задания есть ответ. Осталось {мм:сс}.» */
+export function allAnsweredLine(leftMs: number): string {
+  return `На все задания есть ответ. ${mockTimeLeft(leftMs)}.`;
+}
+
+/** What a cell of the strip holds (§5.3): not opened, skipped, answered. */
+export type MockCell = 'blank' | 'skipped' | 'answered';
+
+const CELL_WORDS: Readonly<Record<MockCell, string>> = { blank: 'не открывалось', skipped: 'пропущено, вернуться', answered: 'есть ответ' };
+
+/** The name of a cell for a screen reader: «Задание 7: пропущено, вернуться». */
+export function mockCellName(i: number, cell: MockCell): string {
+  return `Задание ${String(i)}: ${CELL_WORDS[cell]}`;
+}
+
+/** The start screen of the test (§8.9). */
+export const MOCK_INTRO = { title: EXERCISES.mock.title, start: 'Начать', back: 'Назад' } as const;
+
+/** The four lines of the start screen (§8.9), with the number of tasks and the minutes of the test that will be played. */
+export function mockIntroLines(tasksCount: number, limitMs: number): readonly string[] {
+  const minutes = Math.round(limitMs / 60_000);
+  return [
+    `${tasks(tasksCount)} · ${String(minutes)} ${plural(minutes, 'минута', 'минуты', 'минут')} · без подсказок по ходу.`,
+    'Приготовь бумагу и ручку. Калькулятор не нужен.',
+    'Отвечай в любом порядке: Пробел пропускает задание, к нему можно вернуться.',
+    'Баллы дают только за верные ответы, за ошибки не снимают.',
+  ];
+}
+
+/** The lines of the card «Как на тесте» on «Сегодня» (§8.2). */
+export const MOCK_CARD_NOTES: readonly string[] = ['50 заданий за 15 минут, как на настоящем тесте.', 'Потом — разбор ошибок.'];
+
+/** Section 1 of «Результаты» (§7.11). */
+export const MOCK_GOAL_LINE = capital(GOAL_LABEL);
+export const MOCK_FIRST_LINE = 'Первый тест — на третий день тренировок.';
+
+/** «Последний раз: 27 из 50 — уровень выше среднего (27 ноября)»; «(сегодня)» on the day of `today`. */
+export function mockLastLine(last: { score: number; total: number; at: string }, today: Date): string {
+  return `Последний раз: ${String(last.score)} из ${String(last.total)} — уровень ${LEVEL_WORDS[mockLevelOf(last.score, last.total)]}${dated(last.at, today)}`;
+}
+
+/** The name of the chart of the scores: «Баллы 5 тестов: 19, 22, 21, 24, 27. Цель — 25 и больше.» */
+export function mockChartLabel(scores: readonly number[]): string {
+  return `Баллы ${String(scores.length)} ${plural(scores.length, 'теста', 'тестов', 'тестов')}: ${scores.join(', ')}. ${MOCK_GOAL_LINE}.`;
 }
 
 /** The result screen of a test (§5.5) from its model; `notSaved` — its write was given up on (U-R44 c). */

@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { BlockRow } from '../../src/data/rows';
 import type { ModuleId } from '../../src/engine/types';
-import { cancelPendingPresses, exportedFile, historyBundle, openApp, pageDate, playSeries, playSession, playTaskSet, pressUntil, restoreBundle, type Screen } from './bot';
+import { cancelPendingPresses, exportedFile, historyBundle, openApp, pageDate, playMock, playSeries, playSession, playTaskSet, pressUntil, restoreBundle, type Screen } from './bot';
 import {
   action,
   dayCard,
@@ -826,4 +826,120 @@ test('a set with mistakes: «Ошибки (2)» opens them, the link flags a tas
   await goTo(page, 'settings');
   await page.locator('[data-screen="settings"] details > summary').click();
   await expect(page.getByText('Отмеченные задания: 1')).toBeVisible();
+});
+
+// ---------- «Как на тесте» (task I5b; spec §5.3, §5.5, §5.7, §8.2, §8.8, §8.9, §7.11) ----------
+
+/** Card 1 finished with sets on the last two days: «Как на тесте» is due today (§5.7); Home shows it. */
+async function mockDay(page: Page): Promise<void> {
+  await restoreBundle(page, await historyBundle(page, { sessions: [{ daysAgo: 2, kind: 'logic' }, { daysAgo: 1, kind: 'logic' }] }));
+  await expect(dayCard(page, 'logic').locator('h2')).toHaveText('Как на тесте');
+}
+
+/** Presses `key` until the screen `id` is up: a screen listens from the task after it is drawn (useKeyDown). */
+async function pressUntilScreen(page: Page, key: string, id: string): Promise<void> {
+  const target = page.locator(`[data-screen="${id}"]`);
+  await pressUntil(page, key, () => target.isVisible());
+}
+
+test('«Как на тесте» on its day with the keys only: the card, the start screen, twelve tasks — a skipped one comes back —, the result, the mistakes, «Сегодня»', async ({ page }) => {
+  await openApp(page, E2E_URL);
+  await mockDay(page);
+  const logic = dayCard(page, 'logic');
+  await expect(logic).toHaveAttribute('data-state', 'todo');
+  await expect(logic.locator('.part-head span')).toHaveText('около 20\u00a0минут');
+  await expect(logic.locator('li')).toHaveText(['50 заданий за 15 минут, как на настоящем тесте.', 'Потом — разбор ошибок.']);
+  await expect(logic.locator('[data-postpone]')).toHaveText('Не сегодня — обычная тренировка');
+
+  // Enter on «Сегодня» opens the start screen of the test: no computer check, the paper world (§8.9).
+  await pressUntilScreen(page, 'Enter', 'intro');
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'paper');
+  const intro = page.locator('.session [data-screen="intro"]');
+  await expect(intro.locator('li')).toHaveText([
+    '12 заданий · 1 минута · без подсказок по ходу.',
+    'Приготовь бумагу и ручку. Калькулятор не нужен.',
+    'Отвечай в любом порядке: Пробел пропускает задание, к нему можно вернуться.',
+    'Баллы дают только за верные ответы, за ошибки не снимают.',
+  ]);
+  await pressUntilScreen(page, 'Enter', 'mock');
+  const test = page.locator('.session [data-screen="mock"]');
+  await expect(test.locator('.strip-cell')).toHaveCount(12);
+  await expect(test).toHaveAttribute('data-item', '1');
+  await expect(test.locator('.mock-time')).toHaveText(/^Осталось 0[01]:\d\d$/u);
+  // The clock runs from the first task on.
+  await expect.poll(() => test.getAttribute('data-left-ms').then(Number)).toBeLessThan(59_500);
+  // Space skips task 1: it gets its dot and the next task comes.
+  await pressUntil(page, ' ', () => test.getAttribute('data-item').then((i) => i === '2'));
+  await expect(test.locator('.strip-cell').first()).toHaveAttribute('data-state', 'skipped');
+  // The rest by Enter, task 5 wrong; Enter brings task 1 back round; the last answer asks «Закончить?», its Enter ends it.
+  const kinds = await playMock(page, { wrongAt: [5], finish: 'keys' });
+  expect(kinds).toHaveLength(12);
+  expect(new Set(kinds)).toEqual(new Set(['number', 'choice', 'pick2']));
+
+  // The result (§5.5): the score without a past one, the level, the scale, the lines, two or three tips, the figures.
+  const result = page.locator('.session [data-screen="mock-result"]');
+  await expect(result.locator('.keyline')).toHaveText('11 из 12');
+  await expect(result.locator('.verdict')).toHaveText('Высокий');
+  await expect(result.getByRole('img', { name: 'Уровень: высокий, 11 баллов. Цель — 25 и больше.' })).toBeVisible();
+  expect(await result.locator('.dash li').count()).toBeGreaterThanOrEqual(2);
+  expect(await result.locator('.dash li').count()).toBeLessThanOrEqual(3);
+  await expect(result.locator('.figures')).toHaveText('В настоящем тесте есть 4 задания с фигурами. Здесь вместо них 2 задания на внимание и 2 ряда.');
+  await expect(result.locator('.btn-row .dim')).toHaveText('1 неверный');
+  await expect(result.locator('[data-action="primary"]')).toHaveText(/^Разобрать ошибки/u);
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'paper');
+
+  // «Разобрать ошибки» (Enter): task 5, its main button «На главную»; Esc goes back to the result, Enter home.
+  await pressUntilScreen(page, 'Enter', 'mistakes');
+  const mistakes = page.locator('.session [data-screen="mistakes"]');
+  await expect(mistakes.locator('.err-n')).toHaveText(['Задание 5']);
+  await expect(mistakes.locator('[data-action="primary"]')).toHaveText(/^На главную/u);
+  await pressUntilScreen(page, 'Escape', 'mock-result');
+  await pressUntilScreen(page, 'Enter', 'mistakes');
+  await pressUntilScreen(page, 'Enter', 'home');
+
+  // The card is done with the line of the score; section 1 of «Результаты» has the test; the sets are untouched.
+  await expect(logic).toHaveAttribute('data-state', 'done');
+  await expect(logic.locator('.done')).toHaveText('Сделано · 11 из 12 · уровень высокий');
+  await goTo(page, 'results');
+  const section = page.getByRole('region', { name: 'Как на тесте' });
+  await expect(section.locator('.mock-last')).toHaveText('Последний раз: 11 из 12 — уровень высокий (сегодня)');
+  await expect(section.getByRole('img', { name: 'Баллы 1 теста: 11. Цель — 25 и больше.' })).toBeVisible();
+  const sets = page.getByRole('region', { name: 'Счёт и логика' });
+  for (const r of await sets.locator('button[data-exercise]').all()) expect((await r.locator('span').allInnerTexts()).slice(1).map((t) => t.trim())).toEqual(['ещё не тренировал', '']);
+
+  // Again from «Упражнения»: the next test compares with this one; without a mistake «На главную» goes to «Сегодня».
+  await goTo(page, 'exercises');
+  await page.locator('[data-exercise="mock"]').click();
+  await playSession(page, { stopAt: 'mock-result' });
+  await expect(result.locator('.keyline')).toHaveText('12 из 12 · в прошлый раз 11');
+  await expect(result.locator('[data-action="primary"]')).toHaveText(/^На главную/u);
+  await primary(page);
+  await screenIs(page, 'home');
+});
+
+test('«Прервать»: Esc asks, «Прервать» leaves and nothing is stored, the card stays to do; «Не сегодня» gives the usual sets', async ({ page }) => {
+  await openApp(page, E2E_URL);
+  await mockDay(page);
+  await pressUntilScreen(page, 'Enter', 'intro');
+  await pressUntilScreen(page, 'Enter', 'mock');
+  const test = page.locator('.session [data-screen="mock"]');
+  const ask = test.getByRole('alertdialog');
+  await pressUntil(page, 'Escape', () => ask.isVisible());
+  await expect(ask).toContainText('Прервать? Результат не сохранится. Время идёт.');
+  await expect(page.locator('[data-screen="pause"]')).toHaveCount(0);
+  await expect(ask.locator('[data-action="primary"]')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(ask.locator('[data-action="secondary"]')).toHaveText('Прервать');
+  await page.keyboard.press('Enter');
+  await screenIs(page, 'home');
+  const logic = dayCard(page, 'logic');
+  await expect(logic).toHaveAttribute('data-state', 'todo');
+  await expect(logic.locator('h2')).toHaveText('Как на тесте');
+  await goTo(page, 'results');
+  await expect(page.getByRole('region', { name: 'Как на тесте' })).toContainText('Первый тест — на третий день тренировок.');
+  await goTo(page, 'home');
+  // «Не сегодня — обычная тренировка»: today the sets.
+  await logic.locator('[data-postpone]').click();
+  await expect(logic.locator('h2')).toHaveText('Счёт и логика');
+  await expect(logic.locator('[data-postpone]')).toHaveCount(0);
 });

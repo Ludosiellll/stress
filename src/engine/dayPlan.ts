@@ -72,7 +72,9 @@ export interface LogicDayInput {
   setDurationsMs: Readonly<Partial<Record<LogicExerciseId, readonly number[]>>>;
 }
 export interface MockDayInput {
+  /** The start of the last saved test, of any origin; null — none. */
   lastMockAt: string | null;
+  /** Days before today with card «Счёт и логика» finished with sets, since the last saved test (ever, without one; U-R50). */
   logicDays: number;
   postponedOn: string | null;
   startedMocks: number;
@@ -102,7 +104,7 @@ export interface DayInput {
   /** startedAt of the long series stored in the sessions before today, in time order. */
   testFormatRuns: readonly string[];
   logic: LogicDayInput;
-  /** null until task I5b: no «Как на тесте» is due. */
+  /** What «Как на тесте» is planned by (Home reads it); null — never due (a plan without it, as in the simulations). */
   mock: MockDayInput | null;
 }
 
@@ -195,15 +197,16 @@ export const MOCK_FIRST_AFTER_LOGIC_DAYS = 2;
 
 /**
  * Whether «Как на тесте» is due today (§5.7). Never the day before the test date nor on it (`daysToTest` ≤ 1), nor on the
- * day it was put off (`postponedOn`, the setting mockPostponedOn: «Не сегодня»; the next day it is due again). Without a
- * saved test: once `logicDays` days with a finished card «Счёт и логика» are behind (MOCK_FIRST_AFTER_LOGIC_DAYS);
- * after one: MOCK_EVERY_DAYS calendar days or more after it. `lastMockAt` is the last saved test of any origin, so a
- * test from «Упражнения» starts the week again.
+ * day it was put off (`postponedOn`, the setting mockPostponedOn: «Не сегодня»; the next day it is due again). It waits
+ * until card «Счёт и логика» was finished with sets on `logicDays` ≥ MOCK_FIRST_AFTER_LOGIC_DAYS days since the last
+ * saved test (ever, without one) — so the test never crowds the sets out, at any rhythm (ruling U-R50) —, and after a
+ * saved test also until MOCK_EVERY_DAYS calendar days or more have passed since it. `lastMockAt` is the last saved test
+ * of any origin, so a test from «Упражнения» starts the week again.
  */
 export function isMockDue(i: { today: string; lastMockAt: string | null; logicDays: number; daysToTest: number | null; postponedOn: string | null }): boolean {
   if ((i.daysToTest !== null && i.daysToTest <= 1) || i.postponedOn === i.today) return false;
   if (i.lastMockAt === null) return i.logicDays >= MOCK_FIRST_AFTER_LOGIC_DAYS;
-  return daysBetween(i.lastMockAt, i.today) >= MOCK_EVERY_DAYS;
+  return daysBetween(i.lastMockAt, i.today) >= MOCK_EVERY_DAYS && i.logicDays >= MOCK_FIRST_AFTER_LOGIC_DAYS;
 }
 
 /**
@@ -333,7 +336,7 @@ function setsMinutes(segments: readonly SetSegment[], durations: LogicDayInput['
 
 /**
  * The card «Счёт и логика» (§6.2, §5.7, §6.6). A set session or a test finished today does it, and the card is what was
- * done. Otherwise it is «Как на тесте» when the test is due (isMockDue; never without its input, until task I5b) — the
+ * done. Otherwise it is «Как на тесте» when the test is due (isMockDue; never without its input) — the
  * plan of the next test started (an abandoned one is never played again, and a test has no «started»: it starts again) —
  * and the sets if not: planLogic over the exercise states before today with the seed of the day, minus what a `logic`
  * session stored today (a set with all its tasks leaves the plan, one with fewer stays with the rest). Nothing left:

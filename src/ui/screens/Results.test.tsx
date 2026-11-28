@@ -68,7 +68,7 @@ describe('Results (spec §7.11; mockup frame 8)', () => {
     await repo.addDiagnostic({ id: 'd1', sessionId: 'c1', number: 1, at: ago(10), resultsJson: JSON.stringify({ ...EMPTY_RESULTS, memorySpan: 7 }) });
     await renderResults(repo);
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
-    expect(headings).toEqual(['Счёт и логика', 'Реакция и внимание', 'Память', 'Проверки']);
+    expect(headings).toEqual(['Как на тесте', 'Счёт и логика', 'Реакция и внимание', 'Память', 'Проверки']);
     const reaction = screen.getByRole('region', { name: 'Реакция и внимание' });
     const rows = within(reaction).getAllByRole('button');
     expect(rows).toHaveLength(9);
@@ -82,8 +82,43 @@ describe('Results (spec §7.11; mockup frame 8)', () => {
     const more = document.querySelector('details');
     expect(more?.open).toBe(false);
     expect(within(more as HTMLElement).getByText('графики и таблицы по каждому упражнению')).toBeTruthy();
+    // The words of the test are linted as those of «Как на тесте» (its level, ruling U-R22), the rest as any other.
     const page = document.querySelector('[data-screen="results"]') as HTMLElement;
-    expect(findForbidden(page.textContent)).toEqual([]);
+    const test = screen.getByRole('region', { name: 'Как на тесте' });
+    expect(findForbidden(test.textContent, { mock: true })).toEqual([]);
+    expect(findForbidden(page.textContent.replace(test.textContent, ''))).toEqual([]);
+  });
+
+  it('«Как на тесте» before the first test: when it comes, and the goal', async () => {
+    await renderResults();
+    const test = screen.getByRole('region', { name: 'Как на тесте' });
+    expect(within(test).getByText('Первый тест — на третий день тренировок.')).toBeTruthy();
+    expect(within(test).getByText('Цель — 25 и больше')).toBeTruthy();
+    expect(test.querySelector('svg')).toBeNull();
+  });
+
+  it('«Как на тесте» after tests (mockup frame 8): the last one with its level and date, the goal, the chart of the scores (0–50, the goal 25)', async () => {
+    const repo = new MemoryRepository();
+    const tests: ReadonlyArray<readonly [number, number]> = [[15, 19], [8, 22], [1, 27]];
+    for (const [i, [days, score]] of tests.entries()) {
+      const id = `m${String(i)}`;
+      await repo.createSession(session(id, ago(days), { kind: 'mock', phase: 'none', endedAt: ago(days) }));
+      await repo.addBlock(block(`${id}b`, id, ago(days), { module: 'mock', summaryJson: JSON.stringify({ score, total: 50 }) }), [], []);
+    }
+    await renderResults(repo);
+    const test = screen.getByRole('region', { name: 'Как на тесте' });
+    const last = test.querySelector('.mock-last');
+    expect(last?.textContent).toMatch(/^Последний раз: 27 из 50 — уровень выше среднего \(\d+ [а-я]+\)$/u);
+    expect(last?.querySelector('.mock-score')?.textContent).toBe('27 из 50');
+    expect(within(test).getByText('Цель — 25 и больше')).toBeTruthy();
+    const chart = within(test).getByRole('img', { name: 'Баллы 3 тестов: 19, 22, 27. Цель — 25 и больше.' });
+    expect(chart.querySelectorAll('circle')).toHaveLength(3);
+    // The goal line at 25 of the axis 0–50: halfway between the bottom (0) and the top (50).
+    const goal = chart.querySelector('.ch-goal');
+    expect(Number(goal?.getAttribute('y1'))).toBe(61);
+    const ys = [...chart.querySelectorAll('circle')].map((c) => Number(c.getAttribute('cy')));
+    expect(ys).toEqual([108 - 19 * 1.88, 108 - 22 * 1.88, 108 - 27 * 1.88].map((y) => Math.round(y * 10) / 10));
+    expect([...chart.querySelectorAll('.ch-val')].map((t) => t.textContent)).toEqual(['19', '27']);
   });
 
   it('no check yet: no section «Проверки»', async () => {

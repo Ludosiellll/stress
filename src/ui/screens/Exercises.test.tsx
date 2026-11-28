@@ -51,6 +51,7 @@ describe('Exercises (spec §8.10; mockup frame 9а)', () => {
       'proverbs',
       'inference',
       'details',
+      'mock',
     ]);
     expect(within(groups[1] as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('data-exercise'))).toEqual([
       'pzmr',
@@ -73,6 +74,17 @@ describe('Exercises (spec §8.10; mockup frame 9а)', () => {
     expect(stroop.textContent).toBe(`${EXERCISES.stroop.title}вчера${EXERCISES.stroop.about}`);
     const page = document.querySelector('[data-screen="exercises"]')?.textContent ?? '';
     expect(findForbidden(page)).toEqual([]);
+  });
+
+  it('«Как на тесте» (§8.10): «50 разных заданий за 15 минут.» and «Пройти сейчас»; a click or Enter starts the test', async () => {
+    const { onStart } = await renderExercises();
+    const test = cardOf('mock');
+    expect(within(test).getByText('Как на тесте').tagName).toBe('B');
+    expect(within(test).getByText('50 разных заданий за 15 минут.')).toBeTruthy();
+    expect(within(test).getByText('Пройти сейчас')).toBeTruthy();
+    expect(within(test).getByText('ещё не делал')).toBeTruthy();
+    fireEvent.click(test);
+    expect(onStart.mock.calls[0]?.[0]).toMatchObject({ kind: 'mock', segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0 }] });
   });
 
   it('a click starts the free plan of the card, 5 minutes (§8.10)', async () => {

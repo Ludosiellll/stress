@@ -386,9 +386,12 @@ describe('«Как на тесте» once a week (spec §5.7; planDay with it is
     expect(due({ logicDays: 9 })).toBe(true);
   });
 
-  it('after a saved test: due when 7 calendar days or more have passed since it, whatever the days of card 1', () => {
+  it('after a saved test: due when 7 calendar days or more have passed since it and card 1 was done with sets on two days since (U-R50)', () => {
     expect(due({ lastMockAt: daysAgo(6), logicDays: 30 })).toBe(false);
-    expect(due({ lastMockAt: daysAgo(7), logicDays: 0 })).toBe(true);
+    expect(due({ lastMockAt: daysAgo(7), logicDays: 0 })).toBe(false);
+    expect(due({ lastMockAt: daysAgo(7), logicDays: 1 })).toBe(false);
+    expect(due({ lastMockAt: daysAgo(7), logicDays: 2 })).toBe(true);
+    expect(due({ lastMockAt: daysAgo(20), logicDays: 1 })).toBe(false);
     expect(due({ lastMockAt: daysAgo(20) })).toBe(true);
     // Calendar days, not 24-hour spans: late on the day before the week is up still counts as six days.
     expect(due({ lastMockAt: `${shift(7)}T23:50:00` })).toBe(true);
@@ -402,6 +405,37 @@ describe('«Как на тесте» once a week (spec §5.7; planDay with it is
     expect(due({ lastMockAt: daysAgo(3) })).toBe(false);
     expect(isMockDue({ today: shift(-4), lastMockAt: daysAgo(3), logicDays: 9, daysToTest: null, postponedOn: null })).toBe(true);
     expect(isMockDue({ today: shift(-3), lastMockAt: daysAgo(3), logicDays: 9, daysToTest: null, postponedOn: null })).toBe(false);
+  });
+
+  it('a learner who trains once a week gets sets on two of those days for each test: the test never crowds the sets out (U-R50)', () => {
+    let lastMockAt: string | null = null;
+    let logicDays = 0;
+    const weeks: Array<'mock' | 'sets'> = [];
+    for (let week = 0; week < 12; week++) {
+      const today = shift(-7 * week);
+      if (isMockDue({ today, lastMockAt, logicDays, daysToTest: null, postponedOn: null })) {
+        weeks.push('mock');
+        lastMockAt = `${today}T10:00:00`;
+        logicDays = 0;
+      } else {
+        weeks.push('sets');
+        logicDays += 1;
+      }
+    }
+    expect(weeks).toEqual(['sets', 'sets', 'mock', 'sets', 'sets', 'mock', 'sets', 'sets', 'mock', 'sets', 'sets', 'mock']);
+    // A daily learner still has the test once a week.
+    lastMockAt = `${TODAY}T10:00:00`;
+    logicDays = 0;
+    const days: number[] = [];
+    for (let day = 1; day <= 21; day++) {
+      const today = shift(-day);
+      if (isMockDue({ today, lastMockAt, logicDays, daysToTest: null, postponedOn: null })) {
+        days.push(day);
+        lastMockAt = `${today}T10:00:00`;
+        logicDays = 0;
+      } else logicDays += 1;
+    }
+    expect(days).toEqual([7, 14, 21]);
   });
 
   it('never the day before the test nor on it (daysToTest ≤ 1); two days before it is', () => {

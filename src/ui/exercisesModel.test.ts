@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryRepository } from '../data/memoryRepository';
 import { block, session } from '../data/repository.contract';
+import { planMock } from '../engine/dayPlan';
 import { planFree, planFreeSet } from '../engine/planner';
 import { hashString } from '../engine/rng';
 import { LOGIC_EXERCISE_IDS } from '../engine/types';
@@ -31,11 +32,11 @@ describe('loadExercisesModel (spec §8.10)', () => {
     expect(model.lessons).toEqual([]);
   });
 
-  it('«Счёт и логика» has the nine exercises in the order of the catalogue, each a set (planFreeSet), number series too', async () => {
+  it('«Счёт и логика» has the nine exercises in the order of the catalogue, each a set (planFreeSet), number series too; then «Как на тесте»', async () => {
     const model = await loadExercisesModel(new MemoryRepository(), TODAY);
     const logic = model.groups[0]?.cards ?? [];
-    expect(logic.map((c) => c.id)).toEqual([...LOGIC_EXERCISE_IDS]);
-    for (const c of logic) {
+    expect(logic.map((c) => c.id)).toEqual([...LOGIC_EXERCISE_IDS, 'mock']);
+    for (const c of logic.filter((x) => x.id !== 'mock')) {
       expect([c.title, c.about, c.last]).toEqual([EXERCISES[c.id].title, EXERCISES[c.id].about, 'ещё не делал']);
       expect(c.plan, c.id).toEqual(planFreeSet(c.id as (typeof LOGIC_EXERCISE_IDS)[number], hashString(`free:${TODAY}:${c.id}:0`)));
       for (const text of [c.title, c.about, c.last]) expect(findForbidden(text), text).toEqual([]);
@@ -57,6 +58,18 @@ describe('loadExercisesModel (spec §8.10)', () => {
     expect(card(model, 'words')?.last).toBe('3\u00a0дня назад');
     expect(card(model, 'numseries')?.last).toBe('вчера');
     expect(card(model, 'mental')?.last).toBe('ещё не делал');
+  });
+
+  it('«Как на тесте» (§8.10): «50 разных заданий за 15 минут.», the next test (planMock of the tests started), when it was done last', async () => {
+    const repo = new MemoryRepository();
+    expect(card(await loadExercisesModel(repo, TODAY), 'mock')).toEqual({ id: 'mock', title: 'Как на тесте', about: '50 разных заданий за 15 минут.', last: 'ещё не делал', plan: planMock(0) });
+    // One stored two days ago, one left before its end yesterday: the next test is the third.
+    await repo.createSession(session('m1', noon(TODAY, 2), { kind: 'mock', phase: 'none', endedAt: noon(TODAY, 2) }));
+    await repo.addBlock(block('m1b', 'm1', noon(TODAY, 2), { module: 'mock' }), [], []);
+    await repo.createSession(session('m2', noon(TODAY, 1), { kind: 'mock', phase: 'none' }));
+    const mock = card(await loadExercisesModel(repo, TODAY), 'mock');
+    expect(mock).toMatchObject({ last: '2\u00a0дня назад', plan: planMock(2) });
+    expect(findForbidden(mock?.about ?? '', { mock: true })).toEqual([]);
   });
 
   it('one recipe of a free plan (also «Тренировать отдельно»): the seed of the day, the exercise and the sessions; the phase and the layout of the day', async () => {

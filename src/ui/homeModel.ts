@@ -2,7 +2,7 @@ import { logicDeriveInput } from '../data/export';
 import type { Repository } from '../data/repository';
 import type { BlockLevelRow, LogicItemRow, SessionRow, Settings } from '../data/rows';
 import { localDayNumber } from '../engine/dates';
-import { planDay, type DayInput, type DayPart, type LogicDayInput, type PartId, type PartMode } from '../engine/dayPlan';
+import { planDay, type DayInput, type DayPart, type LogicDayInput, type MockDayInput, type PartId, type PartMode } from '../engine/dayPlan';
 import { deriveModuleStates } from '../engine/derive';
 import { deriveExerciseStates } from '../engine/deriveLogic';
 import { trainingDayNumber } from '../engine/layouts';
@@ -10,6 +10,7 @@ import { currentPhase, firstSessionAt, type PhaseInfo } from '../engine/phases';
 import { isDiagnosticDue, type ModuleState, type SessionPlan } from '../engine/planner';
 import { computeStreak } from '../engine/streak';
 import { BLOCK_MODULE_IDS, isReactionCardModule, type BlockModuleId, type LogicExerciseId, type ModuleId, type SessionKind } from '../engine/types';
+import { storedMocks } from '../session/mockResult';
 import { sessionOutcomes, type ExerciseOutcome } from '../session/resultModel';
 import { ALL_DONE_LINE, TAPER_LINE, cardTexts, dateLine, streakLine, testText, type TestKind } from '../session/wording/home';
 
@@ -96,6 +97,19 @@ function logicDayInput(sessions: readonly SessionRow[], blocks: readonly BlockLe
   return { states: deriveExerciseStates(input.items, input.sets), setDurationsMs };
 }
 
+/**
+ * What «Как на тесте» reads (§5.7, ruling U-R50): the start of the last stored test, of any origin and any day (one
+ * stored today is not due again today); the local days before today with card 1 finished with sets (a finished `logic`
+ * session) since that test, or ever without one; the day it was put off; every test session ever started, a test left
+ * before its end too (its tasks are never played again).
+ */
+function mockDayInput(sessions: readonly SessionRow[], history: readonly SessionRow[], blocks: readonly BlockLevelRow[], settings: Settings): MockDayInput {
+  const lastMockAt = blocks.filter((b) => b.module === 'mock').at(-1)?.startedAt ?? null;
+  const since = lastMockAt === null ? Number.NEGATIVE_INFINITY : Date.parse(lastMockAt);
+  const setDays = history.filter((s) => s.kind === 'logic' && s.endedAt !== null && Date.parse(s.startedAt) > since).map((s) => localDayNumber(s.startedAt));
+  return { lastMockAt, logicDays: new Set(setDays).size, postponedOn: settings.mockPostponedOn, startedMocks: sessions.filter((s) => s.kind === 'mock').length };
+}
+
 /** What loadDayInput read, for the rest of the model. */
 interface DayReading {
   input: DayInput;
@@ -149,7 +163,7 @@ async function readDay(repo: Repository, today: string): Promise<DayReading> {
     // The long series by their flag, whatever the session: the planner needs their dates and their number (F4).
     testFormatRuns: past.filter((b) => b.flags.includes('test_format')).map((b) => b.startedAt),
     logic: logicDayInput(history, past, logicItems),
-    mock: null,
+    mock: mockDayInput(sessions, history, blocks, settings),
   };
   return { input, sessions, today: todays, blocks, checks: input.diagnosticDates, settings };
 }
@@ -160,7 +174,11 @@ export async function loadDayInput(repo: Repository, today: string): Promise<Day
 }
 
 /** A day card from its part of the plan; `next` is the card Enter starts, the expanded one. */
-function cardModel(part: DayPart, next: PartId | null, o: { firstCheck: boolean; rehearsal: boolean; outcomes: readonly ExerciseOutcome[] }): DayCardModel {
+function cardModel(
+  part: DayPart,
+  next: PartId | null,
+  o: { firstCheck: boolean; rehearsal: boolean; outcomes: readonly ExerciseOutcome[]; mock?: { score: number; total: number } | null },
+): DayCardModel {
   return { part: part.part, mode: part.mode, state: part.state, expanded: part.part === next, plan: part.plan, ...cardTexts(part, o) };
 }
 
@@ -181,7 +199,11 @@ export async function loadHomeModel(repo: Repository, today: string): Promise<Ho
   const doneKind = (p: DayPart): SessionKind | null => (p.state === 'done' ? (DONE_KINDS[p.mode] ?? null) : null);
   const logicKind = doneKind(plan.logic);
   const reactionKind = doneKind(plan.reaction);
-  const blocks = logicKind !== null || reactionKind !== null ? await repo.listBlocks() : [];
+  const mockDone = plan.logic.mode === 'mock' && plan.logic.state === 'done';
+  const blocks = logicKind !== null || reactionKind !== null || mockDone ? await repo.listBlocks() : [];
+  // A test done today: its score and level (§7.9); none stored (its write given up on) — «Сделано».
+  const todayTests = new Set(day.today.filter((s) => s.kind === 'mock' && s.endedAt !== null).map((s) => s.id));
+  const test = mockDone ? (storedMocks(blocks).filter((t) => todayTests.has(t.sessionId)).at(-1) ?? null) : null;
   const outcomesOf = (kind: SessionKind | null): ExerciseOutcome[] =>
     kind === null ? [] : sessionOutcomes(blocks, day.sessions, day.today.filter((s) => s.kind === kind).map((s) => s.id));
   const texts = { firstCheck: day.checks.length === 0, rehearsal: !isDiagnosticDue(day.checks.at(-1) ?? null, today) };
@@ -191,7 +213,7 @@ export async function loadHomeModel(repo: Repository, today: string): Promise<Ho
     dateLine: dateLine(today),
     test: testText(day.settings.testDate, today),
     cards: {
-      logic: cardModel(plan.logic, plan.next, { ...texts, outcomes: outcomesOf(logicKind) }),
+      logic: cardModel(plan.logic, plan.next, { ...texts, outcomes: outcomesOf(logicKind), mock: test }),
       reaction: cardModel(plan.reaction, plan.next, { ...texts, outcomes: outcomesOf(reactionKind) }),
     },
     next: plan.next,
