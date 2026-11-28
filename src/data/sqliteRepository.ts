@@ -1,8 +1,19 @@
 import { defaultModuleState, MODULE_IDS } from '../engine/derive';
+import { defaultExerciseState, type ExerciseState } from '../engine/deriveLogic';
 import type { Rating } from '../engine/elo';
 import type { ModuleState } from '../engine/planner';
-import type { BlockFlag, BlockModuleId, FamilyId, ModuleId, PatternId, SessionKind } from '../engine/types';
-import { assertBlockPayload, defaultSettings, LOG_LIMIT, SETTINGS_KEYS, type HistoryTable, type Repository } from './repository';
+import {
+  isLogicExerciseId,
+  LOGIC_EXERCISE_IDS,
+  type BlockFlag,
+  type BlockModuleId,
+  type LogicExerciseId,
+  type ModuleId,
+  type PatternId,
+  type SeriesRatingKey,
+  type SessionKind,
+} from '../engine/types';
+import { assertBlockPayload, defaultSettings, exerciseStateRow, LOG_LIMIT, SETTINGS_KEYS, type HistoryTable, type Repository } from './repository';
 import type {
   BlockLevelRow,
   BlockRow,
@@ -90,6 +101,16 @@ interface ModuleStateDb {
   plateau: number;
   last_trained_at: string | null;
   lifetime_blocks: number;
+}
+/** 0003. */
+interface ExerciseStateDb {
+  exercise: string;
+  rating: number;
+  n: number;
+  pace: number;
+  pace_window_json: string;
+  last_trained_at: string | null;
+  sets: number;
 }
 interface RatingDb {
   family: string;
@@ -386,12 +407,12 @@ export class SqliteRepository implements Repository {
     );
   }
 
-  async getRatings(): Promise<Map<FamilyId, Rating>> {
+  async getRatings(): Promise<Map<SeriesRatingKey, Rating>> {
     const rows = await this.db.select<RatingDb>('SELECT family, rating, n FROM ratings ORDER BY rowid');
-    return new Map(rows.map((r) => [r.family as FamilyId, { rating: r.rating, n: r.n }]));
+    return new Map(rows.map((r) => [r.family as SeriesRatingKey, { rating: r.rating, n: r.n }]));
   }
 
-  async saveRatings(r: ReadonlyMap<FamilyId, Rating>): Promise<void> {
+  async saveRatings(r: ReadonlyMap<SeriesRatingKey, Rating>): Promise<void> {
     const updatedAt = new Date().toISOString();
     const entries = [...r];
     await this.db.transaction(async (tx) => {
@@ -403,6 +424,40 @@ export class SqliteRepository implements Repository {
           rating.n,
           updatedAt,
         ]);
+      }
+    });
+  }
+
+  /** A row of no exercise (a database another build wrote) is skipped, as module_state skips unknown modules. */
+  async getExerciseStates(): Promise<Record<LogicExerciseId, ExerciseState>> {
+    const rows = await this.db.select<ExerciseStateDb>('SELECT exercise, rating, n, pace, pace_window_json, last_trained_at, sets FROM exercise_state');
+    const states = Object.fromEntries(LOGIC_EXERCISE_IDS.map((e) => [e, defaultExerciseState(e)])) as Record<LogicExerciseId, ExerciseState>;
+    for (const r of rows) {
+      if (!isLogicExerciseId(r.exercise)) continue;
+      states[r.exercise] = {
+        exercise: r.exercise,
+        rating: r.rating,
+        n: r.n,
+        pace: r.pace,
+        paceWindow: JSON.parse(r.pace_window_json) as boolean[],
+        lastTrainedAt: r.last_trained_at,
+        sets: r.sets,
+      };
+    }
+    return states;
+  }
+
+  async saveExerciseStates(s: Readonly<Record<LogicExerciseId, ExerciseState>>): Promise<void> {
+    const updatedAt = new Date().toISOString();
+    const rows = LOGIC_EXERCISE_IDS.map((e) => exerciseStateRow(e, s[e]));
+    await this.db.transaction(async (tx) => {
+      await tx.execute('DELETE FROM exercise_state');
+      for (const r of rows) {
+        await tx.execute(
+          `INSERT INTO exercise_state (exercise, rating, n, pace, pace_window_json, last_trained_at, sets, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [r.exercise, r.rating, r.n, r.pace, JSON.stringify(r.paceWindow), r.lastTrainedAt, r.sets, updatedAt],
+        );
       }
     });
   }

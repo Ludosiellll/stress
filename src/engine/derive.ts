@@ -6,12 +6,13 @@ import {
   isBandModule,
   isModuleRow,
   MODULE_IDS,
-  PATTERN_IDS,
+  patternOwner,
   type BlockFlag,
   type BlockModuleId,
-  type FamilyId,
   type ModuleId,
+  type ModuleRow,
   type PatternId,
+  type SeriesRatingKey,
   type SessionKind,
 } from './types';
 
@@ -107,14 +108,11 @@ export function storedBand(paramsJson: string): number | null {
   return typeof band === 'number' && Number.isInteger(band) && band >= 0 ? band : null;
 }
 
-/** A block of one of the 11 modules. */
-type ModuleBlock = DeriveBlock & { module: ModuleId };
-
 /** The counted sessions and their blocks of the 11 modules, both by startedAt (ties keep input order). */
 function countedInOrder(
   sessions: readonly DeriveSession[],
   blocks: readonly DeriveBlock[],
-): { sessions: DeriveSession[]; blocks: ModuleBlock[] } {
+): { sessions: DeriveSession[]; blocks: ModuleRow<DeriveBlock>[] } {
   const counted = new Set(sessions.filter((s) => isCountedSession(s.kind)).map((s) => s.id));
   return {
     sessions: sessions.filter((s) => counted.has(s.id)).sort((a, b) => compareIso(a.startedAt, b.startedAt)),
@@ -126,9 +124,9 @@ function countedInOrder(
 }
 
 /** End points of ordered counted sessions and blocks: the last clean block of each module in each session. */
-function endPointsOf(sessions: readonly DeriveSession[], blocks: readonly ModuleBlock[]): Record<ModuleId, LevelPoint[]> {
+function endPointsOf(sessions: readonly DeriveSession[], blocks: readonly ModuleRow<DeriveBlock>[]): Record<ModuleId, LevelPoint[]> {
   // Session id → module → end block; later blocks overwrite earlier ones.
-  const ends = new Map<string, Map<ModuleId, ModuleBlock>>();
+  const ends = new Map<string, Map<ModuleId, ModuleRow<DeriveBlock>>>();
   for (const b of blocks) {
     if (LEVELLESS.has(b.module) || !isCleanBlock(b.flags)) continue;
     let perModule = ends.get(b.sessionId);
@@ -203,22 +201,23 @@ export interface DeriveItem {
   timeMs: number;
   /** null: stored before 0.2.0, when every item had 40 s. */
   timeLimitMs: number | null;
+  /** The D_eff the rating moved by (0.4.0 rows); null or absent: a row before 0.4.0, whose D_eff is that of its limit. */
+  dEff?: number | null;
 }
 
-const SERIES_FAMILIES: ReadonlySet<string> = new Set<string>(PATTERN_IDS.numseries.filter((p) => p !== 's_replace'));
-
-const isFamilyItem = (it: DeriveItem): it is DeriveItem & { family: FamilyId } => SERIES_FAMILIES.has(it.family);
+const isSeriesItem = (it: DeriveItem): it is DeriveItem & { family: SeriesRatingKey } => patternOwner(it.family) === 'numseries';
 
 /**
- * Elo per family over items in chronological order (R36): D_eff from the stored limit, success =
- * correct within it. Rows without a limit get 40 s, so D_eff = difficulty and W1 ratings stay as they were.
- * Items of the other patterns (0.4.0) are skipped: these ratings are the number-series families'.
+ * Elo per series key over items in chronological order (R36): the series families and the error in a series
+ * (s_replace, spec §10.7). D_eff is the stored one, else that of the stored limit; success = correct within the limit.
+ * Rows without a limit get 40 s, so D_eff = difficulty and W1 ratings stay as they were. Items of the other patterns
+ * (0.4.0) are skipped: they have no series rating.
  */
-export function deriveRatings(items: readonly DeriveItem[]): Map<FamilyId, Rating> {
-  const ratings = new Map<FamilyId, Rating>();
-  for (const it of items.filter(isFamilyItem)) {
+export function deriveRatings(items: readonly DeriveItem[]): Map<SeriesRatingKey, Rating> {
+  const ratings = new Map<SeriesRatingKey, Rating>();
+  for (const it of items.filter(isSeriesItem)) {
     const current = ratings.get(it.family) ?? { rating: R0, n: 0 };
-    ratings.set(it.family, updateRating(current, itemEffectiveDifficulty(it), it.correct && it.timeMs <= itemLimitMs(it)));
+    ratings.set(it.family, updateRating(current, it.dEff ?? itemEffectiveDifficulty(it), it.correct && it.timeMs <= itemLimitMs(it)));
   }
   return ratings;
 }

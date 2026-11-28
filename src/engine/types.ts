@@ -97,11 +97,14 @@ export function isLogicExerciseId(m: string): m is LogicExerciseId {
   return LOGIC_EXERCISE_SET.has(m);
 }
 
+/** A row (a block, a light block row) whose module is one of the 11 modules. */
+export type ModuleRow<T extends { module: string }> = T & { module: ModuleId };
+
 /**
  * A row (a block, a light block row) of one of the 11 modules: narrows the whole row as isModuleId narrows its module.
  * Code that reads blocks.module as a ModuleId skips the other rows by it (spec §10.1).
  */
-export function isModuleRow<T extends { module: string }>(row: T): row is T & { module: ModuleId } {
+export function isModuleRow<T extends { module: string }>(row: T): row is ModuleRow<T> {
   return isModuleId(row.module);
 }
 

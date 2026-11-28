@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { localDayNumber } from '../engine/dates';
 import { EMPTY_RESULTS, parseResults } from '../engine/diagnostic';
+import { ALL_PATTERN_IDS, BLOCK_MODULE_IDS, MODULE_IDS, type FamilyId } from '../engine/types';
 import { recordHistory } from '../testing/history';
+import { asItemRow, PINNED_EXPORTS, pinnedExport, pinnedText } from '../testing/pinnedFiles';
 import { parseExportBundle, type ExportBundle } from './bundleSchema';
 import { exportBundle, rebuildCaches } from './export';
 import { importBundle } from './importBundle';
@@ -166,6 +168,30 @@ describe('parseExportBundle: valid files', () => {
       const b = parsed(variant((x) => Object.assign(rows(x, 'logicItems')[0] ?? {}, values)));
       expect(b.logicItems).toEqual([item('i1', 'b2', '2026-10-01T08:06:00.000Z', { timeLimitMs: 11_900, ...values })]);
     }
+  });
+
+  it('every block module of 0.4.0 and every task pattern are read (spec §10.5)', () => {
+    for (const module of BLOCK_MODULE_IDS) {
+      expect(parsed(variant((x) => Object.assign(rows(x, 'blocks')[1] ?? {}, { module }))).blocks[1]?.module, module).toBe(module);
+    }
+    for (const family of ALL_PATTERN_IDS) {
+      expect(parsed(variant((x) => Object.assign(rows(x, 'logicItems')[0] ?? {}, { family }))).logicItems[0]?.family, family).toBe(family);
+    }
+  });
+
+  it('settings of a 0.4.0 file: still only testDate and layout, the new keys stay local (spec §10.5, §10.6)', () => {
+    const settings = {
+      layout: 'mouse',
+      testDate: null,
+      theme: 'dark',
+      lessonsSeen: ['chain'],
+      flaggedItems: [{ pattern: 'p_of', seed: 42, targetD: 1150, given: '12,5', at: T1, appVersion: '0.4.0' }],
+      mockPostponedOn: '2026-12-02',
+      checkPostponedOn: '2026-12-03',
+    };
+    const b = parsed(variant((x) => (x.settings = settings)));
+    expect(b.settings).toEqual({ layout: 'mouse', testDate: null });
+    expect(b.settingsSkipped).toEqual([]);
   });
 
   it('W2-R32: fractional levels up to 1000 are valid', () => {
@@ -342,7 +368,8 @@ describe('parseExportBundle: errors (the first one found)', () => {
 
   it('unknown module, kind and family; flags outside BlockFlag; mood outside 1…5', () => {
     expect(errorOf(variant((b) => Object.assign(rows(b, 'blocks')[0] ?? {}, { module: 'tetris' })))).toBe(
-      'Запись blocks[0]: поле module должно быть одним из: pzmr, szmr, gonogo, rdo, gorbov, schulte, stroop, taskswitch, pomeh, memory, numseries.',
+      'Запись blocks[0]: поле module должно быть одним из: pzmr, szmr, gonogo, rdo, gorbov, schulte, stroop, taskswitch, pomeh, memory, ' +
+        'numseries, mental, written, percent, problems, words, proverbs, inference, details, mock.',
     );
     expect(errorOf(variant((b) => Object.assign(rows(b, 'blocks')[0] ?? {}, { flags: ['bad'] })))).toBe(
       'Запись blocks[0]: поле flags должно быть списком из: fatigued, timing_unreliable, calibration, overload, warmup, test_format, discarded.',
@@ -353,10 +380,11 @@ describe('parseExportBundle: errors (the first one found)', () => {
     expect(errorOf(variant((b) => Object.assign(rows(b, 'sessions')[0] ?? {}, { kind: 'cloud' })))).toBe(
       'Запись sessions[0]: поле kind должно быть одним из: training, diagnostic, free, logic, mock.',
     );
-    expect(errorOf(variant((b) => Object.assign(rows(b, 'logicItems')[0] ?? {}, { family: 'squares' })))).toBe(
-      'Запись logicItems[0]: поле family должно быть одним из: arith, geom, second, alt, fib, linrec, powers, opcycle, ' +
-        'letters, addsub, primes, powstep, twostep, digitsum.',
-    );
+    for (const family of ['squares', 'mock', 'numseries', 7, null]) {
+      expect(errorOf(variant((b) => Object.assign(rows(b, 'logicItems')[0] ?? {}, { family })))).toBe(
+        'Запись logicItems[0]: поле family должно быть видом задания тренажёра.',
+      );
+    }
     for (const mood of [7, 0, 2.5, '3']) {
       expect(errorOf(variant((b) => Object.assign(rows(b, 'wellbeing')[0] ?? {}, { mood })))).toBe(
         'Запись wellbeing[0]: поле mood должно быть целым числом от 1 до 5.',
@@ -479,5 +507,50 @@ describe('parseExportBundle: errors (the first one found)', () => {
       Object.assign(rows(b, 'blocks')[0] ?? {}, { module: 'tetris' });
     });
     expect(errorOf(text)).toMatch(/^Запись blocks\[0\]: поле module/);
+  });
+});
+
+describe('parseExportBundle: the pinned files of 0.2.0 and 0.3.0 (spec §10.5)', () => {
+  it.each(PINNED_EXPORTS)('%s passes the check unchanged: every row as written, the four item fields of 0.4.0 null', (name) => {
+    const raw = pinnedExport(name);
+    expect(parsed(pinnedText(name))).toEqual({
+      appVersion: raw.appVersion,
+      exportedAt: raw.exportedAt,
+      sessions: raw.sessions,
+      blocks: raw.blocks,
+      trials: raw.trials,
+      logicItems: raw.logicItems.map(asItemRow),
+      diagnostics: raw.diagnostics,
+      wellbeing: raw.wellbeing,
+      settings: { testDate: raw.settings.testDate, layout: raw.settings.layout },
+      settingsSkipped: [],
+    });
+  });
+
+  it('the files hold the history they pin: all 11 modules, a diagnostic, wellbeing; 0.3.0 its own flags, bands and families', () => {
+    const FAMILIES_0_2_0: readonly FamilyId[] = ['arith', 'geom', 'second', 'alt', 'fib', 'linrec', 'powers', 'opcycle'];
+    const old = pinnedExport('export-0.2.0.json');
+    const now = pinnedExport('export-0.3.0.json');
+    for (const file of [old, now]) {
+      expect(new Set(file.blocks.map((b) => b.module))).toEqual(new Set(MODULE_IDS));
+      expect(new Set(file.sessions.map((s) => s.kind))).toEqual(new Set(['training', 'diagnostic', 'free']));
+      expect(file.sessions.every((s) => s.appVersion === file.appVersion)).toBe(true);
+      expect(file.diagnostics).toHaveLength(1);
+      expect(file.wellbeing).toHaveLength(1);
+      expect(file.logicItems.length).toBeGreaterThan(10);
+      expect(Object.keys(file).sort()).toEqual(['appVersion', 'blocks', 'diagnostics', 'exportedAt', 'logicItems', 'sessions', 'settings', 'trials', 'wellbeing']);
+      expect(file.logicItems.every((i) => !('answerText' in i) && !('dEff' in i))).toBe(true);
+    }
+    expect([old.appVersion, now.appVersion]).toEqual(['0.2.0', '0.3.0']);
+    // 0.2.0: none of the values 0.3.0 brought — only its own flags, no band, only the eight first families.
+    expect(new Set(old.blocks.flatMap((b) => b.flags))).toEqual(new Set(['calibration', 'overload']));
+    expect(old.blocks.some((b) => 'band' in (JSON.parse(b.paramsJson) as object))).toBe(false);
+    expect(old.logicItems.every((i) => FAMILIES_0_2_0.includes(i.family as FamilyId))).toBe(true);
+    expect(Object.keys(old.settings)).toEqual(['layout', 'testDate', 'lastSelfCheckJson', 'stressVolume']);
+    // 0.3.0: the warm-up, a test-format run, a part stopped with Esc, bands and the families of F12.
+    expect(new Set(now.blocks.flatMap((b) => b.flags))).toEqual(new Set(['calibration', 'overload', 'warmup', 'test_format', 'discarded']));
+    expect(now.blocks.some((b) => 'band' in (JSON.parse(b.paramsJson) as object))).toBe(true);
+    expect(now.logicItems.some((i) => !FAMILIES_0_2_0.includes(i.family as FamilyId))).toBe(true);
+    expect(Object.keys(now.settings)).toEqual(['layout', 'testDate', 'lastSelfCheckJson', 'stressVolume', 'layoutRotation']);
   });
 });

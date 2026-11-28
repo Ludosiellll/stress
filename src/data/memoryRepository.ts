@@ -1,12 +1,14 @@
 import { defaultModuleState, MODULE_IDS } from '../engine/derive';
+import { defaultExerciseState, type ExerciseState } from '../engine/deriveLogic';
 import type { Rating } from '../engine/elo';
 import type { ModuleState } from '../engine/planner';
-import type { BlockModuleId, FamilyId, ModuleId } from '../engine/types';
-import { assertBlockPayload, defaultSettings, LOG_LIMIT, SETTINGS_KEYS, type HistoryTable, type Repository } from './repository';
+import { LOGIC_EXERCISE_IDS, type BlockModuleId, type LogicExerciseId, type ModuleId, type SeriesRatingKey } from '../engine/types';
+import { assertBlockPayload, defaultSettings, exerciseStateRow, LOG_LIMIT, SETTINGS_KEYS, type HistoryTable, type Repository } from './repository';
 import type {
   BlockLevelRow,
   BlockRow,
   DiagnosticRow,
+  ExerciseStateRow,
   LogicItemRow,
   LogRow,
   SessionRow,
@@ -59,7 +61,8 @@ export class MemoryRepository implements Repository {
   private readonly diagnostics: DiagnosticRow[] = [];
   private readonly wellbeing: WellbeingRow[] = [];
   private readonly moduleStates = new Map<ModuleId, ModuleState>();
-  private ratings = new Map<FamilyId, Rating>();
+  private ratings = new Map<SeriesRatingKey, Rating>();
+  private exerciseStates = new Map<LogicExerciseId, ExerciseStateRow>();
   private readonly settings = new Map<keyof Settings, unknown>();
   private log: LogRow[] = [];
 
@@ -188,12 +191,22 @@ export class MemoryRepository implements Repository {
     return Promise.resolve();
   }
 
-  getRatings(): Promise<Map<FamilyId, Rating>> {
+  getRatings(): Promise<Map<SeriesRatingKey, Rating>> {
     return Promise.resolve(copy(this.ratings));
   }
 
-  saveRatings(r: ReadonlyMap<FamilyId, Rating>): Promise<void> {
+  saveRatings(r: ReadonlyMap<SeriesRatingKey, Rating>): Promise<void> {
     this.ratings = new Map([...r].map(([f, rating]) => [f, copy(rating)]));
+    return Promise.resolve();
+  }
+
+  getExerciseStates(): Promise<Record<LogicExerciseId, ExerciseState>> {
+    const entries = LOGIC_EXERCISE_IDS.map((e) => [e, copy(this.exerciseStates.get(e) ?? defaultExerciseState(e))] as const);
+    return Promise.resolve(Object.fromEntries(entries) as Record<LogicExerciseId, ExerciseState>);
+  }
+
+  saveExerciseStates(s: Readonly<Record<LogicExerciseId, ExerciseState>>): Promise<void> {
+    this.exerciseStates = new Map(LOGIC_EXERCISE_IDS.map((e) => [e, exerciseStateRow(e, s[e])]));
     return Promise.resolve();
   }
 

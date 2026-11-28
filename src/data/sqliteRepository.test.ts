@@ -187,6 +187,35 @@ describe('SqliteRepository (sql.js)', () => {
     ]);
   });
 
+  it('stores the exercise states in exercise_state, one row per exercise; a row of no exercise is skipped (spec §10.2)', async () => {
+    const { exec, repo } = await fresh();
+    const states = await repo.getExerciseStates();
+    await repo.saveExerciseStates({
+      ...states,
+      percent: { exercise: 'percent', rating: 1005.5, n: 1, pace: 2, paceWindow: [true, false], lastTrainedAt: '2026-12-01T08:01:00.000Z', sets: 1 },
+    });
+    const rows = await exec.select<Record<string, unknown>>(
+      'SELECT exercise, rating, n, pace, pace_window_json, last_trained_at, sets, typeof(updated_at) AS updated FROM exercise_state ORDER BY rowid',
+    );
+    expect(rows.map((r) => r.exercise)).toEqual(['mental', 'written', 'percent', 'problems', 'numseries', 'words', 'proverbs', 'inference', 'details']);
+    expect(rows[2]).toEqual({
+      exercise: 'percent',
+      rating: 1005.5,
+      n: 1,
+      pace: 2,
+      pace_window_json: '[true,false]',
+      last_trained_at: '2026-12-01T08:01:00.000Z',
+      sets: 1,
+      updated: 'text',
+    });
+    expect(rows[0]).toMatchObject({ rating: 1000, n: 0, pace: 0, pace_window_json: '[]', last_trained_at: null, sets: 0 });
+    await exec.execute(
+      "INSERT INTO exercise_state (exercise, rating, n, pace, pace_window_json, last_trained_at, sets, updated_at) VALUES ('figures', 1, 1, 1, '[]', NULL, 1, 'x')",
+    );
+    expect((await repo.getExerciseStates()).percent.sets).toBe(1);
+    expect(Object.keys(await repo.getExerciseStates())).not.toContain('figures');
+  });
+
   it('enforces foreign keys from the migration', async () => {
     const { exec } = await fresh();
     await expect(

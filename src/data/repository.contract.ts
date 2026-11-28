@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { deriveModuleStates, MODULE_IDS, storedBand } from '../engine/derive';
+import type { ExerciseState } from '../engine/deriveLogic';
+import type { Rating } from '../engine/elo';
 import type { ModuleState } from '../engine/planner';
 import { LOG_LIMIT, type Repository } from './repository';
-import type { FlaggedItem } from '../engine/types';
+import { LOGIC_EXERCISE_IDS, type FlaggedItem, type LogicExerciseId, type SeriesRatingKey } from '../engine/types';
 import type { BlockRow, DiagnosticRow, LogicItemRow, LogRow, SessionRow, Settings, TrialRow, WellbeingRow } from './rows';
 
 export function session(id: string, startedAt: string, over: Partial<SessionRow> = {}): SessionRow {
@@ -567,6 +569,46 @@ export function repositoryContract(make: () => Promise<Repository>): void {
       await repo.saveRatings(new Map());
       expect(await repo.getRatings()).toEqual(new Map());
     });
+
+    it('ratings keep the error-in-series key next to the families (spec §10.4)', async () => {
+      const repo = await make();
+      const ratings = new Map<SeriesRatingKey, Rating>([
+        ['s_replace', { rating: 987.5, n: 4 }],
+        ['letters', { rating: 1010.125, n: 12 }],
+      ]);
+      await repo.saveRatings(ratings);
+      expect(await repo.getRatings()).toEqual(ratings);
+      expect([...(await repo.getRatings()).keys()]).toEqual(['s_replace', 'letters']);
+    });
+
+    it('exercise states: without a cache each of the nine is at 1000, n 0, pace 0, an empty window, never trained, no sets (spec §10.4)', async () => {
+      const repo = await make();
+      const states = await repo.getExerciseStates();
+      expect(Object.keys(states)).toEqual([...LOGIC_EXERCISE_IDS]);
+      for (const exercise of LOGIC_EXERCISE_IDS) {
+        expect(states[exercise], exercise).toEqual({ exercise, rating: 1000, n: 0, pace: 0, paceWindow: [], lastTrainedAt: null, sets: 0 });
+      }
+    });
+
+    it('saveExerciseStates replaces the whole cache', async () => {
+      const repo = await make();
+      const defaults = await repo.getExerciseStates();
+      const first: Record<LogicExerciseId, ExerciseState> = {
+        ...defaults,
+        mental: { exercise: 'mental', rating: 1093.25, n: 40, pace: 3, paceWindow: [true, false, true], lastTrainedAt: T2, sets: 2 },
+        numseries: { exercise: 'numseries', rating: 1000, n: 12, pace: 1, paceWindow: [true], lastTrainedAt: T1, sets: 4 },
+      };
+      await repo.saveExerciseStates(first);
+      expect(await repo.getExerciseStates()).toEqual(first);
+      const second: Record<LogicExerciseId, ExerciseState> = {
+        ...defaults,
+        written: { exercise: 'written', rating: 940.5, n: 6, pace: 0, paceWindow: [false, false], lastTrainedAt: T3, sets: 1 },
+      };
+      await repo.saveExerciseStates(second);
+      expect(await repo.getExerciseStates()).toEqual(second);
+      await repo.saveExerciseStates(defaults);
+      expect(await repo.getExerciseStates()).toEqual(defaults);
+    });
   });
 
   describe('settings', () => {
@@ -710,6 +752,14 @@ export function repositoryContract(make: () => Promise<Repository>): void {
       const fib = ratings.get('fib');
       if (fib) fib.rating = 1;
       expect(await repo.getRatings()).toEqual(new Map([['fib', { rating: 1000, n: 0 }]]));
+
+      const exercises = await repo.getExerciseStates();
+      const window = [true, false];
+      await repo.saveExerciseStates({ ...exercises, percent: { ...exercises.percent, paceWindow: window, sets: 1 } });
+      window.push(true);
+      const read = await repo.getExerciseStates();
+      (read.percent.paceWindow as boolean[]).push(false);
+      expect((await repo.getExerciseStates()).percent).toEqual({ ...exercises.percent, paceWindow: [true, false], sets: 1 });
 
       const settings = await repo.getSettings();
       settings.layout = 'mouse';

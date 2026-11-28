@@ -1,0 +1,212 @@
+{
+  "appVersion": "0.3.0",
+  "moduleStates": {
+    "pzmr": {
+      "module": "pzmr",
+      "lSaved": 6,
+      "sessionEndLevels": [
+        6
+      ],
+      "savedHistory": [
+        6
+      ],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-03T09:00:04.000Z",
+      "lifetimeBlocks": 8
+    },
+    "szmr": {
+      "module": "szmr",
+      "lSaved": 0,
+      "sessionEndLevels": [
+        0,
+        0,
+        6
+      ],
+      "savedHistory": [
+        0,
+        0,
+        0
+      ],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-15T09:00:06.000Z",
+      "lifetimeBlocks": 10
+    },
+    "gonogo": {
+      "module": "gonogo",
+      "lSaved": 5.333333333333,
+      "sessionEndLevels": [
+        4,
+        5.333333333333,
+        8.6666666666665
+      ],
+      "savedHistory": [
+        4,
+        4.6666666666665,
+        5.333333333333
+      ],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-16T09:00:14.000Z",
+      "lifetimeBlocks": 9
+    },
+    "rdo": {
+      "module": "rdo",
+      "lSaved": 6,
+      "sessionEndLevels": [
+        6
+      ],
+      "savedHistory": [
+        6
+      ],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-03T09:03:23.000Z",
+      "lifetimeBlocks": 5
+    },
+    "gorbov": {
+      "module": "gorbov",
+      "lSaved": 11,
+      "sessionEndLevels": [
+        6,
+        11,
+        12.5
+      ],
+      "savedHistory": [
+        6,
+        8.5,
+        11
+      ],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-16T09:00:26.000Z",
+      "lifetimeBlocks": 9
+    },
+    "schulte": {
+      "module": "schulte",
+      "lSaved": 6,
+      "sessionEndLevels": [
+        6
+      ],
+      "savedHistory": [
+        6
+      ],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-03T09:05:35.000Z",
+      "lifetimeBlocks": 3
+    },
+    "stroop": {
+      "module": "stroop",
+      "lSaved": 3.375000000001,
+      "sessionEndLevels": [
+        3.500000000001,
+        3.250000000001
+      ],
+      "savedHistory": [
+        3.500000000001,
+        3.375000000001
+      ],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-16T09:00:20.000Z",
+      "lifetimeBlocks": 6
+    },
+    "taskswitch": {
+      "module": "taskswitch",
+      "lSaved": 2.0846979107855,
+      "sessionEndLevels": [
+        2.2575757575760003,
+        1.9118200639950003
+      ],
+      "savedHistory": [
+        2.2575757575760003,
+        2.0846979107855
+      ],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-15T09:00:12.000Z",
+      "lifetimeBlocks": 6
+    },
+    "pomeh": {
+      "module": "pomeh",
+      "lSaved": 2,
+      "sessionEndLevels": [
+        1.333333333333,
+        2.666666666667
+      ],
+      "savedHistory": [
+        1.333333333333,
+        2
+      ],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-16T09:00:08.000Z",
+      "lifetimeBlocks": 8
+    },
+    "memory": {
+      "module": "memory",
+      "lSaved": 2.4444444444449998,
+      "sessionEndLevels": [
+        2.4444444444449998,
+        4.611111111112,
+        1.9166666666674999
+      ],
+      "savedHistory": [
+        2.4444444444449998,
+        3.5277777777784998,
+        2.4444444444449998
+      ],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-15T09:00:18.000Z",
+      "lifetimeBlocks": 9
+    },
+    "numseries": {
+      "module": "numseries",
+      "lSaved": 0,
+      "sessionEndLevels": [],
+      "savedHistory": [],
+      "plateau": false,
+      "lastTrainedAt": "2026-10-16T09:00:38.000Z",
+      "lifetimeBlocks": 21
+    }
+  },
+  "ratings": {
+    "opcycle": {
+      "rating": 1212.3317933863377,
+      "n": 6
+    },
+    "second": {
+      "rating": 1132.7643002482864,
+      "n": 5
+    },
+    "alt": {
+      "rating": 1138.6998210445897,
+      "n": 8
+    },
+    "powers": {
+      "rating": 1213.563804637064,
+      "n": 6
+    },
+    "primes": {
+      "rating": 1128.5757498311837,
+      "n": 5
+    },
+    "linrec": {
+      "rating": 1122.7822684825094,
+      "n": 4
+    },
+    "addsub": {
+      "rating": 1096.5120607377407,
+      "n": 8
+    },
+    "letters": {
+      "rating": 1081.3973222300501,
+      "n": 5
+    },
+    "geom": {
+      "rating": 974.6226879126648,
+      "n": 6
+    },
+    "arith": {
+      "rating": 1003.4992130893824,
+      "n": 3
+    },
+    "fib": {
+      "rating": 1221.8122663765996,
+      "n": 7
+    }
+  }
+}

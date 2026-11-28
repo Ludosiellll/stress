@@ -278,6 +278,9 @@ mod tests {
     /// answer_text, given_text, d_eff, review_stage of an item (migration 3).
     type NewItemColumns = (Option<String>, Option<String>, Option<f64>, Option<i64>);
 
+    /// Every column of an exercise_state row (migration 3), in table order.
+    type ExerciseStateColumns = (String, f64, i64, i64, String, Option<String>, i64, String);
+
     /// Every table of a 0.3.0 database (migrations 1–2).
     const TABLES_0_3_0: [&str; 10] = [
         "sessions",
@@ -452,6 +455,54 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+            // The cache row reads back with its values and its SQLite types (rating stays REAL, n INTEGER).
+            let state: ExerciseStateColumns = sqlx::query_as(
+                "SELECT exercise, rating, n, pace, pace_window_json, last_trained_at, sets, updated_at FROM exercise_state",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                state,
+                (
+                    "percent".to_string(),
+                    1005.5,
+                    1,
+                    0,
+                    "[true]".to_string(),
+                    Some("2026-12-01T08:01:00.000Z".to_string()),
+                    1,
+                    "2026-12-01T08:30:00.000Z".to_string()
+                )
+            );
+            let types: (String,) = sqlx::query_as(
+                "SELECT typeof(exercise) || ' ' || typeof(rating) || ' ' || typeof(n) || ' ' || typeof(pace) || ' ' ||
+                        typeof(pace_window_json) || ' ' || typeof(last_trained_at) || ' ' || typeof(sets) || ' ' || typeof(updated_at)
+                 FROM exercise_state",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(types.0, "text real integer integer text text integer text");
+            // rating is NOT NULL: a NaN that reached the bridge as null cannot be stored.
+            let null_rating = sqlx::query(
+                "INSERT INTO exercise_state (exercise, rating, n, pace, pace_window_json, last_trained_at, sets, updated_at)
+                   VALUES ('mental', NULL, 0, 0, '[]', NULL, 0, '2026-12-01T08:30:00.000Z')",
+            )
+            .execute(&pool)
+            .await
+            .unwrap_err();
+            assert!(
+                null_rating
+                    .to_string()
+                    .contains("NOT NULL constraint failed: exercise_state.rating"),
+                "{null_rating}"
+            );
+            let rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM exercise_state")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(rows, (1,));
         });
     }
 

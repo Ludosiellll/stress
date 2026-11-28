@@ -15,7 +15,7 @@ import {
 import { R0, updateRating, type Rating } from './elo';
 import { effectiveDifficulty } from './itemLimit';
 import { L_NORM } from './planner';
-import type { BlockFlag, BlockModuleId, FamilyId, SessionKind } from './types';
+import { ALL_PATTERN_IDS, patternOwner, type BlockFlag, type BlockModuleId, type FamilyId, type SessionKind } from './types';
 
 interface S {
   id: string;
@@ -445,11 +445,31 @@ describe('deriveRatings', () => {
     expect(at(12000)).toEqual(updateRating(start, dEff, false));
   });
 
-  it('skips the items of every other pattern: the ratings are the series families\' (0.4.0 rows)', () => {
-    const family = { family: 'geom', difficulty: 900, correct: true, timeMs: 5000, timeLimitMs: null } as const;
-    const others = (['m_addsub', 'p_of', 'v_odd', 'k_fact', 's_replace'] as const).map((p) => ({ ...family, family: p, correct: false }));
-    expect(deriveRatings(others)).toEqual(new Map());
-    expect(deriveRatings([...others, family, ...others])).toEqual(deriveRatings([family]));
+  it('rates the series families and the error in a series only: every other pattern is skipped (spec §10.7)', () => {
+    const base = { difficulty: 900, correct: true, timeMs: 5000, timeLimitMs: 20_000 } as const;
+    for (const p of ALL_PATTERN_IDS) {
+      const ratings = deriveRatings([{ ...base, family: p }]);
+      expect([...ratings.keys()], p).toEqual(patternOwner(p) === 'numseries' ? [p] : []);
+    }
+    const others = (['m_addsub', 'p_of', 'v_odd', 'k_fact', 'l_cat', 'd_numbers'] as const).map((p) => ({ ...base, family: p, correct: false }));
+    const series = [{ ...base, family: 's_replace' }, { ...base, family: 'letters', correct: false }] as const;
+    const ratings = deriveRatings([...others, ...series, ...others]);
+    expect([...ratings.keys()]).toEqual(['s_replace', 'letters']);
+    expect(ratings).toEqual(deriveRatings(series));
+    const start: Rating = { rating: R0, n: 0 };
+    expect(ratings.get('s_replace')).toEqual(updateRating(start, effectiveDifficulty(900, 20_000), true));
+    expect(ratings.get('letters')).toEqual(updateRating(start, effectiveDifficulty(900, 20_000), false));
+  });
+
+  it('a 0.4.0 row moves by its stored D_eff; a row without one by the D_eff of its limit, as before', () => {
+    const start: Rating = { rating: R0, n: 0 };
+    const row = { family: 's_replace', difficulty: 950, correct: true, timeMs: 9000, timeLimitMs: 11_900 } as const;
+    expect(deriveRatings([{ ...row, dEff: 1234.5 }]).get('s_replace')).toEqual(updateRating(start, 1234.5, true));
+    const old = updateRating(start, effectiveDifficulty(950, 11_900), true);
+    expect(deriveRatings([{ ...row, dEff: null }]).get('s_replace')).toEqual(old);
+    expect(deriveRatings([row]).get('s_replace')).toEqual(old);
+    // The success rule is the stored limit's either way.
+    expect(deriveRatings([{ ...row, dEff: 1234.5, timeMs: 12_000 }]).get('s_replace')).toEqual(updateRating(start, 1234.5, false));
   });
 
   it('rebuild gives W1 ratings for rows without a limit', () => {

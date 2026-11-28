@@ -12,7 +12,7 @@ import { OVERLOAD_LEVEL_STEP, isTestFormat, warmupLevel, type ModuleState, type 
 import { stabilityOf } from '../engine/reaction/stability';
 import type { BlockTimeline, TrialResult } from '../engine/reaction/types';
 import { readinessOfLatest } from '../engine/readiness';
-import { BAND_MODULES, isBandModule, isModuleId, isReactionModule, type BlockFlag, type FamilyId, type LayoutId, type ModuleId } from '../engine/types';
+import { BAND_MODULES, isBandModule, isModuleId, isReactionModule, type BlockFlag, type LayoutId, type ModuleId, type SeriesRatingKey } from '../engine/types';
 import { CARD_LESSON } from '../modules/memory/params';
 import { memorySpan, scoreMemoryBlock, type MemoryAnswer } from '../modules/memory/score';
 import { bandIndex } from '../modules/reaction/common';
@@ -352,7 +352,7 @@ export class SessionController {
   private readonly counted: boolean;
   /** Module states as of session start (L_saved, last training, lifetime blocks). */
   private readonly states: Record<ModuleId, ModuleState>;
-  private ratings: Map<FamilyId, Rating>;
+  private ratings: Map<SeriesRatingKey, Rating>;
 
   /** Replaced before start() resolves. */
   private current: Step = { kind: 'wellbeing' };
@@ -414,7 +414,7 @@ export class SessionController {
     o: SessionStartOptions,
     scale: number,
     states: Record<ModuleId, ModuleState>,
-    ratings: Map<FamilyId, Rating>,
+    ratings: Map<SeriesRatingKey, Rating>,
     earlierDiagnostics: PastDiagnostic[] | null,
     read: HistoryRead | null,
   ) {

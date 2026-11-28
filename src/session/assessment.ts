@@ -4,7 +4,7 @@ import { R0, type Rating } from '../engine/elo';
 import { levelStep, R_FORMAT, ratingStep, stepName, type LevelStep, type RatingStep } from '../engine/levelSteps';
 import { cutText, gradeByBands, NORM_HINTS, NORMS, type NormTable } from '../engine/norms';
 import { L_NORM, type ModuleState } from '../engine/planner';
-import { MODULE_IDS, isBandModule, isModuleRow, type FamilyId, type ModuleId, type SessionKind } from '../engine/types';
+import { MODULE_IDS, isBandModule, isModuleRow, type ModuleId, type ModuleRow, type SeriesRatingKey, type SessionKind } from '../engine/types';
 import { changeText, describeChanges, type DescribeContext, type ParamChange } from '../modules/describe';
 import { isMemoryMode } from '../modules/memory/params';
 import { TRAINING_FAMILIES } from '../modules/numseries/families';
@@ -78,7 +78,7 @@ const MIN_RATED_ITEMS = 10;
  * The mean rating of the training families with at least 10 items; R0 when none has (spec §6.1). New families at R0
  * would otherwise lower the step on the day of the update; the held-out ones have no rating.
  */
-export function meanFamilyRating(ratings: ReadonlyMap<FamilyId, Rating>): number {
+export function meanFamilyRating(ratings: ReadonlyMap<SeriesRatingKey, Rating>): number {
   const rated = TRAINING_FAMILIES.flatMap((f) => {
     const r = ratings.get(f);
     return r !== undefined && r.n >= MIN_RATED_ITEMS ? [r.rating] : [];
@@ -121,11 +121,8 @@ export function formatMetric(module: ModuleId, value: number): string {
   }
 }
 
-/** A block of one of the 11 modules: the only blocks assessed. */
-type ModuleRow = BlockRow & { module: ModuleId };
-
 /** Norm lines of the block; without any, the hint of its variant or, for a band module, of its module (if there is one). */
-function normTexts(row: ModuleRow, variant: VariantKey | null, kind: SessionKind): string[] {
+function normTexts(row: ModuleRow<BlockRow>, variant: VariantKey | null, kind: SessionKind): string[] {
   const samples = normSamples(row, kind);
   if (samples.length > 0) return samples.map(normLine);
   const hint = HINTS.get(isBandModule(row.module) ? row.module : (variant ?? ''));
@@ -149,7 +146,7 @@ const lowerFirst = (s: string): string => s.charAt(0).toLocaleLowerCase('ru') + 
  * (A-R14; the card of 0.2.0 is not played any more). A band module's window rests on the floors of its bands (F3; a band
  * without history takes the chain from the band below).
  */
-function paramChanges(row: ModuleRow, next: number, floors: WindowFloors | null): ParamChange[] {
+function paramChanges(row: ModuleRow<BlockRow>, next: number, floors: WindowFloors | null): ParamChange[] {
   const { module } = row;
   if (module === 'gorbov') {
     const task = gorbovTaskOf(row);
@@ -167,7 +164,7 @@ function paramChanges(row: ModuleRow, next: number, floors: WindowFloors | null)
  * «; перегрузка», for a band module's overload block «; перегрузка: нагрузка полосы 3» (Р29): the band whose load it
  * played, from paramsJson.loadBand (an older row has none and keeps the plain note).
  */
-function overloadNote(row: ModuleRow): string {
+function overloadNote(row: ModuleRow<BlockRow>): string {
   const loadBand = parseObject(row.paramsJson)?.['loadBand'];
   return isBandModule(row.module) && typeof loadBand === 'number' && Number.isInteger(loadBand)
     ? `; перегрузка: нагрузка полосы ${String(loadBand)}`
@@ -192,7 +189,7 @@ function shownRatingStep(meanRating: number): { R: string; s: RatingStep; toNext
  * Step and goal by level: lAfter, or lBefore (the played level) for an overload block, which has no goal (О4, Р29).
  * Both come from the shown level (A-R7); the parameters come from the level the next block plays.
  */
-function levelLines(row: ModuleRow, floors: WindowFloors | null): Pick<BlockAssessment, 'step' | 'goal'> {
+function levelLines(row: ModuleRow<BlockRow>, floors: WindowFloors | null): Pick<BlockAssessment, 'step' | 'goal'> {
   const overload = row.flags.includes('overload');
   const played = !movesLevel(row.flags);
   const { L, Lnorm, s, toNext } = shownLevelStep(row.module, played ? row.lBefore : row.lAfter);
@@ -223,12 +220,12 @@ function entryDetail(module: ModuleId, entry: HistoryEntry): string {
 }
 
 /** The key metric of a block that itself enters the history; null: it does not (no number, overload, …). */
-function keptValue(row: ModuleRow, kind: SessionKind): number | null {
+function keptValue(row: ModuleRow<BlockRow>, kind: SessionKind): number | null {
   return entersHistory(row.flags, kind) ? keyMetric(row) : null;
 }
 
 /** Only a block that itself enters the history is marked; values compare as shown (О2). */
-function mark(row: ModuleRow, kind: SessionKind, stats: HistoryStats): string {
+function mark(row: ModuleRow<BlockRow>, kind: SessionKind, stats: HistoryStats): string {
   const value = keptValue(row, kind);
   if (value === null) return '';
   const better = (a: number, b: number): boolean => (KEY_METRICS[row.module].better === 'lower' ? a < b : a > b);
@@ -236,7 +233,7 @@ function mark(row: ModuleRow, kind: SessionKind, stats: HistoryStats): string {
   return better(value, stats.last.value) ? BETTER_THAN_LAST : '';
 }
 
-function historyLine(row: ModuleRow, variant: VariantKey | null, ctx: AssessContext): string | null {
+function historyLine(row: ModuleRow<BlockRow>, variant: VariantKey | null, ctx: AssessContext): string | null {
   if (ctx.history === null || variant === null) return null;
   const stats = historyStats(ctx.history.get(variant) ?? [], ctx.now, KEY_METRICS[row.module].better);
   if (stats === null) return keptValue(row, ctx.kind) === null ? FIRST_BLOCK : FIRST_BLOCK_KEPT;

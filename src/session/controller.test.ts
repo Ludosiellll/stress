@@ -3501,7 +3501,7 @@ describe('SessionController — number series', () => {
     const second = expectStep(h.c, 'numseries_block');
     const ratings = await h.repo.getRatings();
     const { generateBlockItems } = await import('../modules/numseries/generate');
-    const numbers = new Map([...ratings].map(([f, r]) => [f, r.rating]));
+    const numbers = new Map([...ratings].flatMap(([f, r]) => (f === 's_replace' ? [] : [[f, r.rating] as const])));
     expect(second.items).toEqual(generateBlockItems(numbers, 10, createRng(deriveSeed(21, '0:1:0'))));
   });
 

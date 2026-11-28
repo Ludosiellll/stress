@@ -1,10 +1,12 @@
+import type { ExerciseState } from '../engine/deriveLogic';
 import type { Rating } from '../engine/elo';
 import type { ModuleState } from '../engine/planner';
-import type { BlockModuleId, FamilyId, ModuleId } from '../engine/types';
+import type { BlockModuleId, LogicExerciseId, ModuleId, SeriesRatingKey } from '../engine/types';
 import type {
   BlockLevelRow,
   BlockRow,
   DiagnosticRow,
+  ExerciseStateRow,
   LogicItemRow,
   LogRow,
   SessionRow,
@@ -68,10 +70,14 @@ export interface Repository {
   /** Cache (rebuildable from history): every module, defaults where nothing was saved. */
   getModuleStates(): Promise<Record<ModuleId, ModuleState>>;
   saveModuleState(s: ModuleState): Promise<void>;
-  /** Cache (rebuildable from history): only families that have a saved rating. */
-  getRatings(): Promise<Map<FamilyId, Rating>>;
-  /** Replaces the whole ratings cache with the given map (families not in it are dropped). */
-  saveRatings(r: ReadonlyMap<FamilyId, Rating>): Promise<void>;
+  /** Cache (rebuildable from history): only the series keys (families, s_replace) that have a saved rating. */
+  getRatings(): Promise<Map<SeriesRatingKey, Rating>>;
+  /** Replaces the whole ratings cache with the given map (keys not in it are dropped). */
+  saveRatings(r: ReadonlyMap<SeriesRatingKey, Rating>): Promise<void>;
+  /** Cache (rebuildable from history, spec §10.4): the nine exercises, defaultExerciseState where nothing was saved. */
+  getExerciseStates(): Promise<Record<LogicExerciseId, ExerciseState>>;
+  /** Replaces the whole cache: one row per exercise, each stored under its key. */
+  saveExerciseStates(s: Readonly<Record<LogicExerciseId, ExerciseState>>): Promise<void>;
   /** Defaults: DEFAULT_SETTINGS, every list a fresh copy. */
   getSettings(): Promise<Settings>;
   /** Writes only the given keys. */
@@ -120,6 +126,11 @@ export const SETTINGS_KEYS: readonly (keyof Settings)[] = [
 /** A deep copy of DEFAULT_SETTINGS: getSettings starts from it. */
 export function defaultSettings(): Settings {
   return structuredClone(DEFAULT_SETTINGS);
+}
+
+/** The row of one exercise's state, stored under its key `exercise` (saveExerciseStates); the window is a copy. */
+export function exerciseStateRow(exercise: LogicExerciseId, s: ExerciseState): ExerciseStateRow {
+  return { exercise, rating: s.rating, n: s.n, pace: s.pace, paceWindow: [...s.paceWindow], lastTrainedAt: s.lastTrainedAt, sets: s.sets };
 }
 
 /** answerText and givenText at most (spec §10.3), in UTF-16 code units: every character an answer is written with is one. */

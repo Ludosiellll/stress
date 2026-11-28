@@ -1,3 +1,6 @@
 # sqlx stores a checksum of each applied migration and refuses a changed file;
 # keep migration bytes identical on every checkout (Windows CI included).
 src-tauri/migrations/*.sql text eol=lf
+# Pinned export files (tests/fixtures, scripts/make-fixture.mjs): tests compare their sha256, so keep their bytes on
+# every checkout.
+tests/fixtures/*.json text eol=lf

@@ -1,6 +1,5 @@
 import { localDayNumber } from '../engine/dates';
-import { MODULE_IDS, type BlockFlag, type LayoutId, type SessionKind } from '../engine/types';
-import { ALL_FAMILIES } from '../modules/numseries/families';
+import { BLOCK_MODULE_IDS, isPatternId, type BlockFlag, type LayoutId, type PatternId, type SessionKind } from '../engine/types';
 import { ANSWER_TEXT_MAX, GIVEN_TEXT_MAX } from './repository';
 import type { BlockRow, DiagnosticRow, LogicItemRow, SessionRow, TrialRow, WellbeingRow } from './rows';
 
@@ -149,6 +148,11 @@ class Fields {
     return this.read(field, (v): v is T => (values as readonly unknown[]).includes(v), `одним из: ${values.join(', ')}`);
   }
 
+  /** Any of the task patterns (spec §2.3, §10.5); there are too many to list in the message. */
+  pattern(field: string): PatternId {
+    return this.read(field, (v): v is PatternId => typeof v === 'string' && isPatternId(v), 'видом задания тренажёра');
+  }
+
   flags(field: string): BlockFlag[] {
     const values = keysOf(BLOCK_FLAGS);
     const list = this.read(
@@ -200,7 +204,7 @@ const readSession = (f: Fields): SessionRow => ({
 const readBlock = (f: Fields): BlockRow => ({
   id: f.string('id'),
   sessionId: f.string('sessionId'),
-  module: f.oneOf('module', MODULE_IDS),
+  module: f.oneOf('module', BLOCK_MODULE_IDS),
   lBefore: f.level('lBefore'),
   lAfter: f.level('lAfter'),
   paramsJson: f.string('paramsJson'),
@@ -226,7 +230,7 @@ const readTrial = (f: Fields): TrialRow => ({
 const readLogicItem = (f: Fields): LogicItemRow => ({
   id: f.string('id'),
   blockId: f.string('blockId'),
-  family: f.oneOf('family', ALL_FAMILIES),
+  family: f.pattern('family'),
   seed: f.number('seed'),
   difficulty: f.number('difficulty'),
   answer: f.number('answer'),

@@ -1,6 +1,9 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { deriveModuleStates, deriveRatings, isCountedSession } from '../engine/derive';
+import { defaultExerciseState } from '../engine/deriveLogic';
+import { ALL_PATTERN_IDS, BLOCK_MODULE_IDS, LOGIC_EXERCISE_IDS, patternOwner, type BlockModuleId, type FlaggedItem } from '../engine/types';
 import { recordHistory } from '../testing/history';
+import { asItemRow, PINNED_EXPORTS, pinnedExport, pinnedText } from '../testing/pinnedFiles';
 import { applyMigrations, openSqlJs, sqlJsExecutor } from '../testing/sqlJsExecutor';
 import { parseExportBundle, type ExportBundle } from './bundleSchema';
 import { exportBundle, rebuildCaches } from './export';
@@ -362,6 +365,133 @@ describe.each(TARGETS)('importBundle into %s', (_name, make) => {
       expect(report.diagnostics).toEqual(counts(1, 0));
       expect(report.wellbeing).toEqual(counts(0, 0));
     }
+  });
+});
+
+describe.each(TARGETS)('the pinned files of 0.2.0 and 0.3.0 restore into an empty %s (spec §10.5)', (_name, make) => {
+  it.each(PINNED_EXPORTS)('%s: every row as in the file, the caches rebuilt from it, a second restore adds nothing', async (name) => {
+    const raw = pinnedExport(name);
+    const target = await make();
+    const report = await importBundle(target, parse(pinnedText(name)), { pause: noPause });
+    expect(report).toEqual<ImportReport>({
+      sessions: counts(raw.sessions.length, 0),
+      blocks: { ...counts(raw.blocks.length, 0), failed: 0 },
+      diagnostics: counts(raw.diagnostics.length, 0),
+      wellbeing: counts(raw.wellbeing.length, 0),
+      settingsFilled: ['testDate'],
+      settingsSkipped: [],
+      error: null,
+    });
+    const restored = await history(target);
+    // Row for row as the old release wrote them; the four item fields of 0.4.0 are null.
+    expect(restored).toEqual({
+      sessions: raw.sessions,
+      blocks: raw.blocks,
+      trials: raw.trials,
+      logicItems: raw.logicItems.map(asItemRow),
+      diagnostics: raw.diagnostics,
+      wellbeing: raw.wellbeing,
+    });
+    expect(Object.values(restored).map((rows) => rows.length)).toEqual(
+      [raw.sessions, raw.blocks, raw.trials, raw.logicItems, raw.diagnostics, raw.wellbeing].map((rows) => rows.length),
+    );
+    expect(await target.getSettings()).toMatchObject({ testDate: raw.settings.testDate, layout: 'keyboard' });
+
+    // rebuildCaches ran: levels, series ratings and the exercise states come from the restored history.
+    const kinds = new Map(raw.sessions.map((s) => [s.id, s.kind]));
+    const counted = (sessionId: string): boolean => isCountedSession(kinds.get(sessionId) ?? 'diagnostic');
+    const sets = raw.blocks.filter((b) => b.module === 'numseries' && counted(b.sessionId));
+    expect(await target.getModuleStates()).toEqual(deriveModuleStates(raw.sessions, raw.blocks));
+    const setIds = new Set(sets.map((b) => b.id));
+    expect(await target.getRatings()).toEqual(deriveRatings(raw.logicItems.filter((i) => setIds.has(i.blockId))));
+    const exercises = await target.getExerciseStates();
+    expect(exercises.numseries).toMatchObject({ sets: sets.length, lastTrainedAt: sets.at(-1)?.startedAt });
+    for (const e of LOGIC_EXERCISE_IDS.filter((x) => x !== 'numseries')) expect(exercises[e], e).toEqual(defaultExerciseState(e));
+
+    const again = await importBundle(target, parse(pinnedText(name)), { pause: noPause });
+    expect(again).toEqual<ImportReport>({
+      sessions: counts(0, raw.sessions.length),
+      blocks: { ...counts(0, raw.blocks.length), failed: 0 },
+      diagnostics: counts(0, raw.diagnostics.length),
+      wellbeing: counts(0, raw.wellbeing.length),
+      settingsFilled: [],
+      settingsSkipped: [],
+      error: null,
+    });
+    expect(await history(target)).toEqual(restored);
+  });
+
+  it('lessons seen, marked tasks and the other local settings of a file are never taken (spec §10.5, §10.6)', async () => {
+    const flagged: FlaggedItem = { pattern: 'p_of', seed: 42, targetD: 1150, given: '12,5', at: T1, appVersion: '0.4.0' };
+    const local = { theme: 'dark', lessonsSeen: ['chain', 'motion'], flaggedItems: [flagged], mockPostponedOn: '2026-12-02', checkPostponedOn: '2026-12-03' };
+    const raw = pinnedExport('export-0.3.0.json');
+    const text = JSON.stringify({ ...raw, settings: { ...raw.settings, layout: 'pult', stressVolume: 90, layoutRotation: false, ...local } });
+    const target = await make();
+    const report = await importBundle(target, parse(text), { pause: noPause });
+    expect(report.settingsFilled).toEqual(['testDate', 'layout']);
+    expect(await target.getSettings()).toEqual({
+      layout: 'pult',
+      testDate: raw.settings.testDate,
+      lastSelfCheckJson: null,
+      stressVolume: 60,
+      layoutRotation: true,
+      theme: 'light',
+      lessonsSeen: [],
+      flaggedItems: [],
+      mockPostponedOn: null,
+      checkPostponedOn: null,
+    });
+    expect(await target.storedSettingKeys()).toEqual(new Set(['testDate', 'layout']));
+  });
+
+  it('a 0.4.0 history goes through the file whole: every block module and every task pattern, the caches rebuilt', async () => {
+    const source = await make();
+    const at = (minute: number): string => new Date(Date.parse(T1) + minute * 60_000).toISOString();
+    await source.addSessions([
+      session('logic', at(0), { kind: 'logic', appVersion: '0.4.0' }),
+      session('mock', at(200), { kind: 'mock', appVersion: '0.4.0', phase: 'none' }),
+      session('train', at(300), { appVersion: '0.4.0' }),
+    ]);
+    const sessionOf = (m: BlockModuleId): string => (m === 'mock' ? 'mock' : LOGIC_EXERCISE_IDS.some((e) => e === m) ? 'logic' : 'train');
+    let minute = 0;
+    for (const module of BLOCK_MODULE_IDS) {
+      minute += 5;
+      // Each exercise's set holds every pattern of it; the «Как на тесте» block its own pattern.
+      const patterns = ALL_PATTERN_IDS.filter((p) => patternOwner(p) === module);
+      const id = `b-${module}`;
+      const set = patterns.length > 0;
+      await source.addBlock(
+        block(id, sessionOf(module), at(minute), set ? { module, lBefore: 0, lAfter: 0, score: 0.5, paramsJson: '{"exercise":"x"}' } : { module }),
+        set ? [] : [trial(`t-${module}`, id, 0)],
+        patterns.map((family, k) =>
+          item(`i-${family}`, id, at(minute + k / 100), {
+            family,
+            answer: 0,
+            given: null,
+            answerText: `#${String(k)}`,
+            givenText: k % 2 === 0 ? null : '#0',
+            dEff: 900 + k,
+            reviewStage: ([null, 1, 2, 3] as const)[k % 4] ?? null,
+            correct: k % 3 !== 0,
+            timeMs: 5000 + k,
+            timeLimitMs: 20_000,
+          }),
+        ),
+      );
+    }
+    const target = await make();
+    const report = await importBundle(target, parse(await exportBundle(source, '0.4.0')), { pause: noPause });
+    expect(report.error).toBeNull();
+    const restored = await history(target);
+    expect(restored).toEqual(await history(source));
+    expect(new Set(restored.blocks.map((b) => b.module))).toEqual(new Set(BLOCK_MODULE_IDS));
+    expect(new Set(restored.logicItems.map((i) => i.family))).toEqual(new Set(ALL_PATTERN_IDS));
+    await rebuildCaches(source);
+    expect(await target.getExerciseStates()).toEqual(await source.getExerciseStates());
+    expect(await target.getRatings()).toEqual(await source.getRatings());
+    // Every exercise played one set of the «Счёт и логика» session; «Как на тесте» moves nothing.
+    for (const e of LOGIC_EXERCISE_IDS) expect((await target.getExerciseStates())[e].sets, e).toBe(1);
+    expect((await target.getRatings()).has('s_replace')).toBe(true);
   });
 });
 

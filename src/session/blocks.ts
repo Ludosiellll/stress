@@ -21,6 +21,7 @@ import {
   type LayoutId,
   type ModuleId,
   type ReactionModuleId,
+  type SeriesRatingKey,
   type SessionKind,
   type TableModuleId,
 } from '../engine/types';
@@ -592,7 +593,7 @@ export function buildBlock(
   plan: BlockPlan,
   seed: number,
   layout: LayoutId,
-  ratings: ReadonlyMap<FamilyId, Rating>,
+  ratings: ReadonlyMap<SeriesRatingKey, Rating>,
   { tableSeed, seriesForm }: SharedSeeds = {},
 ): { step: BlockStep; paramsJson: string } {
   switch (plan.kind) {
@@ -652,7 +653,7 @@ export function buildBlock(
       // Diagnostic items have no per-item limit: the total limit applies, as in 0.1.0 (R19, R36).
       const items: TimedSeriesItem[] = plan.diagnostic
         ? diagnosticFormItems(plan.count, seriesForm)
-        : generateBlockItems(new Map([...ratings].map(([f, r]) => [f, r.rating])), plan.count, createRng(seed));
+        : generateBlockItems(familyRatings(ratings), plan.count, createRng(seed));
       const { totalLimitMs } = plan;
       return {
         step: { kind: 'numseries_block', items, totalLimitMs },
@@ -768,11 +769,16 @@ export function scoreSeries(step: StepOf<'numseries_block'>, answers: readonly S
   });
 }
 
+/** The ratings of the families as the 0.3.0 series generator reads them; s_replace (0.4.0) has sets of its own. */
+function familyRatings(ratings: ReadonlyMap<SeriesRatingKey, Rating>): Map<FamilyId, number> {
+  return new Map([...ratings].flatMap(([key, r]) => (key === 's_replace' ? [] : [[key, r.rating] as const])));
+}
+
 /** Elo per family after the block's items, in order, at each item's effective difficulty (as deriveRatings, R36). */
 export function updatedRatings(
-  ratings: ReadonlyMap<FamilyId, Rating>,
+  ratings: ReadonlyMap<SeriesRatingKey, Rating>,
   outcomes: readonly SeriesOutcome[],
-): Map<FamilyId, Rating> {
+): Map<SeriesRatingKey, Rating> {
   const next = new Map(ratings);
   for (const o of outcomes) {
     const current = next.get(o.item.family) ?? { rating: R0, n: 0 };

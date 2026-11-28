@@ -1,4 +1,4 @@
-import type { BlockFlag, BlockModuleId, FlaggedItem, LayoutId, LessonId, PatternId, SessionKind } from '../engine/types';
+import type { BlockFlag, BlockModuleId, FlaggedItem, LayoutId, LessonId, LogicExerciseId, PatternId, SessionKind } from '../engine/types';
 
 /** History rows are append-only (§8.1); `finishSession` is the only update. IDs are UUID v4, dates ISO strings. */
 export interface SessionRow {
@@ -78,6 +78,17 @@ export interface LogicItemRow {
   dEff: number | null;
   /** The repetition number of «работа над ошибками»; null: an ordinary item. */
   reviewStage: 1 | 2 | 3 | null;
+}
+
+/** A row of the exercise_state cache (spec §10.3): an ExerciseState as stored. */
+export interface ExerciseStateRow {
+  exercise: LogicExerciseId;
+  rating: number;
+  n: number;
+  pace: number;
+  paceWindow: boolean[];
+  lastTrainedAt: string | null;
+  sets: number;
 }
 
 export interface DiagnosticRow {

@@ -26,6 +26,7 @@ import {
   type LayoutId,
   type ModuleId,
   type ReactionModuleId,
+  type SeriesRatingKey,
 } from '../engine/types';
 import { createRng, deriveSeed } from '../engine/rng';
 import { sdTrimmed } from '../engine/stats';
@@ -1346,7 +1347,7 @@ describe('number series', () => {
     });
     fc.assert(
       fc.property(fc.array(fc.array(item, { minLength: 1, maxLength: 10 }), { minLength: 1, maxLength: 3 }), (blocks) => {
-        let live = new Map<FamilyId, Rating>();
+        let live = new Map<SeriesRatingKey, Rating>();
         const rows = blocks.flatMap((block, b) => {
           const s: StepOf<'numseries_block'> = {
             kind: 'numseries_block',

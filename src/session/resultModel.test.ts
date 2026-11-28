@@ -18,6 +18,8 @@ import {
   type ResultHistory,
   type WarmupToday,
 } from './resultModel';
+import { BAND_MODULES, MODULE_IDS } from '../engine/types';
+import { pinnedExport, type OldExport } from '../testing/pinnedFiles';
 
 const DAY_MS = 86_400_000;
 const T0 = Date.parse('2026-11-01T09:00:00.000Z');
@@ -1157,5 +1159,77 @@ describe('sessionOutcomes with an unreadable block date', () => {
     expect(o?.usual).toBeNull();
     expect(o?.verdict).toBe('first');
     expect(detailIds(o as ExerciseOutcome)).not.toContain('best');
+  });
+});
+
+describe('the pinned export files of 0.2.0 and 0.3.0 (Review Focus 1, U-R13)', () => {
+  const classOfRow = (b: BlockRow): string => (b.flags.includes('warmup') ? 'warmup' : b.flags.includes('test_format') ? 'long_run' : 'play');
+
+  /** The segments of a file's training and free sessions, as the history groups them: runs of one module and class. */
+  function segmentsOfFile(file: OldExport): BlockRow[][] {
+    const counted = new Set(file.sessions.filter((s) => s.kind !== 'diagnostic').map((s) => s.id));
+    const out: BlockRow[][] = [];
+    for (const b of file.blocks) {
+      if (!counted.has(b.sessionId)) continue;
+      const current = out.at(-1);
+      const last = current?.at(-1);
+      if (current !== undefined && last?.sessionId === b.sessionId && last.module === b.module && classOfRow(last) === classOfRow(b)) current.push(b);
+      else out.push([b]);
+    }
+    return out;
+  }
+
+  /** `segment` played again `later`, in a session of its own. */
+  const playedAgain = (segment: readonly BlockRow[], later: number): BlockRow[] =>
+    segment.map((b, i) => ({ ...b, id: `again-${b.id}`, sessionId: 'today', startedAt: new Date(later + i * 60_000).toISOString() }));
+
+  it('the history of the 0.3.0 file gives «обычно» to every exercise with blocks in the file, whatever it played', () => {
+    const file = pinnedExport('export-0.3.0.json');
+    const history = buildResultHistory(file.blocks, file.sessions);
+    const later = Date.parse(file.blocks.at(-1)?.startedAt ?? '') + DAY_MS;
+    const segments = segmentsOfFile(file).filter((seg) => classOfRow(seg[0] as BlockRow) !== 'warmup');
+    expect(new Set(segments.map((seg) => seg[0]?.module))).toEqual(new Set(MODULE_IDS));
+    // Every kind of result in the file (main, boosted, long run, set; each variant) played again a day later.
+    const checked = new Set<string>();
+    for (const segment of segments.reverse()) {
+      const o = exerciseOutcome({ blocks: playedAgain(segment, later), history, now: new Date(later) });
+      const key = `${o.exercise}|${o.identity}|${o.variant}`;
+      if (checked.has(key)) continue;
+      checked.add(key);
+      expect(o.usual, key).not.toBeNull();
+      expect(o.verdict, key).not.toBe('first');
+    }
+    expect([...checked].map((k) => k.split('|')[1])).toEqual(expect.arrayContaining(['main', 'boosted', 'long_run', 'set']));
+  });
+
+  it('the 0.2.0 file: its blocks have no band — a variant of their own; its warm-ups, without a flag, are results of that variant (U-R13)', () => {
+    const file = pinnedExport('export-0.2.0.json');
+    const history = buildResultHistory(file.blocks, file.sessions);
+    const keys = [...history.keys()];
+    // 0.2.0 had no warm-up flag and no long runs.
+    expect(keys.filter((k) => k.includes('|warmup|') || k.includes('|long_run|'))).toEqual([]);
+    for (const m of BAND_MODULES) expect(keys.filter((k) => k.startsWith(`${m}|main|`)), m).toEqual([`${m}|main|none`]);
+    // Today: the warm-up of a 0.2.0 training (its first part, «Простая реакция» without a flag) enters «обычно» of the
+    // exercise as a separate part of pzmr|main|none, next to the free ones, and gets a card of its own.
+    const trainings = file.sessions.filter((s) => s.kind === 'training');
+    for (const s of trainings) {
+      const first = file.blocks.find((b) => b.sessionId === s.id);
+      expect(first?.module).toBe('pzmr');
+      expect(first?.flags.includes('warmup')).toBe(false);
+      expect(history.get('pzmr|main|none')?.some((e) => e.sessionId === s.id), s.id).toBe(true);
+      expect(sessionOutcomes(file.blocks, file.sessions, [s.id])[0]).toMatchObject({ exercise: 'pzmr', identity: 'main', variant: 'none' });
+    }
+    const later = Date.parse(file.blocks.at(-1)?.startedAt ?? '') + DAY_MS;
+    const free = file.blocks.filter((b) => b.module === 'pzmr' && file.sessions.find((s) => s.id === b.sessionId)?.kind === 'free');
+    const again = exerciseOutcome({ blocks: playedAgain(free, later), history, now: new Date(later) });
+    expect(again).toMatchObject({ variant: 'none', verdict: expect.not.stringMatching(/^first$/) as unknown });
+    expect(again.usual).not.toBeNull();
+    // A block with a band (0.3.0 and later) is another variant: its first result has no «обычно».
+    const banded = exerciseOutcome({
+      blocks: [reaction('pzmr', { band: 0 }, { sessionId: 'today', startedAt: new Date(later).toISOString() })],
+      history,
+      now: new Date(later),
+    });
+    expect(banded).toMatchObject({ variant: 'band0', usual: null, verdict: 'first' });
   });
 });
