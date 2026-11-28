@@ -17,8 +17,8 @@ export default defineConfig({
   plugins: [react()],
   define: { __APP_VERSION__: JSON.stringify(version) },
   test: {
-    // Many checkouts run their suites on one machine while the release is built; the default 5 s is too tight then.
-    testTimeout: 20_000,
+    // Many checkouts run their suites on one machine while the release is built; the default 5 s is far too tight then (a loaded machine runs a 1 s property test for over 20 s).
+    testTimeout: 60_000,
     coverage: {
       provider: 'v8',
       include: ['src/engine/**', 'src/modules/**'],
