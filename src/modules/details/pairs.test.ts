@@ -12,7 +12,7 @@ import type { TaskPatternId } from '../tasks/registry';
 import { generateTask } from '../tasks/select';
 import type { TaskItem } from '../tasks/types';
 import type { Noun } from '../tasks/words';
-import { DEFS, SYLLABLES } from './pairs';
+import { DEFS, SYLLABLES, blocked } from './pairs';
 
 // ---------------------------------------------------------------------------------------------------------------
 // The tables of §2.12, written anew
@@ -65,16 +65,19 @@ const CELL_NUMBER = /^[1-9]\d*$/;
  */
 const RUDE = [
   'хуй', 'хуе', 'хуи', 'хуя', 'хую', 'пизд', 'пезд', 'ебан', 'ебат', 'ебал', 'ебу', 'бля', 'муд', 'жоп', 'сук', 'суч',
-  'срак', 'срат', 'говн', 'дерьм', 'залуп', 'манд', 'пидо', 'пидр', 'педер', 'шлюх', 'шалав', 'гандон', 'дроч', 'перд',
-  'ссат', 'хер', 'лох', 'чмо', 'дура', 'урод', 'дебил', 'идиот', 'козел', 'козл', 'тупо', 'тупиц', 'гомо', 'фаш', 'кака',
-  'попа', 'сосу', 'соси', 'пук', 'сатан', 'маниак',
+  'срак', 'срат', 'говн', 'дерьм', 'залуп', 'манд', 'пидо', 'пидр', 'педер', 'педо', 'шлюх', 'шалав', 'гандон', 'дроч',
+  'перд', 'ссат', 'хер', 'лох', 'лошар', 'чмо', 'дура', 'дуре', 'урод', 'дебил', 'идиот', 'козел', 'козл', 'тупо',
+  'тупиц', 'гомо', 'гомик', 'фаш', 'кака', 'попа', 'сосу', 'соси', 'сосал', 'лизал', 'пенис', 'минет', 'лобок', 'пук',
+  'сатан', 'маниак', 'хохол', 'хохл', 'хам', 'хабал', 'хахал', 'хапуг', 'холоп', 'хулиг', 'щенок', 'нигер', 'педик', 'фак',
+  'калек', 'нахал', 'гад', 'осел', 'сосок', 'елда', 'могил', 'петух', 'петуш', 'нига',
+  // Mild real words a reader would smile at.
+  'коров', 'собак', 'баран', 'пузо',
 ];
 
-/** Real surnames, names and words that a careless build of these strings spells (found by a dictionary check). */
+/** Real names and words that a careless build of these strings spells (found by a dictionary check). */
 const REAL = [
-  'кириенко', 'николаенко', 'сергеенко', 'николаич', 'киреич', 'кокаин', 'героин', 'кодеин', 'хусаин', 'бедуин', 'бабуин',
-  'монашеский', 'тулеев', 'батуев', 'калоев', 'баннов', 'дерево', 'лениво', 'домику', 'латуни', 'каолин', 'легион',
-  'метеор', 'сезанн', 'донской', 'копеек', 'маниок',
+  'николаич', 'киреич', 'кокаин', 'героин', 'кодеин', 'хусаин', 'бедуин', 'бабуин', 'монашеский', 'дерево', 'лениво',
+  'домику', 'латуни', 'каолин', 'легион', 'метеор', 'копеек', 'маниок',
 ];
 /** Ends of a changed surname that real surnames and words have: «-ев», «-ек», «-ской», «-скай», «-скуй», «-сший», «-нн», «-ион». */
 const REAL_END = ['ев', 'ек', 'ской', 'скай', 'скуй', 'сший', 'нн', 'ион'];
@@ -189,8 +192,9 @@ function partsOf(surname: string): { syllables: string[]; ending: string } | nul
 }
 
 /**
- * A change of a surname keeps clear of real surnames and words: a swap stays in the syllables before the last one (off
- * the capital letter), the letter before the ending stays a vowel that may stand there, no end of REAL_END appears.
+ * A change of a surname keeps clear of real surnames and words: a swap never takes the capital letter, the last
+ * syllable's vowel or the ending; the letter before the ending stays a vowel that may stand there; no end of REAL_END
+ * appears.
  */
 function seamKept(l: string, r: string, f: Found): void {
   if (f.change === 'initial') return;
@@ -198,7 +202,7 @@ function seamKept(l: string, r: string, f: Found): void {
   need(parts !== null, () => `«${l}»: not made of syllables and an ending`);
   const stem = 2 * parts.syllables.length;
   const right = nameOf(r).surname.toLowerCase();
-  if (f.change === 'swap') need(f.at >= 1 && f.at <= stem - 3, () => `«${l}» → «${r}»: a swap at ${String(f.at)}, outside the syllables before the last one`);
+  if (f.change === 'swap') need(f.at >= 1 && f.at <= stem - 3, () => `«${l}» → «${r}»: a swap at ${String(f.at)}: the capital letter, the last syllable's vowel or the ending`);
   const vowel = right.charAt(stem - 1);
   const ending = parts.ending;
   const fits = VOWEL.test(vowel) && vowel !== ending.charAt(0) && (!['енко', 'ич', 'ин'].includes(ending) || 'оу'.includes(vowel)) && (ending !== 'ский' || vowel !== 'е');
@@ -278,7 +282,7 @@ const COMMON = {
   solutionLines: [2, 3] as const,
   // «…и ещё 2 пары», «…и ещё 5 пар».
   nouns: [PAIR],
-  // No pair may be equal: the answer 0 (§2.12, 5 % of the tasks).
+  // Every pair may differ: the answer 0 (§2.12, 5 % of the tasks).
   answerRule: { min: 'zero' as const },
 };
 
@@ -292,7 +296,13 @@ const NUMBERS: PatternChecks = {
   mustSee: {
     'stage 0: four digits': (it) => atStage(it, 0) && cellsOf(it).some((c) => c.length === 4),
     'stage 0: five digits': (it) => atStage(it, 0) && cellsOf(it).some((c) => c.length === 5),
+    'stage 1: five digits': (it) => atStage(it, 1) && cellsOf(it).some((c) => c.length === 5),
     'stage 1: seven digits': (it) => atStage(it, 1) && cellsOf(it).some((c) => c.length === 7),
+    'stage 2: seven digits': (it) => atStage(it, 2) && cellsOf(it).some((c) => c.length === 7),
+    'stage 2: nine digits': (it) => atStage(it, 2) && cellsOf(it).some((c) => c.length === 9),
+    'stage 3: seven digits': (it) => atStage(it, 3) && cellsOf(it).some((c) => c.length === 7),
+    'stage 3: nine digits': (it) => atStage(it, 3) && cellsOf(it).some((c) => c.length === 9),
+    'stage 4: eight digits': (it) => atStage(it, 4) && cellsOf(it).some((c) => c.length === 8),
     'stage 4: ten digits': (it) => atStage(it, 4) && cellsOf(it).some((c) => c.length === 10),
     'stage 0: the first digit replaced': someChange('d_numbers', 0, (f) => f.change === 'replace' && f.at === 0),
     'stage 2: the last digit replaced': (it) => atStage(it, 2) && pairsOf(it.params).some(([l, r]) => l !== r && l.slice(0, -1) === r.slice(0, -1)),
@@ -329,6 +339,9 @@ const NAMES: PatternChecks = {
     'stage 2: a letter replaced': someChange('d_names', 2, isReplace),
     'stage 2: an initial changed': someChange('d_names', 2, (f) => f.change === 'initial'),
     'stage 3: a similar letter': someChange('d_names', 3, isSimilar(SIMILAR_LETTERS)),
+    // The look-alikes «х» and «щ» stand in the left column too, not only where a change put them.
+    'stage 3: «х» in a left surname': (it) => atStage(it, 3) && pairsOf(it.params).some(([l]) => nameOf(l).surname.toLowerCase().includes('х')),
+    'stage 4: «щ» in a left surname': (it) => atStage(it, 4) && pairsOf(it.params).some(([l]) => nameOf(l).surname.toLowerCase().includes('щ')),
     'stage 3: a swap': someChange('d_names', 3, (f) => f.change === 'swap'),
     'stage 3: an initial changed': someChange('d_names', 3, (f) => f.change === 'initial'),
     'stage 4: the second initial changed': someChange('d_names', 4, (f) => f.change === 'initial' && f.which === 1),
@@ -388,7 +401,7 @@ describe('the surnames of d_names', () => {
     expect(doubled).toEqual([]);
   });
 
-  it('put «-енко», «-ич» and «-ин» only after «о» or «у», «-ский» never after «е» (real names and words: «Кириенко», «Николаич», «кокаин», «монашеский»)', () => {
+  it('put «-енко», «-ич» and «-ин» only after «о» or «у», «-ский» never after «е» (real names and words: «Николаич», «Хусаин», «кокаин», «монашеский»)', () => {
     const all = lefts();
     const before = (ending: string): string[] => [...new Set(all.filter((s) => partsOf(s)?.ending === ending).map((s) => s.charAt(s.length - ending.length - 1)))].sort();
     expect(before('енко')).toEqual(['о', 'у']);
@@ -403,6 +416,54 @@ describe('the surnames of d_names', () => {
     const parts = lefts().map((s) => partsOf(s)?.syllables ?? []);
     expect(new Set(parts.flat()).size).toBe(SYLLABLES.length);
     expect(parts.filter((p) => new Set(p).size !== p.length)).toEqual([]);
+  });
+});
+
+describe('the stop list on every left surname (exhaustive)', () => {
+  /** Which ending may follow the last vowel (§2.12 as narrowed): written here apart from the generator. */
+  const fits = (vowel: string, ending: string): boolean =>
+    vowel !== ending.charAt(0) && (!['енко', 'ич', 'ин'].includes(ending) || vowel === 'о' || vowel === 'у') && (ending !== 'ский' || vowel !== 'е');
+  const ROOTS = new RegExp([...RUDE, ...REAL].join('|'));
+
+  it('blocks every surname the rules can make (2–3 different syllables and a fitting ending) that holds a rude root or a known real word', () => {
+    let total = 0;
+    let rude = 0;
+    const missed: string[] = [];
+    const endings = (stem: string): void => {
+      const vowel = stem.charAt(stem.length - 1);
+      for (const ending of ENDINGS) {
+        if (!fits(vowel, ending)) continue;
+        total += 1;
+        const surname = stem + ending;
+        if (!ROOTS.test(surname)) continue;
+        rude += 1;
+        if (!blocked(`${surname.charAt(0).toUpperCase()}${surname.slice(1)} Б. В.`)) missed.push(surname);
+      }
+    };
+    for (const a of SYLLABLES) {
+      for (const b of SYLLABLES) {
+        if (b === a) continue;
+        endings(a + b);
+        for (const c of SYLLABLES) if (c !== a && c !== b) endings(a + b + c);
+      }
+    }
+    expect(missed.join(" ")).toBe("");
+    // 53 syllables: 53 · 52 two-syllable and 53 · 52 · 51 three-syllable stems, each with the endings its vowel takes.
+    expect(total).toBeGreaterThan(400_000);
+    expect(rude / total).toBeLessThan(0.05);
+  });
+
+  it('blocks the hashed roots of the surnames of real persons: the test strings are built from pieces', () => {
+    // The roots stand nowhere in the repository as words; their pieces are joined only here, at run time.
+    const roots = [['ле', 'н', 'ин'], ['пу', 'т', 'ин'], ['ба', 'то', 'ин']].map((pieces) => pieces.join(''));
+    for (const root of roots) {
+      const cap = root.charAt(0).toUpperCase() + root.slice(1);
+      expect(blocked(`${cap}ук Т. Р.`), `a root of ${String(root.length)} letters`).toBe(true);
+      expect(blocked(`Ма${root}ов Т. Р.`), `a root of ${String(root.length)} letters`).toBe(true);
+      expect(blocked(`Ло${root.slice(0, -1)}ов Т. Р.`), `a root of ${String(root.length)} letters`).toBe(false);
+    }
+    expect(blocked('Калоин Т. Р.')).toBe(false);
+    expect(blocked('Шутуенко Т. З.')).toBe(false);
   });
 });
 
@@ -497,49 +558,49 @@ const PINS: readonly Pin[] = [
   ],
   [
     'd_names', 1, 900, 0,
-    [['Шутуенко Т. З.', 'Шутуунко Т. З.'], ['Кимонаов З. Г.', 'Кишонаов З. Г.'], ['Котаук Х. З.', 'Кофаук Х. З.'], ['Секаов Г. Б.', 'Секаов Г. Б.']],
+    [['Манеук Н. Т.', 'Манеуф Н. Т.'], ['Тукухоский Т. Х.', 'Тукухоскей Т. Х.'], ['Тидомиов К. Д.', 'Тидомиоф К. Д.'], ['Ротиук Г. Г.', 'Ротиук Г. Г.']],
     1,
-    ['Пара 1: Шутуенко Т. З. и Шутуунко Т. З. — буква «е» заменена на «у».', 'Пара 2: Кимонаов З. Г. и Кишонаов З. Г. — буква «м» заменена на «ш»… и ещё 1 пара.', 'Ответ: 1.'],
+    ['Пара 1: Манеук Н. Т. и Манеуф Н. Т. — буква «к» заменена на «ф».', 'Пара 2: Тукухоский Т. Х. и Тукухоскей Т. Х. — буква «и» заменена на «е»… и ещё 1 пара.', 'Ответ: 1.'],
   ],
   [
     'd_names', 1, 1000, 1,
-    [['Себаский Б. Ч.', 'Себаский Б. Ч.'], ['Ватеов В. П.', 'Ватеов В. П.'], ['Бугаский Т. Ш.', 'Бугоский Т. Ш.'], ['Вилалуенко В. Ф.', 'Вилалуедко В. Ф.'], ['Неманоенко Ж. Л.', 'Неманоенво Ж. Л.']],
-    2,
-    ['Пара 3: Бугаский Т. Ш. и Бугоский Т. Ш. — буква «а» заменена на «о».', 'Пара 4: Вилалуенко В. Ф. и Вилалуедко В. Ф. — буква «н» заменена на «д»… и ещё 1 пара.', 'Ответ: 2.'],
+    [['Шехомаский Т. Ч.', 'Шехомасдий Т. Ч.'], ['Сетаук Х. Ч.', 'Зетаук Х. Ч.'], ['Рикаский Д. Ш.', 'Рикаскей Д. Ш.'], ['Мовеов Ч. Ч.', 'Мовуов Ч. Ч.'], ['Тикаский Т. Ф.', 'Тикаский Т. Ф.']],
+    1,
+    ['Пара 1: Шехомаский Т. Ч. и Шехомасдий Т. Ч. — буква «к» заменена на «д».', 'Пара 2: Сетаук Х. Ч. и Зетаук Х. Ч. — буква «С» заменена на «З»… и ещё 2 пары.', 'Ответ: 1.'],
   ],
   [
     'd_names', 1, 1100, 2,
-    [['Вобаов Ч. К.', 'Вобаов Ч. К.'], ['Масоин П. Ш.', 'Масоин П. Ш.'], ['Томеук Ш. Н.', 'Тамеук Ш. Н.'], ['Макулеов Ф. Ф.', 'Мадулеов Ф. Ф.'], ['Ниланеов Л. Х.', 'Диланеов Л. Х.'], ['Нитаук Т. К.', 'Нитоук Т. К.']],
-    2,
-    ['Пара 3: Томеук Ш. Н. и Тамеук Ш. Н. — буква «о» заменена на «а».', 'Пара 4: Макулеов Ф. Ф. и Мадулеов Ф. Ф. — буква «к» заменена на «д»… и ещё 2 пары.', 'Ответ: 2.'],
+    [['Бунихаук Ч. Х.', 'Бунихаук Ж. Х.'], ['Салекуич Ч. Г.', 'Сасекуич Ч. Г.'], ['Рофаов Ш. Х.', 'Рофаив Ш. Х.'], ['Фатоук Ч. П.', 'Фапоук Ч. П.'], ['Бушесеук Ф. В.', 'Бушесеук Ф. В.'], ['Ношуов Г. З.', 'Сошуов Г. З.']],
+    1,
+    ['Пара 1: Бунихаук Ч. Х. и Бунихаук Ж. Х. — другой инициал.', 'Пара 2: Салекуич Ч. Г. и Сасекуич Ч. Г. — буква «л» заменена на «с»… и ещё 3 пары.', 'Ответ: 1.'],
   ],
   [
     'd_names', 1, 1200, 3,
-    [['Вобаов Ч. К.', 'Вобаов Ч. К.'], ['Масоин П. Ш.', 'Масоин П. Ш.'], ['Томеук Ш. Н.', 'Гомеук Ш. Н.'], ['Макулеов Ф. Ф.', 'Махулеов Ф. Ф.'], ['Ниланеов Л. Х.', 'Ииланеов Л. Х.'], ['Нитаук Т. К.', 'Нтиаук Т. К.']],
-    2,
-    ['Пара 3: Томеук Ш. Н. и Гомеук Ш. Н. — буква «Т» заменена на «Г».', 'Пара 4: Макулеов Ф. Ф. и Махулеов Ф. Ф. — буква «к» заменена на «х»… и ещё 2 пары.', 'Ответ: 2.'],
+    [['Бунихаук Ч. Х.', 'Бунихаук Ж. Х.'], ['Салекуич Ч. Г.', 'Солекуич Ч. Г.'], ['Рофаов Ш. Х.', 'Рофаав Ш. Х.'], ['Фатоук Ч. П.', 'Фагоук Ч. П.'], ['Бушесеук Ф. В.', 'Бушесеук Ф. В.'], ['Ношуов Г. З.', 'Ншоуов Г. З.']],
+    1,
+    ['Пара 1: Бунихаук Ч. Х. и Бунихаук Ж. Х. — другой инициал.', 'Пара 2: Салекуич Ч. Г. и Солекуич Ч. Г. — буква «а» заменена на «о»… и ещё 3 пары.', 'Ответ: 1.'],
   ],
   [
     'd_names', 1, 1300, 4,
     [
-      ['Сетиов Ш. В.', 'Сетиав Ш. В.'], ['Ледомаский Х. Н.', 'Лдеомаский Х. Н.'], ['Кунаук Д. Д.', 'Кунаук Д. Д.'], ['Ратумиов З. Ж.', 'Ратумиов З. Ж.'],
-      ['Нозоенко Х. Г.', 'Назоенко Х. Г.'], ['Санодоич К. Н.', 'Санодоич Ж. Н.'], ['Метикуов Н. Н.', 'Метикуов В. Н.'], ['Ромиский Б. Д.', 'Рмоиский Б. Д.'],
+      ['Пазоич Г. М.', 'Пазонч Г. М.'], ['Мамениский В. З.', 'Момениский В. З.'], ['Шатиов Г. Ч.', 'Шатиов Г. Ч.'], ['Ротеук Л. З.', 'Ротеук Л. З.'],
+      ['Сахаук М. Л.', 'Сохаук М. Л.'], ['Рутутиский М. К.', 'Руттуиский М. К.'], ['Марафаук Н. К.', 'Морафаук Н. К.'], ['Рукоич З. Ж.', 'Руконч З. Ж.'],
     ],
     2,
-    ['Пара 1: Сетиов Ш. В. и Сетиав Ш. В. — буква «о» заменена на «а».', 'Пара 2: Ледомаский Х. Н. и Лдеомаский Х. Н. — переставлены соседние буквы… и ещё 4 пары.', 'Ответ: 2.'],
+    ['Пара 1: Пазоич Г. М. и Пазонч Г. М. — буква «и» заменена на «н».', 'Пара 2: Мамениский В. З. и Момениский В. З. — буква «а» заменена на «о»… и ещё 4 пары.', 'Ответ: 2.'],
   ],
-  ['d_names', 5, 900, 0, [['Руниов З. Ж.', 'Руниов З. Ж.'], ['Саралиук Ш. Б.', 'Саралиук Ш. Б.'], ['Руриов Д. Л.', 'Руриов Д. Л.'], ['Вабаук Б. Ф.', 'Вабаук Б. Ф.']], 4, ['Все пары одинаковы.', 'Ответ: 4.']],
+  ['d_names', 5, 900, 0, [['Ралоенко Т. З.', 'Ралоенко Т. З.'], ['Вадолуский Р. Ж.', 'Вадолуский Р. Ж.'], ['Сенедаук М. Л.', 'Сенедаук М. Л.'], ['Хонелоский З. Л.', 'Хонелоский З. Л.']], 4, ['Все пары одинаковы.', 'Ответ: 4.']],
   [
     'd_names', 4, 900, 0,
-    [['Тумоич Т. Ф.', 'Тумоич Т. Ф.'], ['Тонаук Р. Т.', 'Тонаук Р. Т.'], ['Луратоин Ф. Д.', 'Луратоин Ф. Д.'], ['Севамоич В. Ш.', 'Севумоич В. Ш.']],
+    [['Заговеук Д. Ш.', 'Заговеук Д. Ш.'], ['Банеук Ж. Д.', 'Банеук Ж. Д.'], ['Литолуенко Х. Т.', 'Литолуенко Х. Т.'], ['Вевовиов З. Л.', 'Вешовиов З. Л.']],
     3,
-    ['Пара 4: Севамоич В. Ш. и Севумоич В. Ш. — буква «а» заменена на «у».', 'Ответ: 3.'],
+    ['Пара 4: Вевовиов З. Л. и Вешовиов З. Л. — буква «в» заменена на «ш».', 'Ответ: 3.'],
   ],
   [
     'd_names', 2, 900, 0,
-    [['Баруин Ф. Х.', 'Баруин Ф. Х.'], ['Зонеов Ф. Н.', 'Зонеив Ф. Н.'], ['Лудоский Ч. П.', 'Лудосгий Ч. П.'], ['Вишераов Т. С.', 'Вишераов Т. С.']],
+    [['Недаов З. Х.', 'Недаов З. Х.'], ['Шалуов Ф. З.', 'Шалеов Ф. З.'], ['Лопеук Ж. З.', 'Лопеут Ж. З.'], ['Бошеов П. Ф.', 'Бошеов П. Ф.']],
     2,
-    ['Пара 2: Зонеов Ф. Н. и Зонеив Ф. Н. — буква «о» заменена на «и».', 'Пара 3: Лудоский Ч. П. и Лудосгий Ч. П. — буква «к» заменена на «г».', 'Ответ: 2.'],
+    ['Пара 2: Шалуов Ф. З. и Шалеов Ф. З. — буква «у» заменена на «е».', 'Пара 3: Лопеук Ж. З. и Лопеут Ж. З. — буква «к» заменена на «т».', 'Ответ: 2.'],
   ],
 ];
 

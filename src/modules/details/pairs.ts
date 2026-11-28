@@ -3,7 +3,7 @@
  * two columns; the answer is how many pairs are equal character for character. An unequal pair differs in exactly one
  * place, by a change its stage names; the left string is the one drawn, the right one is it again or it with the change.
  */
-import type { Rng } from '../../engine/rng';
+import { hashString, type Rng } from '../../engine/rng';
 import { answerLine, numberAnswer } from '../tasks/draft';
 import { rat } from '../tasks/rational';
 import { pickStage } from '../tasks/stage';
@@ -153,12 +153,14 @@ function numbersBuild(rng: Rng, targetD: number): TaskDraft | null {
 
 /**
  * The syllables of the made-up surnames (§2.12): «consonant + vowel». Left out on purpose: «пи», «су», «му», «ду», «по»,
- * «жо», «ху», «хе», «си», «би» — the syllables that start rude words or insults in two or three letters.
+ * «жо», «ху», «хе», «си», «би» — the syllables that start rude words or insults in two or three letters. «ха», «хо» and
+ * «ща» are in so that the look-alikes «х» and «щ» stand in the left column too: otherwise a «х» or a «щ» in the right
+ * column alone would give a difference away.
  */
 export const SYLLABLES: readonly string[] = [
   'ба', 'бо', 'бу', 'ва', 'ве', 'ви', 'во', 'га', 'го', 'да', 'де', 'до', 'за', 'зо', 'ка', 'ки', 'ко', 'ку', 'ла', 'ле',
   'ли', 'ло', 'лу', 'ма', 'ме', 'ми', 'мо', 'на', 'не', 'ни', 'но', 'па', 'пе', 'ра', 'ре', 'ри', 'ро', 'ру', 'са', 'се',
-  'со', 'та', 'те', 'ти', 'то', 'ту', 'фа', 'ша', 'ше', 'шу',
+  'со', 'та', 'те', 'ти', 'то', 'ту', 'фа', 'ха', 'хо', 'ша', 'ше', 'шу', 'ща',
 ];
 
 const ENDINGS: readonly string[] = ['ов', 'ин', 'ский', 'енко', 'ич', 'ук'];
@@ -166,8 +168,8 @@ const ENDINGS: readonly string[] = ['ов', 'ин', 'ский', 'енко', 'и�
 /**
  * Whether an ending may follow the last syllable's vowel. Never the same vowel twice («-оов», «-иин», «-еенко» read as a
  * doubled letter); «-енко», «-ич» and «-ин» only after «о» and «у», «-ский» never after «е»: after the other vowels
- * they spell real surnames, patronymics, names and words («Кириенко», «Николаенко», «Николаич», «Киреич», «Хусаин»,
- * «кокаин», «Кодеин», «монашеский»).
+ * they spell real surnames («-аенко», «-иенко»), patronymics («Николаич», «Киреич»), names («Хусаин») and words
+ * («кокаин», «кодеин», «монашеский»).
  */
 function endingFits(vowel: string, ending: string): boolean {
   if (vowel === at(ending, 0)) return false;
@@ -178,20 +180,44 @@ function endingFits(vowel: string, ending: string): boolean {
 /**
  * Rude and insulting roots, and real words and names, that no cell may hold on either side (a change can make one): a
  * task with one is rejected. The syllables above keep most rude roots out; the words are what a dictionary check of
- * every surname the syllables and endings make, and of 720 000 unequal pairs, still found.
+ * every surname the syllables and endings make, and of a million unequal pairs, still found.
  */
 const STOP: readonly string[] = [
   'хуй', 'хуе', 'хуи', 'хуя', 'хую', 'пизд', 'пезд', 'ебан', 'ебат', 'ебал', 'ебу', 'бля', 'муд', 'жоп', 'сук', 'суч',
-  'срак', 'срат', 'говн', 'дерьм', 'залуп', 'манд', 'пидо', 'пидр', 'педер', 'шлюх', 'шалав', 'гандон', 'дроч', 'перд',
-  'ссат', 'хер', 'лох', 'чмо', 'дура', 'урод', 'дебил', 'идиот', 'козел', 'козл', 'тупо', 'тупиц', 'гомо', 'фаш', 'кака',
-  'попа', 'сосу', 'соси', 'пук', 'сатан', 'маниак',
-  // Spelled by the joins: «Героин», «Воин», «Бедуин», «Бабуин», «Паук», «Ленин…», «Путин…», a surname «Батоин»,
-  // «вируский», word forms «забоин», «замоин», «водомоин».
-  'героин', 'воин', 'бедуин', 'бабуин', 'паук', 'ленин', 'путин', 'батоин', 'вируск', 'забоин', 'моин',
+  'срак', 'срат', 'говн', 'дерьм', 'залуп', 'манд', 'пидо', 'пидр', 'педер', 'педо', 'шлюх', 'шалав', 'гандон', 'дроч',
+  'перд', 'ссат', 'хер', 'лох', 'лошар', 'чмо', 'дура', 'дуре', 'урод', 'дебил', 'идиот', 'козел', 'козл', 'тупо',
+  'тупиц', 'гомо', 'гомик', 'фаш', 'кака', 'попа', 'сосу', 'соси', 'сосал', 'лизал', 'пенис', 'минет', 'лобок', 'пук',
+  'сатан', 'маниак', 'хохол', 'хохл', 'хам', 'хабал', 'хахал', 'хапуг', 'холоп', 'хулиг', 'щенок', 'нигер', 'педик', 'фак',
+  'калек', 'нахал', 'гад', 'осел', 'сосок', 'елда', 'могил', 'петух', 'петуш', 'нига',
+  // Mild real words a reader would smile at, and words that stand whole at the start of a surname («Деревоский»).
+  'коров', 'собак', 'баран', 'пузо', 'дерев', 'домик', 'латун', 'ленив',
+  // Spelled by the joins: «Героин», «Воин», «Бедуин», «Бабуин», «Паук», «вируский», word forms «забоин», «замоин», «водомоин».
+  'героин', 'воин', 'бедуин', 'бабуин', 'паук', 'вируск', 'забоин', 'моин',
   // Spelled by one change; «затаить», «надоить», «некоим» are one change away from «Затаин», «Надоин», «Некоин».
   'метеор', 'кириак', 'тадеуш', 'затаи', 'надои', 'неко', 'велиор', 'мовиол', 'маниок', 'мохаук', 'багауд', 'кубоид',
   'сагуин', 'седоус', 'галиот', 'голоух', 'нотариус', 'мозаик', 'канаус', 'волоок', 'заруи', 'галиул', 'закиул',
+  'линоид', 'манаус', 'неломк', 'параскей', 'тетуан',
 ];
+const STOP_RE = new RegExp(STOP.join('|'));
+
+/**
+ * Корни фамилий реальных людей — в виде хешей: имён людей в репозитории нет. Three roots the joins spell are the
+ * surnames of real persons; the stop check hashes every substring of a cell of their lengths with hashString (FNV-1a,
+ * 32 bits, the engine's hash of every seed) and compares it with these values.
+ */
+const PERSON_HASHES: ReadonlyMap<number, ReadonlySet<number>> = new Map([
+  [5, new Set([0x5a1d3b0f, 0x42dba818])],
+  [6, new Set([0xe8c39d0b])],
+]);
+
+/** Whether a cell holds a root of the stop list or a hashed root of a real person's surname: a task with it is rejected. */
+export function blocked(cell: string): boolean {
+  const lower = cell.toLowerCase();
+  if (STOP_RE.test(lower)) return true;
+  return [...PERSON_HASHES].some(([length, hashes]) =>
+    Array.from({ length: Math.max(0, lower.length - length + 1) }, (_, i) => lower.slice(i, i + length)).some((part) => hashes.has(hashString(part))),
+  );
+}
 
 /** A vowel of a surname is replaced by another vowel, a consonant by another consonant (stages 0–2). */
 const VOWELS: readonly string[] = 'аоуие'.split('');
@@ -230,15 +256,16 @@ function drawName(rng: Rng): Name {
 
 /**
  * Ends that a change would give a surname and that real surnames, names and words have: «-ев», «-ек», «-ской», «-скай»,
- * «-скуй», «-сший», «-нн», «-ион» («Тулеев», «копеек», «Донской», «заласкай», «затоскуй», «зависший», «Сезанн», «Легион»).
+ * «-скуй», «-сший», «-нн», «-ион» (common surnames in «-аев», «-уев», «-ской», «-анн»; «копеек», «заласкай», «затоскуй»,
+ * «зависший», «легион»).
  */
 const REAL_END = /(?:е[вк]|ск[аоу]й|сший|нн|ион)$/;
 
 /**
  * The letters that may replace the letter at place i of a surname, in its case: a look-alike (stages 3–4), else a
  * letter of its kind («й» of «-ский» has none). Like the endings, a change never spells a real surname or word: the
- * letter before the ending stays a vowel that fits the ending («Баниов» → «Баннов», «Кироич» → «Киреич» would be
- * real), and no surname takes one of the ends of REAL_END.
+ * letter before the ending stays a vowel that fits the ending («-иов» → «-ннов» spells common surnames, «Кироич» →
+ * «Киреич» a patronymic), and no surname takes one of the ends of REAL_END.
  */
 function lettersFor(similar: boolean, { surname, stem }: Name, i: number): string[] {
   const from = at(surname, i).toLowerCase();
@@ -249,9 +276,9 @@ function lettersFor(similar: boolean, { surname, stem }: Name, i: number): strin
 
 /**
  * A pair of records for a change. Every surname has a place for each change: a letter with a look-alike in each ending,
- * two neighbours in the syllables before the last one. A swap stays there, off the capital letter: at the last syllable
- * or in the ending it spells real words («Калоин» → «Каолин», «Легоин» → «Легион», «Дереов» → «Дерево»). Letters
- * alternate consonant and vowel there, so the two neighbours always differ.
+ * two neighbours for a swap. A swap never takes the capital letter, the last syllable's vowel or the ending: there it
+ * spells real words («Калоин» → «Каолин», «Легоин» → «Легион», «Дереов» → «Дерево»). Letters alternate consonant and
+ * vowel before the ending, so the two neighbours always differ.
  */
 function namePair(change: NameChange | null, rng: Rng): Pair {
   const name = drawName(rng);
@@ -272,13 +299,12 @@ function namePair(change: NameChange | null, rng: Rng): Pair {
 }
 
 const surnameOf = (cell: string): string => cell.slice(0, cell.indexOf(' '));
-const stopped = (cell: string): boolean => STOP.some((root) => cell.toLowerCase().includes(root));
 
 function namesBuild(rng: Rng, targetD: number): TaskDraft | null {
   const stage = pickStage(NAME_STAGES, targetD, rng);
   const pairs = drawPairs(rng, stage, namePair);
   if (!apart(pairs, (cell) => [cell, surnameOf(cell)])) return null;
-  if (pairs.some((p) => stopped(p.left) || stopped(p.right))) return null;
+  if (pairs.some((p) => blocked(p.left) || blocked(p.right))) return null;
   return draft('names', NAME_STAGES.indexOf(stage), stage, 'В скольких парах записи совпадают полностью?', pairs);
 }
 
