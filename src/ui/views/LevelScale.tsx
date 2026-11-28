@@ -6,6 +6,8 @@ export interface LevelScaleProps {
   score: number;
   /** The accessible name: «Уровень: выше среднего, 27 баллов. Цель — 25 и больше.» */
   label: string;
+  /** The phone (mockup a-mock-result): each part labelled by its range alone, «до 13» … «30+»; without it, the word and the range. */
+  ranges?: readonly string[];
 }
 
 /** The parts the bracket of the goal stands over: «выше среднего» and «высокий». */
@@ -17,7 +19,7 @@ const GOAL_FROM = 4;
  * the score in it, the bracket «цель — 25 и больше» over the two right parts. One image for a screen reader, named by
  * `label`; the label of each part reads «низкий · до 13» (the dot is for reading, not drawn).
  */
-export default function LevelScale({ level, score, label }: LevelScaleProps) {
+export default function LevelScale({ level, score, label, ranges }: LevelScaleProps) {
   return (
     <div className="levels" role="img" aria-label={label}>
       <span className="goal-pad" />
@@ -30,11 +32,15 @@ export default function LevelScale({ level, score, label }: LevelScaleProps) {
         return (
           <span key={text} className={on ? 'lvl is-on' : 'lvl'}>
             <i>{on ? String(score) : ''}</i>
-            <span className="lvl-name">
-              {word}
-              <span className="lvl-sep"> · </span>
-              <small>{range}</small>
-            </span>
+            {ranges === undefined ? (
+              <span className="lvl-name">
+                {word}
+                <span className="lvl-sep"> · </span>
+                <small>{range}</small>
+              </span>
+            ) : (
+              <small>{ranges[i] ?? range}</small>
+            )}
           </span>
         );
       })}

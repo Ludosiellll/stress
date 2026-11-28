@@ -1,0 +1,99 @@
+/**
+ * The screen stays on during «Как на тесте» on the phone (phone spec §4.13, M-R14): fifteen minutes of thinking without a
+ * touch would otherwise let the phone dim and lock the screen in the middle of the test, while its clock runs on.
+ *
+ * Two ways, neither needs a permission:
+ * - In the Android app the window flag FLAG_KEEP_SCREEN_ON, set and cleared by MainActivity through its JavaScript
+ *   interface `TrainerScreen` (the system WebView grants the Screen Wake Lock request in its permission layer, but it is
+ *   not documented for WebView, so the app does not rely on it). The flag lasts while the app is hidden and shown again.
+ * - Elsewhere (a browser): `navigator.wakeLock.request('screen')`, asked again when the page is shown again (the system
+ *   releases it while the page is hidden).
+ * Neither there: the test goes on as it is, and one line goes to the app's log.
+ */
+
+/** MainActivity's JavaScript interface (src-tauri/gen/android/.../MainActivity.kt): the window flag that keeps the screen on. */
+export interface ScreenFlag {
+  keepOn(on: boolean): void;
+}
+
+declare global {
+  interface Window {
+    /** Present only in the Android app. */
+    TrainerScreen?: ScreenFlag;
+  }
+}
+
+export interface HoldOptions {
+  /** The app's own switch; by default the Android app's, if it is there. */
+  native?: ScreenFlag | null;
+  /** The page whose visibility asks for the lock again. */
+  doc?: Document;
+  /** One line to the app's log when the screen cannot be kept on (at most one per hold). */
+  log?: (line: string) => void;
+}
+
+const reasonOf = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+
+/** Keeps the screen on until the returned function is called (it may be called more than once). */
+export function holdScreenOn(nav: Navigator = navigator, o: HoldOptions = {}): () => void {
+  const native = o.native === undefined ? (typeof window === 'undefined' ? null : (window.TrainerScreen ?? null)) : o.native;
+  let logged = false;
+  const log = (line: string): void => {
+    if (logged) return;
+    logged = true;
+    o.log?.(line);
+  };
+
+  if (native !== null) {
+    try {
+      native.keepOn(true);
+    } catch (e) {
+      log(`Экран может погаснуть во время теста: ${reasonOf(e)}`);
+    }
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      try {
+        native.keepOn(false);
+      } catch {
+        // The flag goes with the window anyway.
+      }
+    };
+  }
+
+  const lock = (nav as Partial<Pick<Navigator, 'wakeLock'>>).wakeLock;
+  if (lock === undefined) {
+    log('Экран может погаснуть во время теста: удержание экрана недоступно');
+    return () => undefined;
+  }
+
+  const doc = o.doc ?? (typeof document === 'undefined' ? null : document);
+  let held = true;
+  let sentinel: WakeLockSentinel | null = null;
+  const ask = (): void => {
+    lock.request('screen').then(
+      (s) => {
+        if (held) sentinel = s;
+        else void s.release().catch(() => undefined);
+      },
+      (e: unknown) => {
+        log(`Экран может погаснуть во время теста: ${reasonOf(e)}`);
+      },
+    );
+  };
+  // The system releases the lock while the page is hidden: asked again when it is shown.
+  const onVisible = (): void => {
+    if (held && doc?.visibilityState === 'visible' && (sentinel === null || sentinel.released)) ask();
+  };
+  ask();
+  doc?.addEventListener('visibilitychange', onVisible);
+  return () => {
+    if (!held) return;
+    held = false;
+    doc?.removeEventListener('visibilitychange', onVisible);
+    const s = sentinel;
+    sentinel = null;
+    if (s !== null && !s.released) void s.release().catch(() => undefined);
+  };
+}

@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# The page calls keepOn of the screen switch by its name (MainActivity.kt, src/ui/phone/wakeLock.ts).
+-keepclassmembers class com.ludosiellll.stresstrainer.KeepScreenOn {
+  @android.webkit.JavascriptInterface public <methods>;
+}

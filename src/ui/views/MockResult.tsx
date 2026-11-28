@@ -1,5 +1,7 @@
 import { MOCK_LABELS, levelScaleName, scoreLine, NOT_SAVED_LINE, type MockResultView } from '../../session/wording/mock';
+import { LEVEL_RANGES_PHONE } from '../../session/wording/phone';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
+import { useProfile } from '../profile';
 import { dataAction, dataScreen } from '../screenIds';
 import Details from './Details';
 import LevelScale from './LevelScale';
@@ -30,9 +32,12 @@ function KeyLine({ text }: { text: string }) {
  * lines by kind of task, the tips, the main button with the counts next to it, the line about the figures and «Подробнее»
  * folded. A result that was not saved says so above the button (U-R44 c). The main button opens the mistakes, or goes
  * home when there are none; Enter presses it (not from a focused control: Enter on «Подробнее» opens it). Every string
- * comes from the view (src/session/wording/mock.ts).
+ * comes from the view (src/session/wording/mock.ts). On the phone (phone spec §4.13; mockup a-mock-result) the parts of the
+ * scale carry their ranges alone, and phone.css lays the page out in one column that scrolls, with the counts and the
+ * main button fixed at the bottom.
  */
 export default function MockResult({ view, onMistakes, onHome }: MockResultProps) {
+  const phone = useProfile() === 'mobile';
   const review = onMistakes !== undefined && view.mistakes.length > 0 ? onMistakes : null;
   const label = review === null ? MOCK_LABELS.home : MOCK_LABELS.mistakes;
   const main = (): void => {
@@ -55,7 +60,7 @@ export default function MockResult({ view, onMistakes, onHome }: MockResultProps
       </h2>
       <p className="verdict">{view.levelText}</p>
       <KeyLine text={scoreLine(view)} />
-      <LevelScale level={view.level} score={view.score} label={levelScaleName(view)} />
+      <LevelScale level={view.level} score={view.score} label={levelScaleName(view)} {...(phone ? { ranges: LEVEL_RANGES_PHONE } : {})} />
       {view.goalLine !== null && <p className="goal-short">{view.goalLine}</p>}
       {pairs.length > 0 && (
         <dl className="pair">

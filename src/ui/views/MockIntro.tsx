@@ -1,5 +1,6 @@
 import { MOCK_INTRO, mockIntroLines } from '../../session/wording/mock';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
+import { useProfile } from '../profile';
 import { dataAction, dataScreen } from '../screenIds';
 
 export interface MockIntroProps {
@@ -13,9 +14,11 @@ export interface MockIntroProps {
 /**
  * The start screen of «Как на тесте» (spec §8.9), before the session is created, on the notebook's session column: the
  * title, the four lines, «Начать» (Enter) and «Назад» (Esc too). No computer check: nothing in the test measures a
- * reaction time.
+ * reaction time. On the phone the third line names the button «Пропустить» (phone spec §4.12); its buttons are laid out
+ * by phone.css («Назад» at the left, «Начать» at the right, at the bottom).
  */
 export default function MockIntro({ tasks, limitMs, onStart, onBack }: MockIntroProps) {
+  const profile = useProfile();
   useKeyDown((e) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'Escape') {
@@ -32,7 +35,7 @@ export default function MockIntro({ tasks, limitMs, onStart, onBack }: MockIntro
         {MOCK_INTRO.title}
       </h2>
       <ul className="intro-lines">
-        {mockIntroLines(tasks, limitMs).map((line) => (
+        {mockIntroLines(tasks, limitMs, profile).map((line) => (
           <li key={line}>{line}</li>
         ))}
       </ul>

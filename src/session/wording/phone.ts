@@ -111,3 +111,29 @@ export function timeLeftParts(leftMs: number): { word: string; value: string } {
   const at = line.indexOf(' ');
   return { word: line.slice(0, at), value: line.slice(at + 1) };
 }
+
+// ---------- «Как на тесте» by touch (phone spec §4.12, §4.13) ----------
+
+/** «Ответить» with nothing entered (§4.12), instead of the laptop's line about the space bar. */
+export const MOCK_EMPTY_PHONE = 'Введи ответ или нажми „Пропустить“.';
+
+/** The button at the top of a task of the test and the title of its screen of the cells (§4.13). */
+export const ALL_TASKS = 'Все задания';
+
+/** The main button of «Все задания»: back to the task on screen. */
+export function toTask(i: number): string {
+  return `К заданию ${String(i)}`;
+}
+
+/** On the sheet of a task of the test: «Задание 18 из 50». */
+export function taskOf(i: number, n: number): string {
+  return `Задание ${String(i)} из ${String(n)}`;
+}
+
+/** The legend of the cells (§4.13; mockup a-mock-strip): answered and skipped with their counts, not opened, the task on screen. */
+export function legendLines(answered: number, skipped: number): readonly [string, string, string, string] {
+  return [`есть ответ · ${String(answered)}`, `пропущено · ${String(skipped)}`, 'не открывал', 'сейчас'];
+}
+
+/** The parts of the scale of the result on the phone, by their ranges alone (§4.13; mockup a-mock-result). */
+export const LEVEL_RANGES_PHONE: readonly string[] = ['до 13', '14–18', '19–24', '25–29', '30+'];

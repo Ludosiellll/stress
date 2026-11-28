@@ -143,3 +143,145 @@ export async function playSetByTouch(page: Page, o: TouchSetOptions = {}): Promi
     }, t.header);
   }
 }
+
+// ---------- «Как на тесте» by touch (phone spec §4.13) ----------
+
+export interface TouchMockOptions {
+  /** The first tasks to skip with «Пропустить» on their first visit; each is opened again from «Все задания» and answered. */
+  skipFirst?: number;
+  /** Tasks never answered, by their number («Пропустить» on every visit): they stay without an answer. */
+  leaveBlank?: readonly number[];
+  /** Tasks answered wrong, by their number (a number plus 1, another letter, the next number of the row, each option the next one round). */
+  wrongAt?: readonly number[];
+  /** Called with the number of each task on screen before it is answered (checks, screenshots). */
+  onTask?: (item: number, input: TouchInput) => Promise<void>;
+}
+
+const MOCK = '.session [data-screen="mock"]';
+
+interface MockOnScreen {
+  item: number;
+  of: number;
+  kind: string;
+  answer: string;
+  input: TouchInput;
+  options: number;
+  pairs: number;
+  asking: boolean;
+  all: boolean;
+}
+
+/** What the test screen shows now. */
+async function mockOnScreen(page: Page): Promise<MockOnScreen> {
+  await expect(page.locator(MOCK)).toBeVisible();
+  return page.locator(MOCK).evaluate((el): MockOnScreen => {
+    const kind = el.getAttribute('data-answer-kind') ?? '';
+    const pairs = el.querySelectorAll('[data-count]').length - 1;
+    const input = kind === 'choice' || kind === 'pick2' ? kind : kind === 'letter' ? 'letter' : pairs >= 0 ? 'count' : 'keypad';
+    return {
+      item: Number(el.getAttribute('data-item')),
+      of: Number(/из (\d+)/u.exec(el.querySelector('.ph-mock-place h2')?.textContent ?? '')?.[1] ?? '0'),
+      kind,
+      answer: el.getAttribute('data-e2e-answer') ?? '',
+      input,
+      options: el.querySelectorAll('.choices li').length,
+      pairs,
+      asking: el.querySelector('[role="alertdialog"]') !== null,
+      all: el.querySelector('[data-panel="all"]') !== null,
+    };
+  });
+}
+
+/** Waits until the screen has moved on from task `item` (another task, or a question). */
+async function movedFrom(page: Page, item: number): Promise<void> {
+  await page.waitForFunction(
+    ([sel, from]) => {
+      const el = document.querySelector(sel);
+      return el === null || el.querySelector('[role="alertdialog"]') !== null || el.getAttribute('data-item') !== String(from);
+    },
+    [MOCK, item] as const,
+  );
+}
+
+/** Enters the answer of the task on screen by touch (right, or `wrong`) without «Ответить». */
+async function enterMockAnswer(page: Page, t: MockOnScreen, wrong: boolean): Promise<void> {
+  const root = page.locator(MOCK);
+  switch (t.input) {
+    case 'keypad': {
+      for (const key of keysFor(wrong ? wrongNumber(t.answer) : t.answer)) await root.locator(`.keypad [data-key="${key}"]`).tap();
+      break;
+    }
+    case 'letter':
+      await root.getByRole('textbox', { name: 'Ответ' }).fill(wrong ? (t.answer === 'А' ? 'Б' : 'А') : t.answer);
+      break;
+    case 'count': {
+      const n = Number(t.answer);
+      await root.locator(`[data-count="${String(wrong ? (n + 1) % (t.pairs + 1) : n)}"]`).tap();
+      break;
+    }
+    case 'choice':
+    case 'pick2': {
+      const right = t.answer.split(',').map(Number);
+      const places = wrong ? right.map((k) => (k % t.options) + 1) : right;
+      for (const place of places) await root.locator(`.choices li:nth-child(${String(place)})`).tap();
+      await expect(root.locator('.choices li[aria-checked="true"]')).toHaveCount(places.length);
+      break;
+    }
+  }
+}
+
+/** Opens «Все задания» and taps the cell of task `item`; waits for that task. */
+export async function openTaskFromAll(page: Page, item: number): Promise<void> {
+  const root = page.locator(MOCK);
+  await root.locator('[data-action="all"]').tap();
+  const panel = root.locator('[data-panel="all"]');
+  await expect(panel).toBeVisible();
+  await panel.locator('.strip-cell').nth(item - 1).tap();
+  await expect(panel).toHaveCount(0);
+  await expect(root).toHaveAttribute('data-item', String(item));
+}
+
+/**
+ * Plays «Как на тесте» by touch to its result (phone spec §4.13): every task answered on the keypad, the system keyboard,
+ * the row «0…N» or the options, then «Ответить»; the first `skipFirst` tasks skipped with «Пропустить» and, after the
+ * next answer, opened again from «Все задания» and answered; the `leaveBlank` ones skipped every time; the `wrongAt`
+ * ones answered wrong. Then «Все задания» → «Закончить» and the question's «Закончить» (with tasks left), or, when
+ * every task has its answer, the question that came by itself and its «Закончить». Returns how each task was answered,
+ * in the order answered.
+ */
+export async function playMockByTouch(page: Page, o: TouchMockOptions = {}): Promise<TouchInput[]> {
+  const root = page.locator(MOCK);
+  const blank = new Set(o.leaveBlank ?? []);
+  const answered = new Set<number>();
+  const skipped: number[] = [];
+  const inputs: TouchInput[] = [];
+  for (;;) {
+    const t = await mockOnScreen(page);
+    if (t.asking || answered.size + blank.size >= t.of) break;
+    if (blank.has(t.item) || (t.item <= (o.skipFirst ?? 0) && !answered.has(t.item) && !skipped.includes(t.item))) {
+      if (!blank.has(t.item)) skipped.push(t.item);
+      await root.locator('[data-action="skip"]').tap();
+      await movedFrom(page, t.item);
+      continue;
+    }
+    await o.onTask?.(t.item, t.input);
+    await enterMockAnswer(page, t, o.wrongAt?.includes(t.item) === true);
+    await root.locator('.ph-dock [data-action="primary"]').tap();
+    await movedFrom(page, t.item);
+    answered.add(t.item);
+    inputs.push(t.input);
+    // A task skipped first: back to it through «Все задания», unless the question is up.
+    const back = skipped.find((i) => !answered.has(i));
+    if (back !== undefined && !(await mockOnScreen(page)).asking && (await root.getAttribute('data-item')) !== String(back)) await openTaskFromAll(page, back);
+  }
+  const ask = root.getByRole('alertdialog');
+  if (!(await mockOnScreen(page)).asking) {
+    await root.locator('[data-action="all"]').tap();
+    await root.locator('[data-panel="all"] [data-action="secondary"]').tap();
+    await expect(ask).toBeVisible();
+  }
+  // With tasks left, «Закончить» is the second button of the question; with every answer given, its main one.
+  await ask.locator(blank.size > 0 ? '[data-action="secondary"]' : '[data-action="primary"]').tap();
+  await expect(page.locator('.session [data-screen="mock-result"]')).toBeVisible();
+  return inputs;
+}

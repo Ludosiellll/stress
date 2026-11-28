@@ -1792,10 +1792,10 @@ export class SessionController {
         onSaved: () => {
           this.logicItems.push(...items);
           this.ownBlocks.set(id, this.plan.kind);
-          this.current = { kind: 'mock_result', view: mockResultView(result) };
+          this.current = { kind: 'mock_result', view: mockResultView(result, { profile: this.plan.profile ?? 'desktop' }) };
         },
         onAbandon: () => {
-          this.current = { kind: 'mock_result', view: mockResultView(result, { notSaved: true }) };
+          this.current = { kind: 'mock_result', view: mockResultView(result, { notSaved: true, profile: this.plan.profile ?? 'desktop' }) };
         },
       },
       writes,

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { checkAnswer, encodeChoice, encodeGiven } from '../../modules/tasks/answer';
 import type { Prompt, TaskItem } from '../../modules/tasks/types';
 import type { MockAnswer, StepOf } from '../../session/steps';
@@ -13,10 +13,17 @@ import {
   mockTimeLeft,
   type MockCell,
 } from '../../session/wording/mock';
+import { MOCK_EMPTY_PHONE } from '../../session/wording/phone';
 import { ANSWER_BUTTON, LETTER_HINT, PICK_TWO_HINT, hintText } from '../../session/wording/task';
+import { AppContext } from '../AppContext';
+import { logEvent } from '../errorLog';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
+import { applyKey } from '../keypad';
+import { holdScreenOn } from '../phone/wakeLock';
+import { useProfile } from '../profile';
 import { dataAction, dataScreen } from '../screenIds';
 import AnswerField from './AnswerField';
+import MockPhone, { type MockQuestion } from './MockPhone';
 import MockStrip from './MockStrip';
 import OptionList from './OptionList';
 import Sheet from './Sheet';
@@ -50,6 +57,8 @@ const MINUTE_NOTE_MS = 10_000;
 
 const optionsOf = (prompt: Prompt): Options | null => (prompt.kind === 'choice' || prompt.kind === 'pick2' ? prompt : null);
 const placesOf = (r: Recorded | null | undefined): readonly number[] => (r?.kind === 'options' ? r.places : []);
+/** The phone: the text a task opens with — its recorded answer typed (or chosen on the row «0…N»), never an unrecorded one. */
+const draftOf = (r: Recorded | null | undefined): string => (r?.kind === 'typed' ? r.raw : '');
 const replaced = <T,>(list: readonly T[], i: number, value: T): T[] => list.map((x, k) => (k === i ? value : x));
 
 /** The answer as the controller takes it (§11.4): a typed text normalised by encodeGiven, options by encodeChoice. */
@@ -77,10 +86,18 @@ function Header({ text }: { text: string }) {
  * answer asks it by itself. The clock is the wall clock from the first task on: no question and no lost focus stops it.
  * At the end the input closes and what stands in the field unrecorded counts as given. No time sent is above the limit.
  * A key with Ctrl, Alt or Meta is never the screen's.
+ *
+ * On the phone (phone spec §4.13; MockPhone draws it) the same state and the same functions: the text of the field and
+ * the number of the row «0…N» are the screen's (the keypad writes them, they open with the recorded answer); «Пропустить»
+ * is Space, «Ответить» Enter; «Все задания» is a screen of its own over the task, the only way by touch to another task
+ * without recording (↑ ↓ of an outer keyboard still move); the system Back is Esc, as here. While «Все задания» is open,
+ * Enter goes back to the task and no other key but Esc works. The screen is kept on while the test is on screen.
  */
 export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }: MockViewProps) {
   const { items, limitMs } = step;
   const n = items.length;
+  const phone = useProfile() === 'mobile';
+  const app = useContext(AppContext);
   const [index, setIndex] = useState(0);
   const [recorded, setRecorded] = useState<ReadonlyArray<Recorded | null>>(() => items.map(() => null));
   /** Left at least once without an answer: the dot of the strip, «вернуться». */
@@ -92,6 +109,10 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
   const [closed, setClosed] = useState(false);
   /** A new mount of the field on every visit: it opens with the answer recorded, never with an unrecorded one. */
   const [visit, setVisit] = useState(0);
+  /** The phone: the text of the field, or the number chosen on the row «0…N», of this visit. */
+  const [draft, setDraft] = useState('');
+  /** The phone: the screen «Все задания» is open. */
+  const [all, setAll] = useState(false);
 
   const times = useRef<number[]>(items.map(() => 0));
   const visits = useRef<number[]>(items.map((_, i) => (i === 0 ? 1 : 0)));
@@ -116,10 +137,16 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
     since.current = now;
   };
 
-  const fieldText = (): string => root.current?.querySelector<HTMLInputElement>('input.field')?.value ?? '';
+  const fieldText = (): string => (phone ? draft : (root.current?.querySelector<HTMLInputElement>('input.field')?.value ?? ''));
+  const emptyHint = phone ? MOCK_EMPTY_PHONE : EMPTY_ANSWER_HINT;
   /** What stands on the task on screen and is not recorded: a text, or options; null — nothing. */
   const pending = (): Recorded | null => {
-    if (options !== null) return chosen.length > 0 ? { kind: 'options', places: chosen } : null;
+    if (options !== null) {
+      // A pair half changed (one of two marked) never replaces a complete answer recorded before: the end of the test
+      // gives the recorded one.
+      if (chosen.length === 0 || (options.kind === 'pick2' && chosen.length !== 2 && recorded[index] !== null)) return null;
+      return { kind: 'options', places: chosen };
+    }
     const raw = fieldText();
     return raw.trim() === '' ? null : { kind: 'typed', raw };
   };
@@ -138,6 +165,7 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
     setIndex(next);
     setHint(null);
     setChosen(placesOf(rec[next]));
+    setDraft(draftOf(rec[next]));
     setVisit((v) => v + 1);
   };
 
@@ -164,7 +192,7 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
   const submitTyped = (raw: string): void => {
     if (task === undefined || locked || ask !== null) return;
     if (raw.trim() === '') {
-      if (recorded[index] === null) setHint(EMPTY_ANSWER_HINT);
+      if (recorded[index] === null) setHint(emptyHint);
       else record(null);
       return;
     }
@@ -179,7 +207,7 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
   const submitChoice = (): void => {
     if (options === null || locked || ask !== null) return;
     if (chosen.length === 0) {
-      if (recorded[index] === null) setHint(EMPTY_ANSWER_HINT);
+      if (recorded[index] === null) setHint(emptyHint);
       else record(null);
       return;
     }
@@ -243,10 +271,21 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
     };
   }, [limitMs]);
 
+  // The phone: the screen stays on while the test is on screen (§4.13); a failure is one line of the app's log.
+  useEffect(() => {
+    if (!phone) return undefined;
+    const repo = app?.repo;
+    return holdScreenOn(navigator, {
+      log: (line) => {
+        if (repo !== undefined) void logEvent(repo, 'warn', line);
+      },
+    });
+  }, [phone, app]);
+
   // Options have no field: the heading takes the focus, so the keys go to the window, not to a button.
   useEffect(() => {
-    if (ask === null && options !== null) heading.current?.focus();
-  }, [ask, index, options]);
+    if (ask === null && !all && options !== null) heading.current?.focus();
+  }, [ask, all, index, options]);
 
   const openFinish = (): void => {
     const extra = pending() !== null;
@@ -278,6 +317,14 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
       }
       return;
     }
+    // The phone's «Все задания»: Enter goes back to the task; Esc asks «Прервать?» below.
+    if (all && e.key !== 'Escape') {
+      if (isEnter(e) && !fromControl(e)) {
+        e.preventDefault();
+        setAll(false);
+      }
+      return;
+    }
     switch (e.key) {
       case 'Escape':
         e.preventDefault();
@@ -298,6 +345,8 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
       const field = e.target instanceof HTMLInputElement ? e.target : null;
       // A space inside a typed number belongs to it («1 3/4», «12 500»); on a focused button it presses the button.
       if ((field !== null && task.answer.kind === 'number' && field.value.trim() !== '') || (field === null && fromControl(e))) return;
+      // The phone: a letter is typed on the system keyboard, whose space never skips.
+      if (phone && field !== null && task.answer.kind === 'letter') return;
       e.preventDefault();
       skip();
       return;
@@ -314,10 +363,77 @@ export default function MockView({ step, exposeAnswer, busy, onSubmit, onAbort }
   const typed = options === null;
   const recordedRaw = recorded[index];
 
-  let question: { text: string; main: string; second: string } | null = null;
+  let question: MockQuestion | null = null;
   if (ask?.kind === 'abort') question = { text: ABORT_QUESTION, main: MOCK_LABELS.stay, second: MOCK_LABELS.abort };
   else if (ask?.kind === 'finish' && ask.blank > 0) question = { text: finishQuestion(ask.blank), main: MOCK_LABELS.back, second: MOCK_LABELS.finish };
   else if (ask?.kind === 'finish') question = { text: allAnsweredLine(leftMs), main: MOCK_LABELS.finish, second: MOCK_LABELS.backToAnswers };
+
+  if (phone) {
+    return (
+      <MockPhone
+        rootRef={root}
+        headingRef={heading}
+        index={index}
+        n={n}
+        task={task}
+        exposed={exposeAnswer ? { kind: task.answer.kind, answer: e2eAnswer(task) } : null}
+        leftMs={leftMs}
+        minuteNote={minuteNote}
+        locked={locked}
+        hint={hint}
+        options={options}
+        chosen={chosen}
+        draft={draft}
+        cells={cells}
+        all={all}
+        question={question}
+        onKey={(k) => {
+          if (locked || ask !== null || all) return;
+          setHint(null);
+          setDraft(applyKey(draft, k));
+        }}
+        onType={(text) => {
+          if (locked || ask !== null || all) return;
+          setHint(null);
+          setDraft(text);
+        }}
+        onCount={(c) => {
+          if (locked || ask !== null || all) return;
+          setHint(null);
+          setDraft(draft === String(c) ? '' : String(c));
+        }}
+        onToggle={(place) => {
+          if (locked || ask !== null || all || options === null) return;
+          setHint(null);
+          if (chosen.includes(place)) setChosen(chosen.filter((c) => c !== place));
+          else setChosen(options.kind === 'pick2' ? [...chosen, place] : [place]);
+        }}
+        onAnswer={() => {
+          if (!all) answerNow();
+        }}
+        onSkip={() => {
+          if (!locked && ask === null && !all) skip();
+        }}
+        onOpenAll={() => {
+          if (!locked && ask === null) setAll(true);
+        }}
+        onCloseAll={() => {
+          setAll(false);
+        }}
+        onCell={(i) => {
+          if (locked || ask !== null) return;
+          if (i !== index) goTo(i);
+          setAll(false);
+        }}
+        onFinish={() => {
+          if (!locked && ask === null) openFinish();
+        }}
+        onAskMain={askMain}
+        onAskSecond={askSecond}
+        onAskClose={closeAsk}
+      />
+    );
+  }
 
   return (
     <div

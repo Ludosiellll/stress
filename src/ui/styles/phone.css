@@ -1524,3 +1524,439 @@
   margin: 0;
   font-size: 15px;
 }
+
+/* ========== «Как на тесте» by touch (phone spec §4.13, §8; frames a-mock-intro, a-mock-item, a-mock-strip, a-mock-finish, a-mock-result) ========== */
+
+/* ---------- the start: the title, four lines with dashes, «Назад» and «Начать» at the bottom (frame a-mock-intro) ---------- */
+
+:root[data-profile="mobile"] .sess.mock-intro {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  min-height: 100%;
+  margin: 0;
+  padding: 24px 16px 0;
+}
+
+:root[data-profile="mobile"] .mock-intro .t-title {
+  margin: 0 0 4px;
+  font: 600 30px/36px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .mock-intro .intro-lines li,
+:root[data-profile="mobile"] .mock-intro .intro-lines li:first-child {
+  position: relative;
+  margin-top: 12px;
+  padding-left: 22px;
+  font: 400 18px/27px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .mock-intro .intro-lines li::before {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: 0;
+  width: 12px;
+  height: 2px;
+  background: var(--text-soft);
+}
+
+/* «Назад» at the left, «Начать» (the main one, wider) at the right, at the bottom of the screen. */
+:root[data-profile="mobile"] .mock-intro .actions {
+  position: sticky;
+  bottom: 0;
+  flex-direction: row-reverse;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin: auto 0 0;
+  padding: 16px 0 calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--bg);
+}
+
+:root[data-profile="mobile"] .mock-intro .actions .btn {
+  flex: 1 1 0;
+  justify-content: center;
+  min-width: 0;
+  height: 52px;
+  margin: 0;
+  padding: 0 12px;
+  font: 600 17px/1 var(--font-ui);
+}
+
+:root[data-profile="mobile"] .mock-intro .actions .btn-primary {
+  flex-grow: 1.35;
+}
+
+/* ---------- a task of the test: «Все задания» and the time at the top, the sheet, the panel of a set (frame a-mock-item) ---------- */
+
+:root[data-profile="mobile"] .mock.is-phone {
+  position: relative;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-mock {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-mock[hidden] {
+  display: none;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-mock-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 16px 8px;
+  background: var(--bg);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-mock-head h2 {
+  margin: 0;
+  color: var(--text);
+  font: 600 22px/44px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .mock-time {
+  flex: none;
+  margin: 0;
+  color: var(--text);
+  font: 500 18px/44px var(--font-mono);
+  white-space: nowrap;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .mock-time small {
+  margin-right: 2px;
+  color: var(--text-soft);
+  font: 400 15px/1 var(--font-ui);
+}
+
+/* «Задание 18 из 50» softly over the task; «Осталась минута» at the right of it, once. */
+:root[data-profile="mobile"] .mock.is-phone .ph-mock-place {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-mock-place h2 {
+  margin: 0;
+  color: var(--text-soft);
+  font: 400 16px/24px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-mock-place h2:focus-visible {
+  outline: 0;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .mock-note {
+  margin: 0;
+  color: var(--correction);
+  font: 500 15px/24px var(--font-ui);
+}
+
+/* ---------- «Все задания»: its own screen over the task, the legend, the cells 5 × 10, two buttons (frame a-mock-strip) ---------- */
+
+:root[data-profile="mobile"] .mock.is-phone .ph-all {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-all-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 16px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-legend {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+  margin: 0 0 14px;
+  padding: 0;
+  color: var(--text-soft);
+  list-style: none;
+  font: 400 15px/22px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-legend-c {
+  position: relative;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-legend-c[data-state='answered'] {
+  background: var(--text-soft);
+  box-shadow: none;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-legend-c[data-state='skipped'] {
+  box-shadow: inset 0 0 0 1.5px var(--text-soft);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-legend-c[data-state='skipped']::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  left: calc(50% - 2.5px);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-legend-c[data-state='current'] {
+  box-shadow: inset 0 0 0 3px var(--pen);
+}
+
+/* The cells: five in a row the width of the screen, 44 px high and more, 4 px apart. */
+:root[data-profile="mobile"] .mock.is-phone .ph-cells .strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-cells .strip-row {
+  display: contents;
+}
+
+/* The same shapes as on the laptop, as in the frame: empty — not opened, a dot — skipped, filled — answered, ringed — now. */
+:root[data-profile="mobile"] .mock.is-phone .ph-cells .strip-cell {
+  width: auto;
+  height: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-soft);
+  font: 500 16px/1 var(--font-mono);
+  letter-spacing: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-cells .strip-cell[data-state='skipped'] {
+  padding-bottom: 8px;
+  box-shadow: inset 0 0 0 1.5px var(--text-soft);
+  color: var(--text);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-cells .strip-dot {
+  bottom: 6px;
+  left: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-cells .strip-cell[data-state='answered'] {
+  background: var(--text-soft);
+  box-shadow: none;
+  color: var(--surface);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-cells .strip-cell[aria-current='step'] {
+  outline: 0;
+  box-shadow: inset 0 0 0 3px var(--pen);
+  color: var(--text);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-cells .strip-cell[data-state='answered'][aria-current='step'] {
+  color: var(--surface);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-all .ph-dock .btn-row {
+  margin-top: 4px;
+}
+
+/* ---------- a question from the bottom over the dimmed screen; its main button at the right (frame a-mock-finish) ---------- */
+
+:root[data-profile="mobile"] .mock.is-phone .ph-scrim {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  background: var(--scrim, rgb(24 36 60 / 45%));
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-ask {
+  position: absolute;
+  z-index: 4;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 24px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-radius: 14px 14px 0 0;
+  background: var(--surface);
+  box-shadow: 0 -8px 24px rgb(0 0 0 / 18%);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-ask::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  left: calc(50% - 18px);
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-ask h2 {
+  margin: 0;
+  color: var(--text);
+  font: 600 22px/28px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-ask p {
+  margin: 6px 0 20px;
+  color: var(--text);
+  font: 400 17px/26px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .mock.is-phone .ph-ask .btn-row {
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin: 0;
+}
+
+/* ---------- the result: one column that scrolls, the scale of the frame, the counts and the main button at the bottom (frame a-mock-result) ---------- */
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .levels {
+  gap: 3px;
+  margin-top: 10px;
+}
+
+/* The bracket of the goal over the two right parts, its words at its right end above it. */
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .levels .goal {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+  padding: 0 0 4px;
+  border-top: 0;
+  border-bottom: 2px solid var(--text);
+  font: 400 14px/18px var(--font-ui);
+  white-space: nowrap;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .levels .goal::before,
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .levels .goal::after {
+  content: '';
+  position: absolute;
+  bottom: -2px;
+  width: 2px;
+  height: 8px;
+  background: var(--text);
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .levels .goal::before {
+  left: 0;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .levels .goal::after {
+  right: 0;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .lvl i {
+  height: 28px;
+  margin-bottom: 5px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .lvl small {
+  font: 500 13px/16px var(--font-mono);
+  text-align: center;
+  word-spacing: -0.2em;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .lvl.is-on small {
+  color: var(--text);
+}
+
+/* «Получается: слова и числовые ряды» on one line each, the label softer. */
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .pair {
+  display: block;
+  margin: 14px 0 0;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .pair-row {
+  display: block;
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .pair dt,
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .pair dd {
+  display: inline;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .pair dt::after {
+  content: ': ';
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .sub {
+  margin-top: 14px;
+  font: 600 17px/24px var(--font-ui);
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .dash li {
+  margin-top: 6px;
+  padding-left: 20px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .dash li::before {
+  top: 12px;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .figures {
+  margin-top: 14px;
+}
+
+/* The counts over the main button, both at the bottom while the page scrolls above them. */
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .btn-row {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 6px;
+  order: 10;
+  margin: auto 0 0;
+  padding: 12px 0 calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .btn-row > .btn {
+  flex: none;
+  width: 100%;
+}
+
+:root[data-profile="mobile"] .session.app-chrome .page.mock-result .btn-row .dim {
+  font-size: 15px;
+  line-height: 22px;
+}

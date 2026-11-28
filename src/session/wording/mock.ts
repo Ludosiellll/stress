@@ -1,5 +1,6 @@
 import { MOCK_GOAL, mockLevelOf, type MockGroup } from '../../engine/mockPlan';
 import { plural } from '../../engine/text';
+import type { Profile } from '../../engine/types';
 import { EXERCISES } from '../../modules/registry';
 import type { MockResultModel, MockTipId } from '../mockResult';
 import { dated, dayMonth, mistakeView, type MistakeView } from './result';
@@ -74,6 +75,9 @@ export const MOCK_TIPS: Readonly<Record<MockTipId, string>> = {
   7: 'Темп хороший: держи такой же на тесте.',
   8: 'Считай на бумаге: записывай промежуточные числа.',
 };
+
+/** The tip of rule 1 on the phone (phone spec §4.12): the button «Пропустить», not the space bar. */
+export const MOCK_TIP_SKIP_PHONE = 'Не задерживайся: если за полминуты решения нет — нажми „Пропустить“ и иди дальше. Вернёшься в конце.';
 
 const EVEN_LINE = 'Результат ровный по всем видам заданий.';
 
@@ -214,13 +218,19 @@ export function mockCellName(i: number, cell: MockCell): string {
 /** The start screen of the test (§8.9). */
 export const MOCK_INTRO = { title: EXERCISES.mock.title, start: 'Начать', back: 'Назад' } as const;
 
-/** The four lines of the start screen (§8.9), with the number of tasks and the minutes of the test that will be played. */
-export function mockIntroLines(tasksCount: number, limitMs: number): readonly string[] {
+/** The third line of the start screen on the phone (phone spec §4.12). */
+export const MOCK_ORDER_LINE_PHONE = 'Отвечай в любом порядке: „Пропустить“ откладывает задание, к нему можно вернуться.';
+
+/**
+ * The four lines of the start screen (§8.9), with the number of tasks and the minutes of the test that will be played;
+ * on the phone the third names the button «Пропустить» (phone spec §4.12).
+ */
+export function mockIntroLines(tasksCount: number, limitMs: number, profile: Profile = 'desktop'): readonly string[] {
   const minutes = Math.round(limitMs / 60_000);
   return [
     `${tasks(tasksCount)} · ${String(minutes)} ${plural(minutes, 'минута', 'минуты', 'минут')} · без подсказок по ходу.`,
     'Приготовь бумагу и ручку. Калькулятор не нужен.',
-    'Отвечай в любом порядке: Пробел пропускает задание, к нему можно вернуться.',
+    profile === 'mobile' ? MOCK_ORDER_LINE_PHONE : 'Отвечай в любом порядке: Пробел пропускает задание, к нему можно вернуться.',
     'Баллы дают только за верные ответы, за ошибки не снимают.',
   ];
 }
@@ -242,8 +252,12 @@ export function mockChartLabel(scores: readonly number[]): string {
   return `Баллы ${String(scores.length)} ${plural(scores.length, 'теста', 'тестов', 'тестов')}: ${scores.join(', ')}. ${MOCK_GOAL_LINE}.`;
 }
 
-/** The result screen of a test (§5.5) from its model; `notSaved` — its write was given up on (U-R44 c). */
-export function mockResultView(m: MockResultModel, o: { notSaved?: boolean } = {}): MockResultView {
+/**
+ * The result screen of a test (§5.5) from its model; `notSaved` — its write was given up on (U-R44 c); `profile` — the
+ * device it was played on: on the phone the tip of rule 1 names «Пропустить» (phone spec §4.12).
+ */
+export function mockResultView(m: MockResultModel, o: { notSaved?: boolean; profile?: Profile } = {}): MockResultView {
+  const tip = (t: MockTipId): string => (t === 1 && o.profile === 'mobile' ? MOCK_TIP_SKIP_PHONE : MOCK_TIPS[t]);
   return {
     title: `${EXERCISES.mock.title} · ${dayMonth(new Date(m.at))}`,
     score: m.score,
@@ -253,7 +267,7 @@ export function mockResultView(m: MockResultModel, o: { notSaved?: boolean } = {
     levelText: capital(LEVEL_WORDS[m.level]),
     goalLine: m.short === null ? null : `До цели не хватает ${String(m.short)}.`,
     typeRows: typeRows(m),
-    tips: m.tips.map((t) => MOCK_TIPS[t]),
+    tips: m.tips.map(tip),
     countsLine: countsLine(m.wrong, m.unanswered),
     figuresNote: FIGURES_NOTE,
     details: details(m),

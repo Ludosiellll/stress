@@ -467,11 +467,14 @@ function mockKinds(play: MockPlay): (i: number) => MockKind {
   };
 }
 
-/** The result of the first test played by `play` in `usedMs`, against `previous` (§5.5), as the controller builds it. */
-function mockView(play: MockPlay, usedMs: number, previous: { score: number; at: string } | null): MockResultView {
+/**
+ * The result of the first test played by `play` in `usedMs`, against `previous` (§5.5), as the controller builds it; on
+ * the phone (`phone`) worded as the controller words a phone's plan (phone spec §4.12).
+ */
+function mockView(play: MockPlay, usedMs: number, previous: { score: number; at: string } | null, phone = false): MockResultView {
   const items = mockTasks();
   const answers = mockAnswers(items, mockKinds(play), () => 15_000);
-  return mockResultView(mockResult({ items, answers, usedMs, limitMs: 900_000, previous, at: TODAY.toISOString() }));
+  return mockResultView(mockResult({ items, answers, usedMs, limitMs: 900_000, previous, at: TODAY.toISOString() }), phone ? { profile: 'mobile' } : {});
 }
 
 const r = 'right';
@@ -562,6 +565,9 @@ export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
   'mock-result-first': paper(() => mockResultPage(mockView(MOCK_FIRST, 900_000, null))),
   'mock-result-details': paper(() => mockResultPage(mockView(MOCK_USUAL, 880_000, { score: 24, at: new Date(TODAY.getTime() - 7 * DAY_MS).toISOString() }))),
   'mock-test': paper(() => <MockView step={{ kind: 'mock_block', items: mockTasks(), limitMs: 900_000 }} exposeAnswer busy={false} onSubmit={nothing} onAbort={nothing} />),
+  // The phone (task A4; mockup a-mock-result): the result of frame 6 worded for the phone (the tip of rule 1 names
+  // «Пропустить»), drawn as on the phone with `profile=mobile` in the address. The test itself is 'mock-test' there.
+  'mock-result-phone': paper(() => mockResultPage(mockView(MOCK_USUAL, 880_000, { score: 24, at: new Date(TODAY.getTime() - 7 * DAY_MS).toISOString() }, true))),
   // The phone (task A3): the pause of a set after an Esc with solved tasks (the real line of setPauseLine), the result
   // of a set with its mistakes, and the end of the card; drawn as on the phone with `profile=mobile` in the address.
   // The pause is the phone's whatever the address (its words are the phone's, phone spec §4.10).
