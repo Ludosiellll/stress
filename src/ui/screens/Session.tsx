@@ -5,7 +5,7 @@ import type { SessionPlan } from '../../engine/planner';
 import type { Platform } from '../../platform';
 import { isBlockStep, SessionController, type SessionStartOptions } from '../../session/controller';
 import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type DiscardOutcome, type SeriesAnswer, type Step } from '../../session/steps';
-import { SET_RESTARTED_LINE, SET_SAVED_LINE } from '../../session/wording/service';
+import { setPauseLine } from '../../session/wording/service';
 import { taskHeader } from '../../session/wording/task';
 import { e2eHooks } from '../../testing/e2eHooks';
 import { useApp } from '../AppContext';
@@ -70,8 +70,7 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 
 /** The line of the pause after an Esc that stopped a block (F11) or a set (§8.7). */
 function pauseLine(o: Exclude<DiscardOutcome, { kind: 'refused' }>): string {
-  if (o.kind === 'set_saved') return SET_SAVED_LINE;
-  if (o.kind === 'set_restarted') return SET_RESTARTED_LINE;
+  if (o.kind === 'set_saved' || o.kind === 'set_restarted') return setPauseLine(o);
   return discardText(o);
 }
 

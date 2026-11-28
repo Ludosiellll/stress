@@ -26,7 +26,6 @@ import {
   type LessonId,
   type LogicExerciseId,
   type ModuleId,
-  type PatternId,
   type SeriesRatingKey,
   type SessionKind,
 } from '../engine/types';
@@ -182,8 +181,8 @@ interface SetRun {
   /** The rows of the blocks stored, in order, and their scored tasks: the segment's result and its mistakes (U-R35). */
   rows: BlockRow[];
   results: SetItemResult[];
-  /** The tasks on screen when an Esc ended a block (§8.7): they go to the end of the order of the bank records. */
-  shown: { pattern: PatternId; seed: number; at: string }[];
+  /** The tasks on screen when an Esc ended a block (§8.7): their bank records are left out of the segment's next blocks. */
+  shown: NonNullable<SetContext['shown']>[number][];
   /** The set on screen and what it was built from. */
   current: { ctx: SetContext; items: SetItem[]; structTarget: number } | null;
 }
@@ -1419,8 +1418,8 @@ export class SessionController {
   /**
    * The next block of the set segment: buildSet of the tasks left (size − done), with the exercise state and the series
    * ratings of now, every stored task and the kind of its session, the lessons seen, the flagged tasks, today and the
-   * session's own seed of the segment, block and attempt (setBlockSeed, U-R36 b); the tasks dropped by an Esc go to the
-   * end of the order of the bank records. «Задание {from} из {of}» numbers on across the blocks of the segment.
+   * session's own seed of the segment, block and attempt (setBlockSeed, U-R36 b); the bank records of the tasks dropped
+   * by an Esc are left out. «Задание {from} из {of}» numbers on across the blocks of the segment.
    */
   private startSet(run: SetRun): void {
     const now = this.now().toISOString();
@@ -1446,7 +1445,7 @@ export class SessionController {
 
   /**
    * Esc in a set (§8.7, decision 31), `answered` the answers to its first tasks: the task on screen is dropped — it does
-   * not count and goes to the end of the order of the bank records. Without an answer nothing is stored and the set
+   * not count, and its bank record is left out of the rest of the segment (its review chain stays due). Without an answer nothing is stored and the set
    * starts again with a new seed (`set_restarted`); with answers they are stored as an ordinary block of the segment
    * (storeSet, no flag, no penalty) and the rest of the segment comes in a new block (`set_saved`). RangeError, before
    * anything changes, for answers that are not those of the set's first tasks.
@@ -1457,7 +1456,10 @@ export class SessionController {
     if (solved > step.items.length) throw new RangeError(`discardBlock: ${String(solved)} answers for a set of ${String(step.items.length)} tasks`);
     const results = scoreSet(step.items.slice(0, solved), answered);
     const onScreen = step.items[solved];
-    if (onScreen !== undefined) run.shown.push({ pattern: onScreen.task.pattern, seed: onScreen.task.seed, at: this.now().toISOString() });
+    if (onScreen !== undefined) {
+      const { pattern, seed, targetD } = onScreen.task;
+      run.shown.push({ pattern, seed, targetD, at: this.now().toISOString() });
+    }
     if (solved === 0) {
       run.attempt++;
       this.startSet(run);

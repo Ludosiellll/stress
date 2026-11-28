@@ -252,20 +252,32 @@ describe('buildSet (spec §4.4, §4.6, U-R32)', () => {
     expect(checked).toBeGreaterThan(0);
   });
 
-  it('a task shown but not stored (dropped by an Esc, §8.7) counts as shown at its time: the record goes to the end of the order', () => {
-    // As above, without the history: record 3 (never shown) would come first; shown and dropped now, it comes last.
+  it('a task dropped by an Esc (§8.7) is left out of the set as a flagged one is, and its review chain stays due', () => {
+    // As above: records 1–3 are the nearest, record 3 (never shown) would come first; dropped, it does not come at all.
     const history = [stored('v_antonym', 'M1', t(1, 0), { seed: 2 }), stored('v_antonym', 'M1', t(1, 1), { seed: 1 })];
     const sessionKinds = kinds([['M1', 'mock']]);
+    const shown = [{ pattern: 'v_antonym', seed: 3, targetD: 900, at: t(10) }] as const;
     let checked = 0;
     for (let blockSeed = 1; blockSeed <= 10; blockSeed++) {
-      const ctx = ctxOf('words', { size: 16, history, sessionKinds, blockSeed, shown: [{ pattern: 'v_antonym', seed: 3, at: t(10) }] });
+      const ctx = ctxOf('words', { size: 16, history, sessionKinds, blockSeed, shown });
       const antonyms = buildSet(ctx).items.filter((i) => i.task.pattern === 'v_antonym').map((i) => i.task.seed);
-      expect(antonyms.slice(0, 3)).toEqual([2, 1, 3].slice(0, antonyms.length));
-      checked += antonyms.length >= 3 ? 1 : 0;
+      expect(antonyms).not.toContain(3);
+      expect(antonyms.slice(0, 2)).toEqual([2, 1].slice(0, antonyms.length));
+      checked += antonyms.length >= 2 ? 1 : 0;
       // Without it, the order of the test above.
       expect(buildSet({ ...ctx, shown: [] }).items.filter((i) => i.task.pattern === 'v_antonym')[0]?.task.seed).toBe(antonyms.length > 0 ? 3 : undefined);
     }
     expect(checked).toBeGreaterThan(0);
+
+    // A review of record 3, due today: dropped, its place takes another record without a review number (U-R32 c); the
+    // chain is not touched, so without the drop the review comes back.
+    const mistake = [stored('v_antonym', 'L1', t(9), { seed: 3, correct: false, givenText: '#2', answerText: '#1' })];
+    const due = ctxOf('words', { size: 16, history: mistake, sessionKinds: kinds([['L1', 'logic']]) });
+    expect(buildSet(due).items[0]).toMatchObject({ review: 1, task: { pattern: 'v_antonym', seed: 3 } });
+    const items = buildSet({ ...due, shown }).items;
+    expect(items.filter((i) => i.task.pattern === 'v_antonym' && i.task.seed === 3)).toEqual([]);
+    expect(items.every((i) => i.review === null)).toBe(true);
+    expect(reviewChains(reviewInputs(mistake, kinds([['L1', 'logic']]), []))).toHaveLength(1);
   });
 
   it('lessons: the lessons of the kinds of the set not yet seen, in the order the kinds appear, at most two', () => {

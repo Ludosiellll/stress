@@ -44,10 +44,11 @@ export interface SetContext {
   today: number;
   blockSeed: number;
   /**
-   * Tasks shown in this session but not stored: the task on screen when an Esc ended a block (§8.7). They count as shown
-   * at `at` for the order of the bank records, and for nothing else (not answered, so neither a review nor a statistic).
+   * Tasks shown in this session but not stored: the task on screen when an Esc ended a block (§8.7, «больше не
+   * показывается»). Their bank records are left out of the set as flagged ones are, and count as shown at `at`; they are
+   * no answer, so neither their review chains nor the statistics of their kinds change.
    */
-  shown?: readonly { pattern: PatternId; seed: number; at: string }[];
+  shown?: readonly Pick<FlaggedItem, 'pattern' | 'seed' | 'targetD' | 'at'>[];
 }
 
 /** paramsJson of a set block (§10.3). */
@@ -207,7 +208,7 @@ function lessonsOf(items: readonly SetItem[], seen: ReadonlySet<LessonId>): Less
  * EXERCISE_D_RANGE, the kinds of patternsOf as PatternMeta, patternStats of the counted history of the exercise, the due
  * reviews of the open chains whose bank records still exist and lessonsSeen; rng = createRng(deriveSeed(blockSeed, 'set')).
  * The tasks: assembleSet with blockSeed, lastShown over the history of every session and ctx.shown, and the flagged
- * tasks; each with taskLimitMs(baseLimitMs, pace) and the review number of its place (U-R32 c). Number series: composeSeriesSet as it is,
+ * tasks with ctx.shown left out; each with taskLimitMs(baseLimitMs, pace) and the review number of its place (U-R32 c). Number series: composeSeriesSet as it is,
  * with the same rng, the ratings, the pace and the due reviews of TRAINING_SERIES_PATTERNS; its structTarget is
  * targetDifficulty of the exercise's rating (the series have no range: each kind asks for the target of its own rating).
  * `lessons`: lessonsOf the tasks. The same context gives the same set.
@@ -229,7 +230,11 @@ export function buildSet(ctx: SetContext): { items: SetItem[]; structTarget: num
     ctx.today,
   );
   const slots = composeSet({ size: ctx.size, structTarget, rng, patterns, stats: patternStats(statItems(ctx)), due, lessonsSeen: ctx.lessonsSeen });
-  const tasks = assembleSet(slots, { blockSeed: ctx.blockSeed, lastShown: lastShownOf(ctx.history, ctx.shown), flagged: ctx.flagged });
+  // The dropped tasks join the flagged ones in the assembly only (§8.7): their chains stay due for a later session (liveChains
+  // reads ctx.flagged alone), a review place of one of them takes another record without its review number (U-R32 c), and
+  // a bank with nothing else left falls back by L-R35.
+  const dropped = (ctx.shown ?? []).map((t): FlaggedItem => ({ ...t, given: null, appVersion: '' }));
+  const tasks = assembleSet(slots, { blockSeed: ctx.blockSeed, lastShown: lastShownOf(ctx.history, ctx.shown), flagged: [...ctx.flagged, ...dropped] });
   const items = tasks.map((task, i): SetItem => ({ task, timeLimitMs: taskLimitMs(task.baseLimitMs, ctx.state.pace), review: reviewOf(slots[i], task) }));
   return { items, structTarget, lessons: lessonsOf(items, ctx.lessonsSeen) };
 }

@@ -5157,6 +5157,77 @@ describe('SessionController — sets of «Счёт и логика» (§11.4, ta
     expect(await repo.getRatings()).toEqual(ratings);
   });
 
+  describe('Esc in a set of bank tasks: the task on screen is not shown again in the session (§8.7, fix round 1)', () => {
+    /** A mistake of yesterday on the antonym record 3 (a «Слова» review due today), the caches rebuilt. */
+    async function withReview(): Promise<MemoryRepository> {
+      const repo = new MemoryRepository();
+      const yesterday = new Date(new Date(T0).getTime() - DAY).toISOString();
+      await repo.createSession(session('y', yesterday, { kind: 'logic', appVersion: '0.4.0', endedAt: yesterday }));
+      await repo.addBlock(block('yb', 'y', yesterday, { module: 'words', lBefore: 0, lAfter: 0, score: 0, paramsJson: '{}', summaryJson: '{}' }), [], [
+        item('yi', 'yb', yesterday, { family: 'v_antonym', seed: 3, difficulty: 900, answer: 0, given: null, correct: false, answerText: '#1', givenText: '#2', dEff: 900, timeLimitMs: 20_000 }),
+      ]);
+      await rebuildCaches(repo);
+      return repo;
+    }
+    const key = (i: SetItem): string => `${i.task.pattern}:${String(i.task.seed)}`;
+
+    it('a review dropped before any answer: the set starts again without its record; the chain is due in a later session', async () => {
+      const repo = await withReview();
+      const clock = new Clock();
+      const h = await begin(logicPlan(['words'], 3), { repo, clock });
+      h.c.ackInstruction();
+      const first = expectStep(h.c, 'task_set');
+      expect(first.items[0]).toMatchObject({ review: 1, task: { pattern: 'v_antonym', seed: 3 } });
+      expect(await h.c.discardBlock('user', 0, [])).toEqual<DiscardOutcome>({ kind: 'set_restarted' });
+      const again = expectStep(h.c, 'task_set');
+      expect(again.items).toHaveLength(SET_SIZE.words);
+      expect(again.items.map(key)).not.toContain('v_antonym:3');
+      expect(again.items.every((i) => i.review === null)).toBe(true);
+      await playSet(h);
+      await h.c.continueAfterResult();
+      // The chain was neither answered nor closed: the next session of the day opens with it again.
+      clock.advance(60 * MIN);
+      const later = await begin(logicPlan(['words'], 4), { repo, clock });
+      later.c.ackInstruction();
+      expect(expectStep(later.c, 'task_set').items[0]).toMatchObject({ review: 1, task: { pattern: 'v_antonym', seed: 3 } });
+    });
+
+    it('a record dropped after answers: the rest of the segment comes without it, the solved ones are stored', async () => {
+      const h = await begin(logicPlan(['words'], 3), { repo: await withReview() });
+      h.c.ackInstruction();
+      const first = expectStep(h.c, 'task_set');
+      const dropped = first.items[2];
+      if (dropped === undefined) throw new Error('a set of words');
+      expect(await h.c.discardBlock('user', 0.1, rightAnswers(first.items.slice(0, 2)))).toEqual<DiscardOutcome>({ kind: 'set_saved', solved: 2, left: SET_SIZE.words - 2 });
+      const rest = expectStep(h.c, 'task_set');
+      expect(rest).toMatchObject({ from: 3, of: SET_SIZE.words });
+      expect(rest.items).toHaveLength(SET_SIZE.words - 2);
+      expect(rest.items.map(key)).not.toContain(key(dropped));
+      await playSet(h);
+      expect((await storedSets(h)).map((s) => s.items.length)).toEqual([2, SET_SIZE.words - 2]);
+    });
+
+    it('a dropped record is left out even when its kind has nothing else to draw: the set falls back and never breaks (L-R35)', async () => {
+      const h = await begin(planFreeSet('words', 5));
+      h.c.ackInstruction();
+      // Drop one task after another: every antonym record of the small bank ends up dropped, and the set still fills.
+      for (let k = 0; k < 12; k++) {
+        const s = expectStep(h.c, 'task_set');
+        expect(s.items).toHaveLength(SET_SIZE.words);
+        expect(await h.c.discardBlock('user', 0, [])).toEqual<DiscardOutcome>({ kind: 'set_restarted' });
+      }
+      expect(expectStep(h.c, 'task_set').items).toHaveLength(SET_SIZE.words);
+    });
+
+    it('Esc with every task answered stores them and goes to the result: nothing is left to promise (§8.7)', async () => {
+      const h = await begin(planFreeSet('words', 5));
+      h.c.ackInstruction();
+      const s = expectStep(h.c, 'task_set');
+      expect(await h.c.discardBlock('user', 1, rightAnswers(s.items))).toEqual<DiscardOutcome>({ kind: 'set_saved', solved: SET_SIZE.words, left: 0 });
+      expect(expectStep(h.c, 'result').exercise).toBe('words');
+    });
+  });
+
   it('a session of «Как на тесте» is still refused; so are a set of no exercise of «Счёт и логика» and a logic session with no set', async () => {
     const repo = new MemoryRepository();
     const mock: SessionPlan = { kind: 'mock', seed: 1, segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0, items: 50 }] };
