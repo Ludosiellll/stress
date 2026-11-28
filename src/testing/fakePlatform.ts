@@ -23,6 +23,8 @@ export interface FakePlatformOptions {
   charging?: boolean | null;
   backup?: BackupStatus | null;
   version?: string;
+  /** The system file picker of the phone; null (the page's field) when not given. */
+  openTextFile?: Platform['openTextFile'];
 }
 
 /** Platform double for UI tests: memory repository, exports recorded instead of written. */
@@ -47,6 +49,7 @@ export function createFakePlatform(options: FakePlatformOptions = {}): FakePlatf
       exports.push({ name, contents });
       return Promise.resolve(`C:\\Downloads\\${name}`);
     },
+    openTextFile: options.openTextFile ?? null,
     powerCharging: () => Promise.resolve(options.charging ?? null),
     backupStatus: () => Promise.resolve(options.backup ?? null),
     // Like the web build; tests replace it to hold or fail the backup before a restore.

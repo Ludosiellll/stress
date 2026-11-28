@@ -28,6 +28,8 @@ export function createWebPlatform(profile: Profile = 'desktop'): Platform {
       URL.revokeObjectURL(url);
       return Promise.resolve(name);
     },
+    // The page's file field chooses a file to restore.
+    openTextFile: null,
     powerCharging: batteryCharging,
     backupStatus: () => Promise.resolve(null),
     // Data lives in memory: there is no database file to copy.

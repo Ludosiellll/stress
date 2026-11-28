@@ -1,7 +1,13 @@
 {
   "identifier": "mobile",
-  "description": "Разрешения окна на телефоне: выход из приложения кнопкой «Назад» на «Сегодня»",
+  "description": "Разрешения окна на телефоне: выход из приложения кнопкой «Назад» на «Сегодня»; копия данных и отчёт об ошибке через системные окна «Сохранить» и выбора файла",
   "platforms": ["android"],
   "windows": ["main"],
-  "permissions": ["core:app:allow-exit"]
+  "permissions": [
+    "core:app:allow-exit",
+    "dialog:allow-save",
+    "dialog:allow-open",
+    "fs:allow-write-text-file",
+    "fs:allow-read-text-file"
+  ]
 }

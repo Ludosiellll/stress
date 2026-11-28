@@ -12,8 +12,17 @@ export interface Platform {
   readonly profile: Profile;
   appVersion(): Promise<string>;
   setFullscreen(on: boolean): Promise<void>;
-  /** Saves a file and returns where it went (full path in Tauri, file name in the browser). */
+  /**
+   * Saves a file and returns where it went (full path in the laptop app, file name in the browser and on the phone). On
+   * the phone it goes through the system «Сохранить» dialog, and a dialog closed without a choice rejects with
+   * ExportCancelled (`./errors`).
+   */
   exportFile(name: string, contents: string): Promise<string>;
+  /**
+   * The system file picker of the phone (phone spec §7): the text of the file chosen, null when closed without a choice.
+   * null where the page's file field chooses the file (the laptop app, a browser).
+   */
+  openTextFile: (() => Promise<string | null>) | null;
   /** true = on mains power, false = on battery, null = the system does not tell. */
   powerCharging(): Promise<boolean | null>;
   /** Outcome of the backup made at startup; null where there is none (web). */

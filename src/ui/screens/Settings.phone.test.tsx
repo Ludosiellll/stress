@@ -67,7 +67,7 @@ describe('Settings on the phone (phone spec §4.5)', () => {
     expect(screen.getByText('Отмеченные задания: 0')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить копию данных' }));
     await waitFor(() => { expect(platform.exports.some((e) => /^trainer-export-.*\.json$/.test(e.name))).toBe(true); });
-    await screen.findByText('Сохранено:');
+    await screen.findByText('Копия сохранена. На ноутбуке открой её: „Настройки → Дополнительно → Восстановить из копии“.');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить отчёт об ошибке' }));
     await waitFor(() => { expect(platform.exports.some((e) => /^report-/.test(e.name))).toBe(true); });
   });

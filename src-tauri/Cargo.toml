@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "stress-trainer"
-version = "0.4.0"
+version = "0.5.0"
 description = "Тренажёр отбора"
 edition = "2021"
 publish = false
@@ -29,6 +29,13 @@ backup = { path = "backup" }
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 # 2.5.3 is the first 2.x line built against tauri ^2.12.
 tauri-plugin-single-instance = "2.5.3"
+
+# Android only: the copy of the data and the error report are saved through the system «Сохранить» dialog and
+# written to the content URI it returns; a copy is restored through the system file picker (phone spec §7, M-R18).
+# The Windows app has neither plugin: it keeps its own export_file command and the page's file field.
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-dialog = "2.8.4"
+tauri-plugin-fs = "2.7.1"
 
 [dev-dependencies]
 tempfile = "3"

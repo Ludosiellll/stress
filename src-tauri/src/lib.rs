@@ -104,6 +104,12 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         focus_existing_window(app);
     }));
+    // The phone saves the copy and the error report through the system «Сохранить» dialog and opens a copy through
+    // the system file picker; `fs` writes and reads the content URIs they return (phone spec §7). Not on the desktop.
+    #[cfg(mobile)]
+    let builder = builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init());
     builder
         .plugin(backup_plugin())
         .plugin(

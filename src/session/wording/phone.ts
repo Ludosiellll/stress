@@ -14,6 +14,13 @@ export const PAPER_NOTE = 'Нужны бумага и ручка.';
 /** «Настройки», under the buttons of the copy (§4.5). */
 export const COPY_NOTE = 'Копия — один файл. С ним результаты переходят между телефоном и ноутбуком.';
 
+/** The copy saved through the system dialog (§7): where to open it on the laptop. */
+export const COPY_SAVED = 'Копия сохранена. На ноутбуке открой её: „Настройки → Дополнительно → Восстановить из копии“.';
+
+/** «Восстановить из копии» on the phone (§7), instead of the laptop's line about «этом компьютере». */
+export const RESTORE_NOTE_PHONE =
+  'Загрузит тренировки из копии. Записи на этом телефоне не меняются и не удаляются: те, что уже есть, из копии пропускаются.';
+
 /** «Результаты», under the name of an exercise (§4.4): «сложность {слово}»; «мало данных» stands alone. */
 export function difficultyLine(word: string): string {
   return word === difficultyWord('few') ? word : `сложность ${word}`;

@@ -7,6 +7,7 @@ import type { BackupStatus } from '../data/rows';
 import { collectStatements, type SqlExecutor, type SqlValue } from '../data/sqlExecutor';
 import type { Profile } from '../engine/types';
 import type { Platform } from '.';
+import { openTextFile, saveTextFile } from './androidFiles';
 import { batteryCharging } from './battery';
 
 /** Must be the same string for Database.load and db_batch: the plugin keys its pools by it. */
@@ -95,10 +96,11 @@ function onSystemBack(handler: () => void, onError?: (e: unknown) => void): () =
 }
 
 /**
- * The Tauri app. On the phone (phone spec §3.2): Back is the system button, leaving is `exit(0)` (since 2.12.0; on
+ * The Tauri app. On the phone (phone spec §3.2, §7): Back is the system button, leaving is `exit(0)` (since 2.12.0; on
  * Android it finishes the activity), and there is no fullscreen — the status bar stays, and the desktop-only window
- * command is never sent (it would fail and write a warning row at every start and end of a set). The laptop app keeps
- * its fullscreen and has neither of the other two.
+ * command is never sent (it would fail and write a warning row at every start and end of a set); files are saved and
+ * opened through the system dialogs (androidFiles.ts). The laptop app keeps its fullscreen, its export_file and the
+ * page's file field, and has none of the others.
  */
 export function createTauriPlatform(profile: Profile = 'desktop'): Platform {
   const phone = profile === 'mobile';
@@ -107,7 +109,8 @@ export function createTauriPlatform(profile: Profile = 'desktop'): Platform {
     profile,
     appVersion: () => getVersion(),
     setFullscreen: (on) => (phone ? Promise.resolve() : getCurrentWindow().setFullscreen(on)),
-    exportFile: (name, contents) => invoke<string>('export_file', { name, contents }),
+    exportFile: (name, contents) => (phone ? saveTextFile(name, contents) : invoke<string>('export_file', { name, contents })),
+    openTextFile: phone ? openTextFile : null,
     powerCharging: batteryCharging,
     backupStatus,
     backupNow,

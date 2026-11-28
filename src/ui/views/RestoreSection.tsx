@@ -1,7 +1,9 @@
 import { useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { parseExportBundle, type ExportBundle } from '../../data/bundleSchema';
 import { previewImport, reasonText, type ImportPreview, type ImportReport } from '../../data/importBundle';
+import { RESTORE_NOTE_PHONE } from '../../session/wording/phone';
 import { useApp } from '../AppContext';
+import { useProfile } from '../profile';
 import { previewText, progressText, reportLines, RestoreBackupError, runRestore } from '../restore';
 
 export interface RestoreSectionProps {
@@ -31,25 +33,26 @@ type State =
 
 /**
  * «Копия данных» of «Настройки» (spec §8.11): «Восстановить из копии» — file → check → preview → backup → write with
- * progress → result, as in 0.3.0; `lead` (the button that saves a copy) stands first in its row.
+ * progress → result, as in 0.3.0; `lead` (the button that saves a copy) stands first in its row. Where the platform has a
+ * file picker of its own (the phone app, phone spec §7) the button opens it instead of the page's field; the phone's
+ * explanation speaks of the phone.
  */
 export default function RestoreSection({ busy, onBusy, lead }: RestoreSectionProps) {
   const { repo, platform } = useApp();
+  const phone = useProfile() === 'mobile';
   const [state, setState] = useState<State>({ kind: 'idle' });
+  /** The system picker is open: a second tap opens no second one. */
+  const [picking, setPicking] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   /** A restore is writing (set before the re-render that hides «Восстановить»). */
   const running = useRef(false);
 
-  const readFile = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const input = e.currentTarget;
-    const file = input.files?.[0];
-    // Cleared, so choosing the same file again (after a fix or a stop) is a change again.
-    input.value = '';
-    if (file === undefined) return;
+  /** The text of a chosen file: the copy's check, then the preview against the database. */
+  const readText = async (read: () => Promise<string>): Promise<void> => {
     setState({ kind: 'reading' });
     let bundle: ExportBundle;
     try {
-      const parsed = parseExportBundle(await file.text());
+      const parsed = parseExportBundle(await read());
       if (!parsed.ok) {
         setState({ kind: 'invalid', message: parsed.error });
         return;
@@ -65,6 +68,37 @@ export default function RestoreSection({ busy, onBusy, lead }: RestoreSectionPro
     } catch (err) {
       setState({ kind: 'failed', message: `Не удалось сравнить файл с базой: ${reasonText(err)}.` });
     }
+  };
+
+  const readFile = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    // Cleared, so choosing the same file again (after a fix or a stop) is a change again.
+    input.value = '';
+    if (file === undefined) return;
+    await readText(() => file.text());
+  };
+
+  /** The system picker of the phone: the text of the file chosen goes the same way; closed without a choice — nothing. */
+  const pickFile = async (open: () => Promise<string | null>): Promise<void> => {
+    setPicking(true);
+    let text: string | null;
+    try {
+      text = await open();
+    } catch (err) {
+      setState({ kind: 'invalid', message: `Не удалось прочитать файл: ${reasonText(err)}.` });
+      return;
+    } finally {
+      setPicking(false);
+    }
+    if (text === null) return;
+    await readText(() => Promise.resolve(text));
+  };
+
+  const choose = (): void => {
+    const open = platform.openTextFile;
+    if (open === null) fileInput.current?.click();
+    else void pickFile(open);
   };
 
   const restore = async (bundle: ExportBundle): Promise<void> => {
@@ -101,7 +135,7 @@ export default function RestoreSection({ busy, onBusy, lead }: RestoreSectionPro
     <div className="set-line">
       {lead}
       {choosing && (
-        <button type="button" className="btn btn-quiet btn-small" disabled={busy || state.kind === 'reading'} onClick={() => fileInput.current?.click()}>
+        <button type="button" className="btn btn-quiet btn-small" disabled={busy || picking || state.kind === 'reading'} onClick={choose}>
           Восстановить из копии
         </button>
       )}
@@ -186,7 +220,7 @@ export default function RestoreSection({ busy, onBusy, lead }: RestoreSectionPro
       {/* Only while a file can be chosen: beside the preview or the writing it would read as one of «Сохранить копию данных» (U-R46). */}
       {choosing && (
         <p className="small">
-          {EXPLANATION}
+          {phone ? RESTORE_NOTE_PHONE : EXPLANATION}
           {platform.kind === 'tauri' && BACKUP_NOTE}
         </p>
       )}

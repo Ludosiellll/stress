@@ -112,3 +112,23 @@ export async function phoneExport(page: Page): Promise<string> {
   await tab(page, 'home');
   return readFileSync(path, 'utf8');
 }
+
+/**
+ * «Восстановить из копии» on the tab «Настройки»: `text` chosen as the file through the file dialog (in a browser the
+ * page's field; the app opens the system picker instead), the preview, «Восстановить», «Готово.»; back on «Сегодня».
+ * `preview` and `result`, when given, must match the preview and the result line.
+ */
+export async function phoneRestore(page: Page, text: string, o: { preview?: RegExp; result?: RegExp } = {}): Promise<void> {
+  await tab(page, 'settings');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Восстановить из копии' }).tap();
+  await (await chooser).setFiles({ name: 'trainer-export.json', mimeType: 'application/json', buffer: Buffer.from(text, 'utf8') });
+  const preview = page.getByText(/^В файле:/);
+  await expect(preview).toBeVisible();
+  if (o.preview !== undefined) await expect(preview).toHaveText(o.preview);
+  await page.getByRole('button', { name: 'Восстановить', exact: true }).tap();
+  const done = page.getByText(/^Готово\./);
+  await expect(done).toBeVisible();
+  if (o.result !== undefined) await expect(done).toHaveText(o.result);
+  await tab(page, 'home');
+}

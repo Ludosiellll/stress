@@ -4,7 +4,10 @@ The phone app is the same code as the Windows app, built with Tauri 2 for Androi
 universal APK for 64-bit and 32-bit ARM phones (`arm64-v8a`, `armeabi-v7a`), from Android 7.0
 (API 24, the lowest Tauri supports) up, compiled for and targeting API 37. It asks for no permission
 except `INTERNET`, which the Tauri template needs for the app's own web view and which Android grants
-without asking.
+without asking. The copy of the data and the error report are saved through the system «Сохранить»
+dialog and a copy is opened through the system file picker (the official `dialog` and `fs` plugins,
+registered for Android only; the files are content URIs the system hands over, so no storage permission
+is needed).
 
 ## Toolchain
 
@@ -38,7 +41,7 @@ cp "$APK" "StressTrainer-$(node -p "require('./package.json').version")-$(git re
 ```
 
 The version name is `version` of `tauri.conf.json`. The version code is derived from it as
-`major * 1000000 + minor * 1000 + patch` (0.4.0 gives 4000). Android installs an APK over the app only
+`major * 1000000 + minor * 1000 + patch` (0.4.0 gives 4000, 0.5.0 gives 5000). Android installs an APK over the app only
 if its version code is not lower, so every release raises the version; a rebuild of the same version
 keeps the same code and installs over it. The Tauri CLI writes both values into
 `app/tauri.properties` (git-ignored) on every build. Gradle run on its own, without that file (a fresh
@@ -74,6 +77,56 @@ $B/zipalign -c -v 4 "$APK"                            # aligned
 unzip -tq "$APK" && sha256sum "$APK"                  # complete; the SHA-256 goes with the file
 ```
 
+What a release APK must show:
+
+- `apksigner`: `Verified using v2 scheme … true` and `v3 scheme … true`, one signer, certificate SHA-256
+  `6062dc2948873c2fc0ef8450d46b812afa3b2b37877cc0cb8b39f9674cb3b5dd` (the project certificate; it is
+  public, every APK carries it). Any other certificate, the Android debug one included, means the APK
+  will not install over the user's app.
+- `aapt2 dump badging`: `package: name='com.ludosiellll.stresstrainer'`, `versionName` equal to the
+  version, `versionCode` higher than the last release, label «Тренажёр отбора»,
+  `native-code: 'arm64-v8a' 'armeabi-v7a'`, no `application-debuggable` and no `testOnly`.
+- `aapt2 dump permissions`: `INTERNET` and the app's own `…DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`
+  (signature-level, added by `androidx.core`), nothing else.
+- `zipalign`: `Verification successful`; `unzip -tq`: `No errors detected`.
+
+## Release
+
+A release is the universal APK above, signed with the project key, under the name
+`StressTrainer-<version>.apk` with its SHA-256 in `StressTrainer-<version>.apk.sha256`:
+
+```sh
+export ANDROID_KEYSTORE_PROPERTIES=/absolute/path/to/keystore.properties
+nice -n 10 npx tauri android build --apk --target aarch64 --target armv7 --ci
+V=$(node -p "require('./package.json').version")
+cp "$APK" "StressTrainer-$V.apk" && sha256sum "StressTrainer-$V.apk" > "StressTrainer-$V.apk.sha256"
+```
+
+The file goes to the phone first as a chat attachment. For a download link that needs no sign-in,
+`.github/workflows/release-android.yml` builds, signs, checks and attaches both files to a GitHub release.
+It runs only for a tag `v*` (the tag must name the version of `package.json`) or when started by hand
+from the Actions tab, never on an ordinary push. It stays dormant until the owner adds three repository
+secrets (Settings → Secrets and variables → Actions): `ANDROID_KEYSTORE_BASE64` (the keystore file in
+base64, `base64 -w0 <keystore>`), `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them a run
+prints «Подпись не настроена: выпуск не публикуется.» and ends green, having built nothing. The key
+itself stays outside this repository; the workflow writes it to the runner's temporary folder for the
+build only and removes it afterwards, and it refuses to publish an APK whose certificate is not the
+project's.
+
+## Before and after an update
+
+An update installs over the app only if it is signed with the project key and its version code is not
+lower; then the history stays. Check after building a new version:
+
+- the version code grew (`aapt2 dump badging`);
+- the certificate is the project's (`apksigner`, above);
+- the database path: the app keeps `trainer.db` and `backups/` where `app_config_dir()` points, which on
+  Android is the app's private data folder (`activity.dataDir`, tauri 2.12.3 `PathPlugin.kt`
+  `getConfigDir`). After a change of the `tauri` crate, read `getConfigDir` again: if it ever points
+  elsewhere, an update would open an empty database and the old history would look lost;
+- on the phone, the first time a new APK is installed over the old one: «Результаты» still show the old
+  sets.
+
 ## The generated project
 
 `src-tauri/gen/android` was made by `npx tauri android init` and is kept in the repository without
@@ -98,7 +151,7 @@ build.
 
 This container has no emulator. The build, the signature and the manifest are checked as above; the
 first start on a phone is not: the web view drawing the interface, the database and its startup
-backup in the app's private folder, the export file written to the app's own folder on the shared
-storage (`Android/data/<id>/files/Download`), the portrait lock, the system Back button, installing
+backup in the app's private folder, the system «Сохранить» dialog and file picker for the copy of the
+data and the error report, the portrait lock, the system Back button, installing
 an update over an older APK of the same key (the history must stay), and how the package installers
 of vendor systems such as HyperOS treat a file from outside a store.

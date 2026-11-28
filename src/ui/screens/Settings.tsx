@@ -5,7 +5,8 @@ import type { AudioStressorParams } from '../../engine/audio/stressors';
 import type { LayoutId } from '../../engine/types';
 import { measureRefresh } from '../../engine/timing';
 import { prepareQuietly } from '../../runtime/audio/audioOut';
-import { COPY_NOTE } from '../../session/wording/phone';
+import { ExportCancelled } from '../../platform/errors';
+import { COPY_NOTE, COPY_SAVED } from '../../session/wording/phone';
 import { checkedAtLine, computerCheckView } from '../../session/wording/service';
 import { useApp } from '../AppContext';
 import { buildReport, logEvent, safeAppVersion } from '../errorLog';
@@ -139,7 +140,8 @@ type Licences = { kind: 'closed' } | { kind: 'loading' } | { kind: 'open'; texts
  * the flagged tasks with «Вернуть все», the error report, the version and the font licences. A change is saved at once;
  * a failed save puts the previous value back and says so. On the phone (phone spec §4.5; frame a-settings; M-R17)
  * nothing is folded and nothing of the reaction exercises or of the computer is there: the date, the theme, the copy, the
- * flagged tasks, the error report, the version (the copy and the report run as here until their phone path, task A5).
+ * flagged tasks, the error report, the version. There the copy is the JSON file alone and both files go through the
+ * system «Сохранить» dialog (phone spec §7): a dialog closed without a choice says nothing.
  */
 export default function Settings({
   onNavLock,
@@ -373,6 +375,12 @@ export default function Settings({
     setExportMessage(null);
     try {
       const date = localDate();
+      if (phone) {
+        // One system dialog, one file: the copy in JSON; the CSV files are for a look at the data on a computer (§7).
+        await platform.exportFile(`trainer-export-${date}.json`, await exportBundle(repo, await safeAppVersion(platform)));
+        setExportMessage({ ok: true, text: COPY_SAVED, paths: [] });
+        return;
+      }
       const paths = [
         await platform.exportFile(`trainer-export-${date}.json`, await exportBundle(repo, await safeAppVersion(platform))),
         await platform.exportFile(`blocks-${date}.csv`, BOM + toCsv((await repo.listBlocks()).map((r) => ({ ...r })))),
@@ -380,6 +388,7 @@ export default function Settings({
       ];
       setExportMessage({ ok: true, text: 'Сохранено:', paths });
     } catch (e) {
+      if (e instanceof ExportCancelled) return;
       setExportMessage({ ok: false, text: `Не удалось сохранить: ${errorText(e)}`, paths: [] });
       await logEvent(repo, 'error', `Экспорт данных: ${errorText(e)}`);
     } finally {
@@ -394,6 +403,7 @@ export default function Settings({
       const path = await platform.exportFile(`report-${localStamp()}.json`, await buildReport(repo, platform));
       setReportMessage({ ok: true, text: `Отчёт сохранён: ${path}` });
     } catch (e) {
+      if (e instanceof ExportCancelled) return;
       setReportMessage({ ok: false, text: `Не удалось сохранить отчёт: ${errorText(e)}` });
       await logEvent(repo, 'error', `Отчёт об ошибке: ${errorText(e)}`);
     } finally {
