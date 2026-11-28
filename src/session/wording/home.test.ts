@@ -94,6 +94,11 @@ describe('the card «Реакция и внимание» (spec §8.2)', () => {
     expect(cardRow(seg('gorbov', 'attention', 0, { runs: 3 }))).toEqual({ name: 'Красно-чёрная таблица', line: 'числа двух цветов по порядку' });
   });
 
+  it('a set of «Счёт и логика» is its exercise: «{название} — {cardLine}», number series too (§8.3)', () => {
+    expect(cardRow({ module: 'percent', purpose: 'logic', budgetMs: 0, items: 10 })).toEqual({ name: 'Проценты и дроби', line: 'скидки, доли, пропорции' });
+    expect(cardRow({ module: 'numseries', purpose: 'logic', budgetMs: 0, items: 10 })).toEqual({ name: 'Числовые ряды', line: 'найти правило и продолжить ряд' });
+  });
+
   it('the names of a collapsed card through « · », in the order of the plan', () => {
     expect(compactLine(DAY)).toBe('Разминка · Реакция с выбором · Поймай момент · Память');
     const late = [seg('pzmr', 'test_format', 0, { trialCount: 50 }), seg('stroop', 'reaction', 300_000), seg('schulte', 'attention', 180_000), seg('taskswitch', 'finisher', 120_000, { overload: 'finisher' })];

@@ -21,7 +21,8 @@ import { bankTask } from '../modules/verbal/build';
 import { setActiveBanks } from '../modules/verbal/source';
 import { FIXTURE_BANKS } from '../../tests/fixtures/banks';
 import type { SetItem, TaskAnswer } from './steps';
-import { buildSet, reviewInputs, scoreSet, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
+import { trainingBlockSeed } from './blocks';
+import { buildSet, reviewInputs, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
 
 // assembleSet as it is, wrapped so that a test can make one place fall back (U-R32 c, the lesson cap).
 vi.mock('../modules/tasks/assemble', async (importOriginal) => {
@@ -251,6 +252,22 @@ describe('buildSet (spec §4.4, §4.6, U-R32)', () => {
     expect(checked).toBeGreaterThan(0);
   });
 
+  it('a task shown but not stored (dropped by an Esc, §8.7) counts as shown at its time: the record goes to the end of the order', () => {
+    // As above, without the history: record 3 (never shown) would come first; shown and dropped now, it comes last.
+    const history = [stored('v_antonym', 'M1', t(1, 0), { seed: 2 }), stored('v_antonym', 'M1', t(1, 1), { seed: 1 })];
+    const sessionKinds = kinds([['M1', 'mock']]);
+    let checked = 0;
+    for (let blockSeed = 1; blockSeed <= 10; blockSeed++) {
+      const ctx = ctxOf('words', { size: 16, history, sessionKinds, blockSeed, shown: [{ pattern: 'v_antonym', seed: 3, at: t(10) }] });
+      const antonyms = buildSet(ctx).items.filter((i) => i.task.pattern === 'v_antonym').map((i) => i.task.seed);
+      expect(antonyms.slice(0, 3)).toEqual([2, 1, 3].slice(0, antonyms.length));
+      checked += antonyms.length >= 3 ? 1 : 0;
+      // Without it, the order of the test above.
+      expect(buildSet({ ...ctx, shown: [] }).items.filter((i) => i.task.pattern === 'v_antonym')[0]?.task.seed).toBe(antonyms.length > 0 ? 3 : undefined);
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
   it('lessons: the lessons of the kinds of the set not yet seen, in the order the kinds appear, at most two', () => {
     let found = false;
     for (let blockSeed = 1; blockSeed <= 30 && !found; blockSeed++) {
@@ -340,6 +357,20 @@ describe('buildSet (spec §4.4, §4.6, U-R32)', () => {
   });
 });
 
+describe('setBlockSeed (§4.4, U-R36 b)', () => {
+  it('trainingBlockSeed of the plan, segment, block and attempt, made the session\'s own: no two sessions share a set by chance', () => {
+    const seed = setBlockSeed(7, 'session-a', 0, 0, 0);
+    expect(seed).toBe(deriveSeed(trainingBlockSeed(7, 0, 0, 0), 'session:session-a'));
+    expect(setBlockSeed(7, 'session-a', 0, 0, 0)).toBe(seed);
+    const others = [setBlockSeed(7, 'session-b', 0, 0, 0), setBlockSeed(7, 'session-a', 1, 0, 0), setBlockSeed(7, 'session-a', 0, 1, 0), setBlockSeed(7, 'session-a', 0, 0, 1), setBlockSeed(8, 'session-a', 0, 0, 0)];
+    expect(new Set([seed, ...others]).size).toBe(6);
+    // The same plan in two sessions (one day or two): different tasks.
+    const a = buildSet(ctxOf('mental', { blockSeed: setBlockSeed(7, 'session-a', 0, 0, 0) })).items.map((i) => i.task.id);
+    const b = buildSet(ctxOf('mental', { blockSeed: setBlockSeed(7, 'session-b', 0, 0, 0) })).items.map((i) => i.task.id);
+    expect(a.filter((id) => b.includes(id))).toEqual([]);
+  });
+});
+
 describe('scoreSet', () => {
   const a = setItem(fakeTask('m_mul', 1), 10_000);
   const b = setItem(fakeTask('m_div', 2, { answer: 7 }), 8000, 2);
@@ -414,8 +445,10 @@ describe('setRows (spec §10.3)', () => {
     const items = [setItem(fakeTask('m_mul', 1)), setItem(fakeTask('m_div', 2)), setItem(fakeTask('v_antonym', 3, { spec: { kind: 'choice', key: 2, options: 5 } }))];
     const results = scoreSet(items, [answerOf(items[0] as SetItem, '12'), answerOf(items[1] as SetItem, null, 20_000, 'timeout'), answerOf(items[2] as SetItem, encodeChoice([2]))]);
     const rows = setRows('B1', results, t(1));
+    // A block holds the kinds of its own exercise only (U-R34): the arithmetic rows in one, the word in another.
     expect(() => {
-      assertBlockPayload(contractBlock('B1', 'S1', t(1), { module: 'mental' }), [], rows);
+      assertBlockPayload(contractBlock('B1', 'S1', t(1), { module: 'mental' }), [], rows.slice(0, 2));
+      assertBlockPayload(contractBlock('B1', 'S1', t(1), { module: 'words' }), [], rows.slice(2));
     }).not.toThrow();
     expect(new Set(rows.map((r) => r.id)).size).toBe(3);
     expect(rows[2]?.answerText).toBe('#3');

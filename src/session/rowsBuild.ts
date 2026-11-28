@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { BlockRow, LogicItemRow, LogRow, SessionRow, TrialRow } from '../data/rows';
 import type { BlockTimeline, TrialResult, TrialSpec } from '../engine/reaction/types';
-import type { BlockFlag, ModuleId, SessionKind } from '../engine/types';
+import type { BlockFlag, BlockModuleId, SessionKind } from '../engine/types';
 import type { SeriesOutcome } from './blocks';
 
 /** Repository rows of a session, built from what the controller knows. New ids are UUID v4. */
@@ -20,7 +20,7 @@ export function sessionRow(id: string, startedAt: string, kind: SessionKind, app
 export function blockRow(
   id: string,
   sessionId: string,
-  b: { module: ModuleId; lBefore: number; lAfter: number; score: number; flags: BlockFlag[] },
+  b: { module: BlockModuleId; lBefore: number; lAfter: number; score: number; flags: BlockFlag[] },
   started: { startedAt: string; paramsJson: string },
   summaryJson: string,
 ): BlockRow {

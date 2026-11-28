@@ -5,4 +5,5 @@ export * from './home';
 export * from './instruction';
 export * from './rest';
 export * from './result';
+export * from './service';
 export * from './task';

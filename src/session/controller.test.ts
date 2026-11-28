@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRepository } from '../data/memoryRepository';
 import type { Repository } from '../data/repository';
 import { rebuildCaches } from '../data/export';
 import { block, item, session } from '../data/repository.contract';
-import type { BlockRow } from '../data/rows';
+import type { BlockRow, LogicItemRow } from '../data/rows';
 import { nextLevel } from '../engine/adaptive';
 import { FINISHER_AUDIO } from '../engine/audio/stressors';
 import { deriveModuleStates, deriveRatings, defaultModuleState } from '../engine/derive';
@@ -17,15 +17,18 @@ import {
   planDiagnostic,
   type DiagnosticResults,
 } from '../engine/diagnostic';
+import { localDayNumber } from '../engine/dates';
 import type { PartId } from '../engine/dayPlan';
+import { applySet, defaultExerciseState, type ExerciseState } from '../engine/deriveLogic';
+import { EXERCISE_D_RANGE, structTargetFor, taskLimitMs } from '../engine/logicPace';
 import { currentPhase, type PhaseInfo } from '../engine/phases';
-import { planFree, planTraining, type ModuleState, type Segment, type SessionPlan, type TestFormatId } from '../engine/planner';
+import { planFree, planFreeSet, planTraining, type ModuleState, type Segment, type SessionPlan, type TestFormatId } from '../engine/planner';
 import type { TrialSpec } from '../engine/reaction/types';
 import { readinessOfLatest } from '../engine/readiness';
 import { createRng, deriveSeed } from '../engine/rng';
 import { sdTrimmed } from '../engine/stats';
 import { NBSP } from '../engine/text';
-import { MODULE_IDS, type BlockFlag, type InputKey, type LayoutId, type ModuleId } from '../engine/types';
+import { MODULE_IDS, SET_SIZE, type BlockFlag, type FlaggedItem, type InputKey, type LayoutId, type LogicExerciseId, type ModuleId } from '../engine/types';
 import { generateMemoryTrials, spanProtocolTrials, type MemoryTrial } from '../modules/memory/generate';
 import { CARD_AUDIO, CARD_LESSON, memoryInstruction, memoryParams } from '../modules/memory/params';
 import { spanProtocolStops, type MemoryAnswer } from '../modules/memory/score';
@@ -38,6 +41,8 @@ import { pzmr } from '../modules/reaction/pzmr';
 import { rdoCyclePeriod, rdoPeriod } from '../modules/reaction/rdo';
 import { szmr, type SzmrParams } from '../modules/reaction/szmr';
 import { reactionModules } from '../modules/registry';
+import { encodeAnswer } from '../modules/tasks/answer';
+import { setActiveBanks } from '../modules/verbal/source';
 import { generateGorbovTable, gorbovMetrics, gorbovParams } from '../modules/tables/gorbov';
 import {
   perfectMemoryAnswers,
@@ -47,12 +52,14 @@ import {
   playTimeline,
   type Respond,
 } from '../testing/sessionPlayers';
+import { FIXTURE_BANKS } from '../../tests/fixtures/banks';
 import { diagnosticBlockSeed, trainingBlockSeed } from './blocks';
 import { SessionController, type DiscardOutcome, type SessionStartOptions } from './controller';
 import type { InstructionView } from './instructionView';
 import { appendPast } from './pastBlocks';
 import { buildResultHistory, exerciseOutcome, restPart, sessionOutcomes } from './resultModel';
-import { MEMORY_SPAN_INSTRUCTION, rdoSpeedNote, type LegacyCheckDone, type Step, type StepOf } from './steps';
+import { MEMORY_SPAN_INSTRUCTION, rdoSpeedNote, type LegacyCheckDone, type SetItem, type Step, type StepOf, type TaskAnswer } from './steps';
+import { buildSet, setBlockSeed, setDeriveItems, type SetContext } from './taskSet';
 import { restLine } from './wording/rest';
 import { resultCard, resultTitle, verdictWord } from './wording/result';
 
@@ -97,7 +104,7 @@ interface Harness {
 
 async function begin(
   plan: SessionPlan,
-  o: { repo?: Repository; clock?: Clock; layout?: LayoutId; scale?: number; otherCard?: PartId | null } = {},
+  o: { repo?: Repository; clock?: Clock; layout?: LayoutId; scale?: number; otherCard?: PartId | null; flaggedItems?: readonly FlaggedItem[] } = {},
 ): Promise<Harness> {
   const repo = o.repo ?? new MemoryRepository();
   const clock = o.clock ?? new Clock();
@@ -115,6 +122,7 @@ async function begin(
   };
   if (o.scale !== undefined) opts.scale = o.scale;
   if (o.otherCard !== undefined) opts.otherCard = o.otherCard;
+  if (o.flaggedItems !== undefined) opts.flaggedItems = o.flaggedItems;
   const c = await SessionController.start(opts);
   return { c, repo, clock, sleeps };
 }
@@ -140,9 +148,16 @@ function label(s: Step): string {
       return `${s.kind}:${s.view.kind}`;
     case 'table_block':
       return `${s.kind}:${s.module}:${s.task}`;
+    case 'task_set':
+      return `${s.kind}:${s.exercise}`;
     default:
       return s.kind;
   }
+}
+
+/** Right answers to the tasks of a set, as its screen passes them (encodeAnswer: the number, «#k» for an option). */
+function rightAnswers(items: readonly SetItem[], timeMs = 4000): TaskAnswer[] {
+  return items.map((i) => ({ itemId: i.task.id, given: encodeAnswer(i.task.answer), timeMs }));
 }
 
 interface DriveOptions {
@@ -178,6 +193,10 @@ async function drive(h: Harness, o: DriveOptions = {}): Promise<string[]> {
       case 'memory_block':
         h.clock.advance(blockMs);
         await h.c.submitMemory(perfectMemoryAnswers(s.trials));
+        break;
+      case 'task_set':
+        h.clock.advance(blockMs);
+        await h.c.submitTaskSet(rightAnswers(s.items));
         break;
       case 'lesson':
         h.c.ackLesson();
@@ -3181,9 +3200,9 @@ describe('SessionController — the kind of a session (§11.4, decisions 18 and 
     expect(await h.repo.listWellbeing()).toEqual([]);
   });
 
-  it.each(['logic', 'mock'] as const)('a %s plan is refused at start, before anything is written', async (kind) => {
+  it('a mock plan is refused at start, before anything is written (a logic plan plays sets: task I2a2)', async () => {
     const repo = new MemoryRepository();
-    await expect(begin({ kind, seed: 1, segments: [segment('pzmr', 1)] }, { repo })).rejects.toThrow('вид сессии пока не поддержан');
+    await expect(begin({ kind: 'mock', seed: 1, segments: [segment('pzmr', 1)] }, { repo })).rejects.toThrow('вид сессии пока не поддержан');
     expect(await repo.listSessions()).toEqual([]);
   });
 });
@@ -4801,5 +4820,351 @@ describe('SessionController — Esc in a diagnostic (F11)', () => {
     h.c.ackNotice();
     await drive(h);
     expect(legacyOf(h).diagnostic.restarts).toEqual({ gorbov: { user: 2, focus: 0 } });
+  });
+});
+
+// ---------- sets of «Счёт и логика» (task I2a2) ----------
+
+/** A task skipped with Space: a wrong answer (§4.1). */
+const skippedAnswer = (item: SetItem): TaskAnswer => ({ itemId: item.task.id, given: null, timeMs: 2000, reason: 'skipped' });
+/** Right answers, except at the positions in `wrong` (skipped). */
+const answersWith = (items: readonly SetItem[], wrong: readonly number[]): TaskAnswer[] =>
+  items.map((i, k) => (wrong.includes(k) ? skippedAnswer(i) : (rightAnswers([i])[0] as TaskAnswer)));
+
+/** A plan of the card «Счёт и логика»: one set of each exercise, of its size (§6.2). */
+const logicPlan = (exercises: readonly LogicExerciseId[] = ['mental', 'numseries'], seed = 11): SessionPlan => ({
+  kind: 'logic',
+  seed,
+  segments: exercises.map((e) => ({ module: e, purpose: 'logic', budgetMs: 0, items: SET_SIZE[e] })),
+});
+
+/** The rows of the sets this session stored, in order, with their tasks. */
+async function storedSets(h: Pick<Harness, 'repo' | 'c'>): Promise<Array<{ row: BlockRow; items: LogicItemRow[] }>> {
+  const [blocks, items] = await Promise.all([h.repo.listBlocks(), h.repo.listLogicItems()]);
+  return blocks.filter((b) => b.sessionId === h.c.sessionId).map((row) => ({ row, items: items.filter((i) => i.blockId === row.id) }));
+}
+
+/** Records the writes of a set and fails the next `failures[op]` calls of an op. */
+class SetRepo extends MemoryRepository {
+  readonly calls: string[] = [];
+  readonly failures: Partial<Record<'addBlock' | 'saveExerciseStates' | 'saveRatings', number>> = {};
+  private check(op: 'addBlock' | 'saveExerciseStates' | 'saveRatings'): void {
+    this.calls.push(op);
+    const left = this.failures[op] ?? 0;
+    if (left > 0) {
+      this.failures[op] = left - 1;
+      throw new Error(`${op}: disk I/O error`);
+    }
+  }
+  override async addBlock(...a: Parameters<MemoryRepository['addBlock']>): Promise<void> {
+    this.check('addBlock');
+    await super.addBlock(...a);
+  }
+  override async saveExerciseStates(...a: Parameters<MemoryRepository['saveExerciseStates']>): Promise<void> {
+    this.check('saveExerciseStates');
+    await super.saveExerciseStates(...a);
+  }
+  override async saveRatings(...a: Parameters<MemoryRepository['saveRatings']>): Promise<void> {
+    this.check('saveRatings');
+    await super.saveRatings(...a);
+  }
+  override async saveModuleState(...a: Parameters<MemoryRepository['saveModuleState']>): Promise<void> {
+    this.calls.push('saveModuleState');
+    await super.saveModuleState(...a);
+  }
+  override async addDiagnostic(...a: Parameters<MemoryRepository['addDiagnostic']>): Promise<void> {
+    this.calls.push('addDiagnostic');
+    await super.addDiagnostic(...a);
+  }
+}
+
+describe('SessionController — sets of «Счёт и логика» (§11.4, task I2a2)', () => {
+  beforeEach(() => {
+    setActiveBanks(FIXTURE_BANKS);
+  });
+  afterEach(() => {
+    setActiveBanks(null);
+  });
+
+  /** Answers the set on screen (right answers unless `answers` says otherwise), a minute later. */
+  async function playSet(h: Harness, answers: (items: readonly SetItem[]) => TaskAnswer[] = rightAnswers): Promise<StepOf<'task_set'>> {
+    const s = expectStep(h.c, 'task_set');
+    h.clock.advance(MIN);
+    await h.c.submitTaskSet(answers(s.items));
+    return s;
+  }
+
+  it('the card «Счёт и логика»: the rule, the set and its result for each exercise, then the end of the card (§11.4)', async () => {
+    const h = await begin(logicPlan(['mental', 'numseries']));
+    const rule = expectStep(h.c, 'instruction').view;
+    expect(rule).toMatchObject({ exercise: 'mental', world: 'paper', partLabel: null, partsLine: '20 заданий' });
+    h.c.ackInstruction();
+    const set = expectStep(h.c, 'task_set');
+    expect(set).toMatchObject({ exercise: 'mental', from: 1, of: 20 });
+    expect(set.items).toHaveLength(20);
+    expect(await drive(h)).toEqual(['task_set:mental', 'result:mental', 'instruction:numseries', 'task_set:numseries', 'result:numseries', 'done:card']);
+    const { view } = expectStep(h.c, 'done');
+    expect(view.kind === 'card' && view.view.rows.map((r) => r.name)).toEqual(['Устный счёт', 'Числовые ряды']);
+    expect((await h.repo.listSessions())[0]).toMatchObject({ kind: 'logic' });
+  });
+
+  it('a set from «Упражнения» (free): the rule, the set, its result with «Готово», then the end without a card (§4.7)', async () => {
+    const h = await begin(planFreeSet('percent', 7));
+    expect(label(h.c.step)).toBe('instruction:percent');
+    h.c.ackInstruction();
+    await playSet(h);
+    expect(expectStep(h.c, 'result')).toMatchObject({ exercise: 'percent', last: true });
+    await h.c.continueAfterResult();
+    expect(expectStep(h.c, 'done').view).toEqual({ kind: 'none' });
+    expect((await h.repo.listSessions())[0]).toMatchObject({ kind: 'free' });
+  });
+
+  it('one write per set: one addBlock with its tasks, then the exercise cache in the same queue (number series: the ratings); no module state, no check row', async () => {
+    const repo = new SetRepo();
+    const h = await begin(logicPlan(['mental', 'numseries']), { repo });
+    h.c.ackInstruction();
+    const mental = await playSet(h, (items) => answersWith(items, [2, 7]));
+    expect(repo.calls).toEqual(['addBlock', 'saveExerciseStates']);
+    await h.c.continueAfterResult();
+    h.c.ackInstruction();
+    await playSet(h);
+    expect(repo.calls).toEqual(['addBlock', 'saveExerciseStates', 'addBlock', 'saveExerciseStates', 'saveRatings']);
+    await h.c.continueAfterResult();
+    expect(expectStep(h.c, 'done').view.kind).toBe('card');
+    expect(repo.calls.filter((c) => c === 'saveModuleState' || c === 'addDiagnostic')).toEqual([]);
+    expect(await repo.listDiagnostics()).toEqual([]);
+
+    const [first, second] = await storedSets(h);
+    if (first === undefined || second === undefined) throw new Error('two sets stored');
+    expect(first.row).toMatchObject({ module: 'mental', lBefore: 0, lAfter: 0, score: 18 / 20, flags: [] });
+    expect(second.row).toMatchObject({ module: 'numseries', lBefore: 0, lAfter: 0, score: 1, flags: [] });
+    // The rows of the tasks as setRows makes them, and the JSON of §10.3.
+    expect(first.items.map((i) => [i.family, i.seed, i.correct])).toEqual(mental.items.map((it, k) => [it.task.pattern, it.task.seed, k !== 2 && k !== 7]));
+    expect(first.items.every((i) => i.answerText !== null && i.dEff !== null)).toBe(true);
+    expect(JSON.parse(first.row.paramsJson)).toEqual({ exercise: 'mental', items: 20, structTarget: structTargetFor(1000, 0, EXERCISE_D_RANGE.mental), pace: 0, limits: mental.items.map((i) => i.timeLimitMs) });
+    expect(JSON.parse(first.row.summaryJson)).toMatchObject({ correct: 18, total: 20, timeouts: 0, skipped: 2, ratingBefore: 1000, paceBefore: 0 });
+    // The caches are those of applySet over the stored rows (§4.9).
+    const after = applySet(defaultExerciseState('mental'), new Map(), { blockId: first.row.id, exercise: 'mental', startedAt: first.row.startedAt }, setDeriveItems(first.row.id, 'mental', first.items));
+    expect((await repo.getExerciseStates()).mental).toEqual(after.state);
+    const series = applySet(defaultExerciseState('numseries'), new Map(), { blockId: second.row.id, exercise: 'numseries', startedAt: second.row.startedAt }, setDeriveItems(second.row.id, 'numseries', second.items));
+    expect((await repo.getExerciseStates()).numseries).toEqual(series.state);
+    expect(await repo.getRatings()).toEqual(series.seriesRatings);
+    // Nothing of the eleven modules moved.
+    expect(await repo.getModuleStates()).toEqual(await new MemoryRepository().getModuleStates());
+  });
+
+  it('a set from «Упражнения» moves the rating and the pace of its exercise (§4.7): ten successes after nine raise the pace', async () => {
+    const repo = new MemoryRepository();
+    const before: ExerciseState = { ...defaultExerciseState('percent'), rating: 1500, n: 40, paceWindow: Array<boolean>(9).fill(true), sets: 4 };
+    await repo.saveExerciseStates({ ...(await repo.getExerciseStates()), percent: before });
+    const h = await begin(planFreeSet('percent', 3), { repo });
+    h.c.ackInstruction();
+    const set = await playSet(h);
+    // Rating 1500, pace 0: the tasks ask for D 1309 and take their whole time.
+    expect(set.items.every((i) => i.timeLimitMs === taskLimitMs(i.task.baseLimitMs, 0))).toBe(true);
+    const [stored] = await storedSets(h);
+    if (stored === undefined) throw new Error('the set is stored');
+    const state = (await repo.getExerciseStates()).percent;
+    expect(state.pace).toBe(1);
+    expect(state.rating).toBeGreaterThan(1500);
+    expect(state).toMatchObject({ n: 50, sets: 5, lastTrainedAt: stored.row.startedAt, paceWindow: [] });
+    expect(JSON.parse(stored.row.summaryJson)).toMatchObject({ ratingBefore: 1500, ratingAfter: state.rating, paceBefore: 0, paceAfter: 1 });
+  });
+
+  it('the set on screen is buildSet of the session: its size, the cache, the history, the flagged tasks and the seed of the session (§4.4)', async () => {
+    const repo = new MemoryRepository();
+    const flaggedItems: FlaggedItem[] = [1, 2, 3, 4, 5, 6].map((seed) => ({ pattern: 'v_antonym', seed, targetD: 900, given: null, at: T0, appVersion: '0.4.0' }));
+    const h = await begin(planFreeSet('words', 5), { repo, flaggedItems });
+    h.c.ackInstruction();
+    const set = expectStep(h.c, 'task_set');
+    const ctx: SetContext = {
+      exercise: 'words',
+      size: SET_SIZE.words,
+      state: defaultExerciseState('words'),
+      ratings: new Map(),
+      history: [],
+      sessionKinds: new Map(),
+      lessonsSeen: new Set(),
+      flagged: flaggedItems,
+      today: localDayNumber(h.clock.now().toISOString()),
+      blockSeed: setBlockSeed(5, h.c.sessionId, 0, 0, 0),
+      shown: [],
+    };
+    expect(set.items).toEqual(buildSet(ctx).items);
+    // A flagged record never enters a set while others are left (U-R32).
+    expect(set.items.filter((i) => i.task.pattern === 'v_antonym' && i.task.seed <= 6)).toEqual([]);
+    // Under the e2e scale the set is scaledCount of its size.
+    const scaled = await begin(planFreeSet('words', 5), { scale: 0.3 });
+    scaled.c.ackInstruction();
+    expect(expectStep(scaled.c, 'task_set')).toMatchObject({ from: 1, of: 5 });
+    expect(expectStep(scaled.c, 'task_set').items).toHaveLength(5);
+  });
+
+  it('two sessions with one plan seed never share a set, on one day or on two: the seed is the session\'s own (U-R36 b)', async () => {
+    const firstSet = async (clock: Clock): Promise<string[]> => {
+      const h = await begin(planFreeSet('mental', 9), { clock });
+      h.c.ackInstruction();
+      return expectStep(h.c, 'task_set').items.map((i) => `${i.task.pattern}:${String(i.task.seed)}`);
+    };
+    const a = await firstSet(new Clock());
+    const b = await firstSet(new Clock());
+    const c = await firstSet(new Clock(new Date(new Date(T0).getTime() + DAY).toISOString()));
+    expect(a.filter((t) => b.includes(t) || c.includes(t))).toEqual([]);
+    expect(b.filter((t) => c.includes(t))).toEqual([]);
+  });
+
+  it('a mistake of yesterday comes back first in today\'s set, as review 1 (§4.6)', async () => {
+    const repo = new MemoryRepository();
+    const yesterday = new Date(new Date(T0).getTime() - DAY).toISOString();
+    await repo.createSession(session('y', yesterday, { kind: 'logic', appVersion: '0.4.0', endedAt: yesterday }));
+    await repo.addBlock(block('yb', 'y', yesterday, { module: 'mental', lBefore: 0, lAfter: 0, score: 0, paramsJson: '{}', summaryJson: '{}' }), [], [
+      item('yi', 'yb', yesterday, { family: 'm_mul', seed: 5, difficulty: 900, answer: 0, given: null, correct: false, answerText: '42', givenText: '24', dEff: 900, timeLimitMs: 20_000 }),
+    ]);
+    await rebuildCaches(repo);
+    const h = await begin(logicPlan(['mental']), { repo });
+    h.c.ackInstruction();
+    const set = expectStep(h.c, 'task_set');
+    expect(set.items[0]).toMatchObject({ review: 1, task: { pattern: 'm_mul' } });
+    expect(set.items.slice(1).every((i) => i.review === null)).toBe(true);
+    await playSet(h);
+    const [stored] = await storedSets(h);
+    expect(stored?.items[0]).toMatchObject({ family: 'm_mul', reviewStage: 1, correct: true });
+  });
+
+  it('Esc before any task is solved: nothing is stored, the set starts again with new tasks (§8.7)', async () => {
+    const repo = new SetRepo();
+    const h = await begin(logicPlan(['mental']), { repo });
+    h.c.ackInstruction();
+    const first = expectStep(h.c, 'task_set');
+    expect(await h.c.discardBlock('user', 0, [])).toEqual<DiscardOutcome>({ kind: 'set_restarted' });
+    const again = expectStep(h.c, 'task_set');
+    expect(again).toMatchObject({ from: 1, of: 20 });
+    expect(again.items).toHaveLength(20);
+    expect(again.items.map((i) => i.task.id)).not.toContain(first.items[0]?.task.id);
+    expect(repo.calls).toEqual([]);
+    expect(await repo.listBlocks()).toEqual([]);
+    await playSet(h);
+    expect((await storedSets(h)).map((s) => s.items.length)).toEqual([20]);
+  });
+
+  it('Esc with solved tasks: they are stored as an ordinary block, the segment goes on with the rest in a new block; the task on screen is dropped, no penalty (§8.7, decision 31)', async () => {
+    const h = await begin(logicPlan(['mental']));
+    h.c.ackInstruction();
+    const first = expectStep(h.c, 'task_set');
+    h.clock.advance(MIN);
+    const solved = answersWith(first.items.slice(0, 3), [1]);
+    expect(await h.c.discardBlock('user', 0.15, solved)).toEqual<DiscardOutcome>({ kind: 'set_saved', solved: 3, left: 17 });
+    // The solved tasks, stored as a set block of their own: no flag, no penalty for the rest.
+    const [part] = await storedSets(h);
+    if (part === undefined) throw new Error('the solved tasks are stored');
+    expect(part.row).toMatchObject({ module: 'mental', score: 2 / 3, flags: [] });
+    expect(part.items.map((i) => i.seed)).toEqual(first.items.slice(0, 3).map((i) => i.task.seed));
+    const after = applySet(defaultExerciseState('mental'), new Map(), { blockId: part.row.id, exercise: 'mental', startedAt: part.row.startedAt }, setDeriveItems(part.row.id, 'mental', part.items));
+    expect((await h.repo.getExerciseStates()).mental).toEqual(after.state);
+    // Straight on (after the pause) with the remaining tasks, numbered on; the task on screen never comes back.
+    const rest = expectStep(h.c, 'task_set');
+    expect(rest).toMatchObject({ exercise: 'mental', from: 4, of: 20 });
+    expect(rest.items).toHaveLength(17);
+    expect(rest.items.map((i) => i.task.id)).not.toContain(first.items[3]?.task.id);
+    // A second Esc before a task: the rest starts again; a third after five: five more stored.
+    expect(await h.c.discardBlock('user', 0, [])).toEqual<DiscardOutcome>({ kind: 'set_restarted' });
+    const again = expectStep(h.c, 'task_set');
+    expect(again).toMatchObject({ from: 4, of: 20 });
+    expect(await h.c.discardBlock('user', 0.3, answersWith(again.items.slice(0, 5), [4]))).toEqual<DiscardOutcome>({ kind: 'set_saved', solved: 5, left: 12 });
+    expect(expectStep(h.c, 'task_set')).toMatchObject({ from: 9, of: 20 });
+    await playSet(h);
+    // The segment played blocks until its 20 tasks were stored, and has one result with the mistakes of every block.
+    const sets = await storedSets(h);
+    expect(sets.map((s) => s.items.length)).toEqual([3, 5, 12]);
+    expect(sets.every((s) => s.row.flags.length === 0)).toBe(true);
+    const result = expectStep(h.c, 'result');
+    expect(result.view.mistakes).toHaveLength(2);
+    expect(result.view.keyLine).toContain('18');
+    await h.c.continueAfterResult();
+    expect(expectStep(h.c, 'done').view.kind).toBe('card');
+  });
+
+  it('the result of a set is the one Home and «Результаты» show (rule 6 of §7.12), with the mistakes of its tasks (U-R35)', async () => {
+    const h = await begin(logicPlan(['numseries']));
+    h.c.ackInstruction();
+    await playSet(h, (items) => answersWith(items, [0, 4]));
+    const { view } = expectStep(h.c, 'result');
+    const [blocks, sessions] = await Promise.all([h.repo.listBlocks(), h.repo.listSessions()]);
+    const [outcome] = sessionOutcomes(blocks, sessions, [h.c.sessionId]);
+    if (outcome === undefined) throw new Error('one result');
+    expect({ ...view, mistakes: [] }).toEqual(resultCard(outcome, h.clock.now()));
+    expect(view.mistakes).toHaveLength(2);
+  });
+
+  it('a failed write of the set or of the cache: the save error of 0.3.0, a retry goes on to the result; a skipped set leaves no trace', async () => {
+    const repo = new SetRepo();
+    const h = await begin(logicPlan(['mental', 'numseries']), { repo });
+    h.c.ackInstruction();
+    repo.failures.addBlock = 3;
+    await playSet(h);
+    expect(expectStep(h.c, 'save_error')).toMatchObject({ what: 'block', canAbandon: true });
+    await h.c.retrySave();
+    expect(expectStep(h.c, 'result').exercise).toBe('mental');
+    await h.c.continueAfterResult();
+    h.c.ackInstruction();
+    repo.failures.saveRatings = 3;
+    await playSet(h);
+    expect(expectStep(h.c, 'save_error')).toMatchObject({ what: 'block_cache', canAbandon: true });
+    await h.c.retrySave();
+    expect(expectStep(h.c, 'result').exercise).toBe('numseries');
+    expect((await storedSets(h)).map((s) => s.row.module)).toEqual(['mental', 'numseries']);
+
+    // A block that never reached the database: its tasks count as played, the segment ends without a result.
+    const skip = await begin(logicPlan(['mental', 'numseries']), { repo });
+    skip.c.ackInstruction();
+    repo.failures.addBlock = 3;
+    await playSet(skip);
+    expect(expectStep(skip.c, 'save_error').what).toBe('block');
+    await skip.c.abandonPending();
+    expect(label(skip.c.step)).toBe('instruction:numseries');
+    expect(await storedSets(skip)).toEqual([]);
+    // The cache of the session is untouched by the set given up on.
+    skip.c.ackInstruction();
+    await playSet(skip);
+    expect((await repo.getExerciseStates()).mental.sets).toBe(1);
+  });
+
+  it('after sets, Esc and a second session the exercise cache equals what rebuildCaches makes of the history (§10.7)', async () => {
+    const repo = new MemoryRepository();
+    const clock = new Clock();
+    const h = await begin(logicPlan(['mental', 'numseries', 'percent']), { repo, clock });
+    h.c.ackInstruction();
+    const first = expectStep(h.c, 'task_set');
+    clock.advance(MIN);
+    await h.c.discardBlock('user', 0.2, answersWith(first.items.slice(0, 4), [0]));
+    await playSet(h, (items) => answersWith(items, [3, 9]));
+    await h.c.continueAfterResult();
+    h.c.ackInstruction();
+    await playSet(h, (items) => answersWith(items, [1]));
+    await h.c.continueAfterResult();
+    h.c.ackInstruction();
+    await playSet(h, (items) => answersWith(items, [2, 5, 6]));
+    await h.c.continueAfterResult();
+    clock.advance(DAY);
+    const next = await begin(planFreeSet('numseries', 12), { repo, clock });
+    next.c.ackInstruction();
+    await playSet(next, (items) => answersWith(items, [7]));
+    const states = await repo.getExerciseStates();
+    const ratings = await repo.getRatings();
+    expect(states.mental.sets + states.numseries.sets + states.percent.sets).toBe(5);
+    await rebuildCaches(repo);
+    expect(await repo.getExerciseStates()).toEqual(states);
+    expect(await repo.getRatings()).toEqual(ratings);
+  });
+
+  it('a session of «Как на тесте» is still refused; so are a set of no exercise of «Счёт и логика» and a logic session with no set', async () => {
+    const repo = new MemoryRepository();
+    const mock: SessionPlan = { kind: 'mock', seed: 1, segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0, items: 50 }] };
+    await expect(begin(mock, { repo })).rejects.toThrow('вид сессии пока не поддержан');
+    await expect(begin({ kind: 'logic', seed: 1, segments: [{ module: 'pzmr', purpose: 'logic', budgetMs: 0, items: 10 }] }, { repo })).rejects.toThrow(RangeError);
+    await expect(begin({ kind: 'logic', seed: 1, segments: [segment('pzmr', 1)] }, { repo })).rejects.toThrow(RangeError);
+    await expect(begin({ kind: 'free', seed: 1, segments: [{ module: 'mental', purpose: 'free', budgetMs: 0, runs: 1 }] }, { repo })).rejects.toThrow(RangeError);
+    await expect(begin({ kind: 'training', seed: 1, segments: [{ module: 'mock', purpose: 'mock', budgetMs: 0, items: 50 }] }, { repo })).rejects.toThrow(RangeError);
+    expect(await repo.listSessions()).toEqual([]);
   });
 });

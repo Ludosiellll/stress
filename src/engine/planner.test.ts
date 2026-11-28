@@ -19,6 +19,7 @@ import {
   modulePriority,
   nextTestFormat,
   planFree,
+  planFreeSet,
   planTraining,
   testFormatDue,
   warmupLevel,
@@ -28,9 +29,15 @@ import {
   type TrainingExtras,
 } from './planner';
 import { localDayIso } from './dates';
-import { MODULE_IDS, REACTION_CARD_MODULES, type ModuleId } from './types';
+import { LOGIC_EXERCISE_IDS, MODULE_IDS, REACTION_CARD_MODULES, SET_SIZE, isModuleId, type ModuleId } from './types';
 
 const TODAY = '2026-10-14';
+
+/** The module of a segment of the card «Реакция и внимание»: the planner never puts anything else there. */
+function moduleOf(s: Segment): ModuleId {
+  if (!isModuleId(s.module)) throw new Error(`not a module of the card: ${s.module}`);
+  return s.module;
+}
 
 const state = (module: ModuleId, over: Partial<ModuleState> = {}): ModuleState => ({
   module,
@@ -225,8 +232,8 @@ describe('the card «Реакция и внимание» (§6.3)', () => {
 });
 
 describe('planTraining', () => {
-  const modules = (plan: SessionPlan): ModuleId[] => plan.segments.map((s) => s.module);
-  const main = (plan: SessionPlan): ModuleId[] => plan.segments.filter((s) => s.purpose === 'reaction').map((s) => s.module);
+  const modules = (plan: SessionPlan): ModuleId[] => plan.segments.map(moduleOf);
+  const main = (plan: SessionPlan): ModuleId[] => plan.segments.filter((s) => s.purpose === 'reaction').map(moduleOf);
   const short = (plan: SessionPlan): Segment | undefined => plan.segments.find((s) => s.purpose === 'attention');
   const FRESH = { lifetimeBlocks: 0, lSaved: 0, lastTrainedAt: null } as const;
   const PHASES = ['base', 'development', 'overload', 'taper'] as const;
@@ -476,7 +483,7 @@ describe('planTraining', () => {
         const minutes = PART_MINUTES[ph];
         const trainedIn = (pool: readonly ModuleId[]): number => pool.filter((m) => states[m].lifetimeBlocks > 0).length;
         const shortOk =
-          SHORT_POOL.includes(shortSlot.module) &&
+          SHORT_POOL.includes(moduleOf(shortSlot)) &&
           shortSlot.purpose === 'attention' &&
           (shortSlot.module === 'gorbov'
             ? shortSlot.budgetMs === 0 && shortSlot.runs === GORBOV_SHORT_RUNS
@@ -487,26 +494,26 @@ describe('planTraining', () => {
           warmup.overload === undefined &&
           warmup.budgetMs === minutes.warmup * 60000 &&
           m1.module !== m2.module &&
-          [m1, m2].every((r) => MAIN_POOL.includes(r.module) && r.purpose === 'reaction' && r.budgetMs === minutes.main * 60000) &&
+          [m1, m2].every((r) => MAIN_POOL.includes(moduleOf(r)) && r.purpose === 'reaction' && r.budgetMs === minutes.main * 60000) &&
           shortOk &&
-          [m1, m2, shortSlot].every((x) => (x.overload === 'mix') === (!taper && states[x.module].plateau)) &&
+          [m1, m2, shortSlot].every((x) => (x.overload === 'mix') === (!taper && states[moduleOf(x)].plateau)) &&
           s.every((x) => x.module !== 'numseries');
         // Taper: a never-trained module takes a slot only when its pool has too few trained ones.
         const taperOk =
           !taper ||
-          ((trainedIn(MAIN_POOL) < 2 || [m1, m2].every((r) => states[r.module].lifetimeBlocks > 0)) &&
-            (trainedIn(SHORT_POOL) < 1 || states[shortSlot.module].lifetimeBlocks > 0));
+          ((trainedIn(MAIN_POOL) < 2 || [m1, m2].every((r) => states[moduleOf(r)].lifetimeBlocks > 0)) &&
+            (trainedIn(SHORT_POOL) < 1 || states[moduleOf(shortSlot)].lifetimeBlocks > 0));
         const inPlan = new Set(s.slice(0, 4).map((x) => x.module));
         const candidates = FINISHER_POOL.filter((m) => !inPlan.has(m) && states[m].lifetimeBlocks >= 3);
         const finisherOk =
           minutes.finisher === null || candidates.length === 0
             ? finisher === undefined
             : finisher !== undefined &&
-              candidates.includes(finisher.module) &&
+              candidates.includes(moduleOf(finisher)) &&
               finisher.purpose === 'finisher' &&
               finisher.overload === 'finisher' &&
               finisher.budgetMs === minutes.finisher * 60000 &&
-              candidates.every((m) => modulePriority(states[m], TODAY) <= modulePriority(states[finisher.module], TODAY));
+              candidates.every((m) => modulePriority(states[m], TODAY) <= modulePriority(states[moduleOf(finisher)], TODAY));
         return plan.seed === seed && plan.phase === ph && slotsOk && taperOk && finisherOk;
       }),
       { numRuns: 1000 },
@@ -723,6 +730,18 @@ describe('planFree', () => {
     expect(planFree('szmr', 7, DEV).feedback).toBe('half');
     expect(planFree('szmr', 7, phaseInfo('taper'))).toEqual({ ...planFree('szmr', 7), feedback: 'none' });
     expect(planFree('szmr', 7)).not.toHaveProperty('feedback');
+  });
+});
+
+describe('planFreeSet (§4.7, §6.2)', () => {
+  it('one set of the exercise: a logic segment of SET_SIZE tasks, no budget', () => {
+    expect(planFreeSet('percent', 7)).toEqual({ kind: 'free', seed: 7, segments: [{ module: 'percent', purpose: 'logic', budgetMs: 0, items: SET_SIZE.percent }] });
+  });
+
+  it('every exercise of «Счёт и логика» plays its own size, number series included', () => {
+    for (const e of LOGIC_EXERCISE_IDS) {
+      expect(planFreeSet(e, 3).segments, e).toEqual([{ module: e, purpose: 'logic', budgetMs: 0, items: SET_SIZE[e] }]);
+    }
   });
 });
 

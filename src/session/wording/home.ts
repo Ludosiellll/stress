@@ -2,6 +2,7 @@ import { daysBetween, signedDaysBetween } from '../../engine/dates';
 import type { DayPart, PartId, PartMode } from '../../engine/dayPlan';
 import type { Segment } from '../../engine/planner';
 import { NBSP, plural } from '../../engine/text';
+import { isModuleId } from '../../engine/types';
 import { EXERCISES } from '../../modules/registry';
 import type { ExerciseOutcome } from '../resultModel';
 import { resultTitle } from './result';
@@ -54,15 +55,19 @@ export function minutesText(minutes: number): string {
  * труднее обычного». The names are those of the result cards (resultTitle).
  */
 export function cardRow(s: Segment): { name: string; line: string } {
+  const { module } = s;
+  const plain = { name: EXERCISES[module].title, line: EXERCISES[module].cardLine };
+  // A set of «Счёт и логика» and «Как на тесте» are their exercise; the purposes below are those of the eleven modules.
+  if (!isModuleId(module)) return plain;
   switch (s.purpose) {
     case 'warmup':
-      return { name: resultTitle({ exercise: s.module, identity: 'warmup' }), line: `простая реакция, ${count(Math.round(s.budgetMs / 60_000), 'минута', 'минуты', 'минут')}` };
+      return { name: resultTitle({ exercise: module, identity: 'warmup' }), line: `простая реакция, ${count(Math.round(s.budgetMs / 60_000), 'минута', 'минуты', 'минут')}` };
     case 'test_format':
-      return { name: resultTitle({ exercise: s.module, identity: 'long_run' }), line: `${count(s.trialCount ?? 0, 'сигнал', 'сигнала', 'сигналов')} подряд` };
+      return { name: resultTitle({ exercise: module, identity: 'long_run' }), line: `${count(s.trialCount ?? 0, 'сигнал', 'сигнала', 'сигналов')} подряд` };
     case 'finisher':
-      return { name: resultTitle({ exercise: s.module, identity: 'boosted' }), line: 'труднее обычного' };
+      return { name: resultTitle({ exercise: module, identity: 'boosted' }), line: 'труднее обычного' };
     default:
-      return { name: EXERCISES[s.module].title, line: EXERCISES[s.module].cardLine };
+      return plain;
   }
 }
 

@@ -266,6 +266,14 @@ describe('Session start', () => {
     expect(plain.startSession.mock.calls[0]?.[0]).toMatchObject({ otherCard: null });
   });
 
+  it('passes the lessons seen and the marked tasks of the settings to the controller (a set leaves those tasks out, §11.4)', async () => {
+    const repo = new MemoryRepository();
+    const flagged = { pattern: 'p_of', seed: 3, targetD: 900, given: '12', at: '2026-11-27T10:00:00.000Z', appVersion: '0.4.0' } as const;
+    await repo.saveSettings({ lessonsSeen: ['chain'], flaggedItems: [flagged] });
+    const { startSession } = await renderSession(fakeDriver(INSTRUCTION), { repo });
+    expect(startSession.mock.calls[0]?.[0]).toMatchObject({ lessonsSeen: ['chain'], flaggedItems: [flagged] });
+  });
+
   it('a slow controller start: «Загрузка…» until the first step is on screen', async () => {
     let loadingSeen = false;
     await renderSession(async () => {
@@ -477,6 +485,16 @@ describe('Session hooks (spec §8.14)', () => {
 });
 
 describe('Session steps', () => {
+  it('a set has no screen yet (task I2b2): its step names the exercise and the task, and the way out leaves the session', async () => {
+    const task: StepOf<'task_set'> = { kind: 'task_set', exercise: 'percent', items: [], from: 4, of: 10 };
+    const { onExit } = await renderSession(fakeDriver(task));
+    expect(shownScreen()).toBe('taskset');
+    expect(screen.getByRole('heading', { name: 'Проценты и дроби · задание 4 из 10' })).toBeTruthy();
+    expect(actionOf('Закончить на сегодня')).toBe('exit');
+    await click('Закончить на сегодня');
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
   it('renders the view of each step kind', async () => {
     const cases: Array<[Step, () => HTMLElement]> = [
       [INSTRUCTION, () => screen.getByText('Esc — пауза')],

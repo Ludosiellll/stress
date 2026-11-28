@@ -202,7 +202,8 @@ async function writeHistory(
   for (const [k, b] of fresh.blocks.entries()) {
     const blockTrials = (trials.get(b.id) ?? []).sort((x, y) => x.idx - y.idx);
     try {
-      await repo.addBlock(b, blockTrials, items.get(b.id) ?? []);
+      // A restored block is kept as the file has it, a row of another exercise's kind included (U-R34).
+      await repo.addBlock(b, blockTrials, items.get(b.id) ?? [], { restored: true });
     } catch (e) {
       report.blocks.failed = 1;
       report.error =

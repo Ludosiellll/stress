@@ -1,7 +1,7 @@
 import type { ExerciseState } from '../engine/deriveLogic';
 import type { Rating } from '../engine/elo';
 import type { ModuleState } from '../engine/planner';
-import type { BlockModuleId, LogicExerciseId, ModuleId, SeriesRatingKey } from '../engine/types';
+import { isModuleId, patternOwner, type BlockModuleId, type LogicExerciseId, type ModuleId, type SeriesRatingKey } from '../engine/types';
 import type {
   BlockLevelRow,
   BlockRow,
@@ -33,9 +33,9 @@ export interface Repository {
   finishSession(id: string, endedAt: string): Promise<void>;
   /**
    * One transaction: the block, its trials and logic items are all stored or none is.
-   * Rejects when the session is unknown, an id already exists, or a trial/item belongs to another block.
+   * Rejects when the session is unknown, an id already exists, or the payload fails assertBlockPayload (`o` is passed on).
    */
-  addBlock(b: BlockRow, trials: readonly TrialRow[], items: readonly LogicItemRow[]): Promise<void>;
+  addBlock(b: BlockRow, trials: readonly TrialRow[], items: readonly LogicItemRow[], o?: BlockPayloadOptions): Promise<void>;
   /** Whether a block with this id is stored (an addBlock retry after a lost reply checks it first, M8). */
   hasBlock(id: string): Promise<boolean>;
   /** addDiagnostics([d]): rejects when the session is unknown. */
@@ -149,13 +149,22 @@ function assertTextLength(item: string, name: string, text: string | null, max: 
   if (text !== null && text.length > max) throw new Error(`logic item ${item}: ${name} is longer than ${String(max)} characters`);
 }
 
+/** How a block is written: `restored` — it comes from a restored file (importBundle). */
+export interface BlockPayloadOptions {
+  restored?: boolean;
+}
+
 /**
  * Trials and logic items must belong to the block they are saved with, and every number must be
  * finite (R23): NaN/Infinity would reach SQLite as JSON null through the Tauri bridge. A per-item
  * time limit must also be positive: rating rebuilds take log2(40000 / limit) of it (R36). An item's
  * review stage is 1, 2, 3 or null, its answer text at most 64 characters and its given text 32 (spec §10.3).
+ * A block of one of the eight new exercises of «Счёт и логика» holds only that exercise's kinds (U-R34): the app never
+ * writes another. «Как на тесте» and the eleven modules of 0.3.0 (number series among them) are not checked, nor is a
+ * restored block: a file with such a row is restored as it is, and the cache rebuild skips the row.
  */
-export function assertBlockPayload(b: BlockRow, trials: readonly TrialRow[], items: readonly LogicItemRow[]): void {
+export function assertBlockPayload(b: BlockRow, trials: readonly TrialRow[], items: readonly LogicItemRow[], o: BlockPayloadOptions = {}): void {
+  const own = b.module !== 'mock' && !isModuleId(b.module) && o.restored !== true ? b.module : null;
   assertFinite(`block ${b.id}`, { score: b.score, lBefore: b.lBefore, lAfter: b.lAfter });
   for (const t of trials) {
     if (t.blockId !== b.id) throw new Error(`trial ${t.id} belongs to block ${t.blockId}, not ${b.id}`);
@@ -163,6 +172,7 @@ export function assertBlockPayload(b: BlockRow, trials: readonly TrialRow[], ite
   }
   for (const i of items) {
     if (i.blockId !== b.id) throw new Error(`logic item ${i.id} belongs to block ${i.blockId}, not ${b.id}`);
+    if (own !== null && patternOwner(i.family) !== own) throw new Error(`logic item ${i.id}: ${i.family} is not a kind of ${own}`);
     assertFinite(`logic item ${i.id}`, {
       seed: i.seed,
       difficulty: i.difficulty,

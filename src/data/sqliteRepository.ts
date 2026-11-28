@@ -13,7 +13,7 @@ import {
   type SeriesRatingKey,
   type SessionKind,
 } from '../engine/types';
-import { assertBlockPayload, defaultSettings, exerciseStateRow, LOG_LIMIT, SETTINGS_KEYS, type HistoryTable, type Repository } from './repository';
+import { assertBlockPayload, defaultSettings, exerciseStateRow, LOG_LIMIT, SETTINGS_KEYS, type BlockPayloadOptions, type HistoryTable, type Repository } from './repository';
 import type {
   BlockLevelRow,
   BlockRow,
@@ -179,8 +179,8 @@ export class SqliteRepository implements Repository {
     await this.db.execute('UPDATE sessions SET ended_at = ? WHERE id = ?', [endedAt, id]);
   }
 
-  async addBlock(b: BlockRow, trials: readonly TrialRow[], items: readonly LogicItemRow[]): Promise<void> {
-    assertBlockPayload(b, trials, items);
+  async addBlock(b: BlockRow, trials: readonly TrialRow[], items: readonly LogicItemRow[], o?: BlockPayloadOptions): Promise<void> {
+    assertBlockPayload(b, trials, items, o);
     await this.db.transaction(async (tx) => {
       await tx.execute(INSERT_BLOCK, [
         b.id,

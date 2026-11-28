@@ -17,6 +17,7 @@ import { definitionOf, patternsOf } from '../modules/tasks/registry';
 import type { AnswerSpec, TaskItem } from '../modules/tasks/types';
 import type { BankBase } from '../modules/verbal/bankTypes';
 import { BANK_OF, activeBanks, bankPatternOf } from '../modules/verbal/source';
+import { trainingBlockSeed } from './blocks';
 import type { SetItem, SetItemResult, TaskAnswer } from './steps';
 
 /**
@@ -42,6 +43,11 @@ export interface SetContext {
   /** localDayNumber of the day the set is played. */
   today: number;
   blockSeed: number;
+  /**
+   * Tasks shown in this session but not stored: the task on screen when an Esc ended a block (§8.7). They count as shown
+   * at `at` for the order of the bank records, and for nothing else (not answered, so neither a review nor a statistic).
+   */
+  shown?: readonly { pattern: PatternId; seed: number; at: string }[];
 }
 
 /** paramsJson of a set block (§10.3). */
@@ -82,6 +88,14 @@ export interface SetSummaryJson {
   paceBefore: number;
   paceAfter: number;
   items: SetSummaryItem[];
+}
+
+/**
+ * The seed of a set block (§4.4, U-R36 b): trainingBlockSeed of the plan, the segment, the block and the attempt, made
+ * the session's own — two sessions with one plan seed (one day or two) never share a set by chance.
+ */
+export function setBlockSeed(planSeed: number, sessionId: string, segmentIndex: number, blockIndex: number, attempt: number): number {
+  return deriveSeed(trainingBlockSeed(planSeed, segmentIndex, blockIndex, attempt), 'session:' + sessionId);
 }
 
 /** At most this many lessons before a set (§4.8, U-R32 d). */
@@ -151,14 +165,18 @@ function statItems(ctx: SetContext): LogicDeriveItem[] {
   });
 }
 
-/** When each record of a pattern was shown last, over the history of every session (pickBankItem's lastShown). */
-function lastShownOf(history: readonly LogicItemRow[]): (pattern: PatternId) => ReadonlyMap<number, string> {
+/**
+ * When each record of a pattern was shown last, over the history of every session and the tasks shown and dropped in
+ * this one (pickBankItem's lastShown).
+ */
+function lastShownOf(history: readonly LogicItemRow[], dropped: SetContext['shown'] = []): (pattern: PatternId) => ReadonlyMap<number, string> {
   const byPattern = new Map<PatternId, Map<number, string>>();
-  for (const row of history) {
-    const shown = byPattern.get(row.family) ?? new Map<number, string>();
-    const before = shown.get(row.seed);
-    if (before === undefined || compareTime(row.at, before) > 0) shown.set(row.seed, row.at);
-    byPattern.set(row.family, shown);
+  const seen = [...history.map((row) => ({ pattern: row.family, seed: row.seed, at: row.at })), ...dropped];
+  for (const { pattern, seed, at } of seen) {
+    const shown = byPattern.get(pattern) ?? new Map<number, string>();
+    const before = shown.get(seed);
+    if (before === undefined || compareTime(at, before) > 0) shown.set(seed, at);
+    byPattern.set(pattern, shown);
   }
   return (pattern) => byPattern.get(pattern) ?? new Map();
 }
@@ -188,8 +206,8 @@ function lessonsOf(items: readonly SetItem[], seen: ReadonlySet<LessonId>): Less
  * The set of ctx.exercise (§4.4, §4.6). The places: composeSet with the size, structTargetFor(rating, pace) within
  * EXERCISE_D_RANGE, the kinds of patternsOf as PatternMeta, patternStats of the counted history of the exercise, the due
  * reviews of the open chains whose bank records still exist and lessonsSeen; rng = createRng(deriveSeed(blockSeed, 'set')).
- * The tasks: assembleSet with blockSeed, lastShown over the history of every session and the flagged tasks; each with
- * taskLimitMs(baseLimitMs, pace) and the review number of its place (U-R32 c). Number series: composeSeriesSet as it is,
+ * The tasks: assembleSet with blockSeed, lastShown over the history of every session and ctx.shown, and the flagged
+ * tasks; each with taskLimitMs(baseLimitMs, pace) and the review number of its place (U-R32 c). Number series: composeSeriesSet as it is,
  * with the same rng, the ratings, the pace and the due reviews of TRAINING_SERIES_PATTERNS; its structTarget is
  * targetDifficulty of the exercise's rating (the series have no range: each kind asks for the target of its own rating).
  * `lessons`: lessonsOf the tasks. The same context gives the same set.
@@ -211,7 +229,7 @@ export function buildSet(ctx: SetContext): { items: SetItem[]; structTarget: num
     ctx.today,
   );
   const slots = composeSet({ size: ctx.size, structTarget, rng, patterns, stats: patternStats(statItems(ctx)), due, lessonsSeen: ctx.lessonsSeen });
-  const tasks = assembleSet(slots, { blockSeed: ctx.blockSeed, lastShown: lastShownOf(ctx.history), flagged: ctx.flagged });
+  const tasks = assembleSet(slots, { blockSeed: ctx.blockSeed, lastShown: lastShownOf(ctx.history, ctx.shown), flagged: ctx.flagged });
   const items = tasks.map((task, i): SetItem => ({ task, timeLimitMs: taskLimitMs(task.baseLimitMs, ctx.state.pace), review: reviewOf(slots[i], task) }));
   return { items, structTarget, lessons: lessonsOf(items, ctx.lessonsSeen) };
 }

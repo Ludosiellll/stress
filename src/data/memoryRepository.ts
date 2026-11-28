@@ -3,7 +3,7 @@ import { defaultExerciseState, type ExerciseState } from '../engine/deriveLogic'
 import type { Rating } from '../engine/elo';
 import type { ModuleState } from '../engine/planner';
 import { LOGIC_EXERCISE_IDS, type BlockModuleId, type LogicExerciseId, type ModuleId, type SeriesRatingKey } from '../engine/types';
-import { assertBlockPayload, defaultSettings, exerciseStateRow, LOG_LIMIT, SETTINGS_KEYS, type HistoryTable, type Repository } from './repository';
+import { assertBlockPayload, defaultSettings, exerciseStateRow, LOG_LIMIT, SETTINGS_KEYS, type BlockPayloadOptions, type HistoryTable, type Repository } from './repository';
 import type {
   BlockLevelRow,
   BlockRow,
@@ -83,10 +83,10 @@ export class MemoryRepository implements Repository {
     return Promise.resolve();
   }
 
-  addBlock(b: BlockRow, trials: readonly TrialRow[], items: readonly LogicItemRow[]): Promise<void> {
+  addBlock(b: BlockRow, trials: readonly TrialRow[], items: readonly LogicItemRow[], o?: BlockPayloadOptions): Promise<void> {
     return this.run(() => {
       // Validate everything first, then write: all or nothing.
-      assertBlockPayload(b, trials, items);
+      assertBlockPayload(b, trials, items, o);
       if (!this.sessions.some((s) => s.id === b.sessionId)) throw new Error(`session ${b.sessionId} not found`);
       assertAllNew(this.blocks, [b], 'block');
       assertAllNew(this.trials, trials, 'trial');

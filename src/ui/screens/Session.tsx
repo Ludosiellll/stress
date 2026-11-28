@@ -4,7 +4,9 @@ import type { PartId } from '../../engine/dayPlan';
 import type { SessionPlan } from '../../engine/planner';
 import type { Platform } from '../../platform';
 import { isBlockStep, SessionController, type SessionStartOptions } from '../../session/controller';
-import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type SeriesAnswer, type Step } from '../../session/steps';
+import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type DiscardOutcome, type SeriesAnswer, type Step } from '../../session/steps';
+import { SET_RESTARTED_LINE, SET_SAVED_LINE } from '../../session/wording/service';
+import { taskHeader } from '../../session/wording/task';
 import { e2eHooks } from '../../testing/e2eHooks';
 import { useApp } from '../AppContext';
 import { logEvent } from '../errorLog';
@@ -20,6 +22,7 @@ import { FatiguePrompt, HistoryError, Lesson, Notice, PauseMenu, SaveError } fro
 import ReactionView from '../views/ReactionView';
 import Rest from '../views/Rest';
 import ResultCard from '../views/ResultCard';
+import StepPending from '../views/StepPending';
 import TableView from '../views/TableView';
 import Warnings from '../views/Warnings';
 
@@ -64,6 +67,13 @@ const RENDER_FAILED = 'Ошибка отрисовки. Блок будет по
 const sampleFrames = (signal: AbortSignal): Promise<number[]> => collectFrameTimestamps(CHECK_MS, signal);
 const startController = (o: SessionStartOptions): Promise<SessionDriver> => SessionController.start(o);
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The line of the pause after an Esc that stopped a block (F11) or a set (§8.7). */
+function pauseLine(o: Exclude<DiscardOutcome, { kind: 'refused' }>): string {
+  if (o.kind === 'set_saved') return SET_SAVED_LINE;
+  if (o.kind === 'set_restarted') return SET_RESTARTED_LINE;
+  return discardText(o);
+}
 
 /** A stable number per step object: a block view is keyed by it, so it mounts once per block (a discard makes a new step). */
 const stepIds = new WeakMap<Step, number>();
@@ -209,7 +219,17 @@ function SessionFlow({
       try {
         const [settings, appVersion] = await Promise.all([repo.getSettings(), platform.appVersion()]);
         stressVolume.current = settings.stressVolume;
-        const c = await startSession({ repo, plan, otherCard, layout: settings.layout, now: () => new Date(), appVersion, scale: hooks.scale });
+        const c = await startSession({
+          repo,
+          plan,
+          otherCard,
+          layout: settings.layout,
+          now: () => new Date(),
+          appVersion,
+          scale: hooks.scale,
+          lessonsSeen: settings.lessonsSeen,
+          flaggedItems: settings.flaggedItems,
+        });
         if (live.current) setPhase({ kind: 'running', c });
       } catch (e) {
         fullscreen(false);
@@ -281,7 +301,7 @@ function SessionFlow({
         if (o.kind === 'refused') setHintStep(s);
         // A diagnostic's restart notice is the controller's next step. A counted block whose save failed has not moved
         // the level yet (skipping the save leaves it): the save error speaks, not the pause (T-R57).
-        else if (plan.kind !== 'diagnostic' && c.step.kind !== 'save_error') setPause({ text: discardText(o), restartBlock: o.kind === 'restarted' });
+        else if (plan.kind !== 'diagnostic' && c.step.kind !== 'save_error') setPause({ text: pauseLine(o), restartBlock: o.kind === 'restarted' });
       } finally {
         setDiscarding(null);
       }
@@ -497,6 +517,9 @@ function SessionFlow({
           }}
         />
       );
+    case 'task_set':
+      // No screen of a set yet (task I2b2): nothing in the interface leads here before it.
+      return <StepPending screen="taskset" title={taskHeader(step.exercise, step.from, step.of)} onExit={exit} />;
     case 'lesson':
       return (
         <Lesson

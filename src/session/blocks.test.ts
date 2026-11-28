@@ -1704,6 +1704,9 @@ describe('plannedParts: the number of parts, fixed when the segment starts (§6.
   it('a segment with a budget needs a nominal part: RangeError for «Красно-чёрная таблица» and number series', () => {
     expect(() => parts(seg('gorbov', 3), 0)).toThrow(RangeError);
     expect(() => parts(seg('numseries', 3), 0)).toThrow(RangeError);
+    // A set has no nominal part either: its segment is a fixed volume of tasks (§6.2).
+    const set = { kind: 'taskset', exercise: 'percent', size: 10 } as const;
+    expect(() => plannedParts({ module: 'percent', budgetMs: 60_000, purpose: 'logic', items: 10 }, set, 1)).toThrow(RangeError);
   });
 });
 

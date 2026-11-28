@@ -2,9 +2,10 @@ import { v4 as uuidv4 } from 'uuid';
 import type { Repository } from '../data/repository';
 import type { BlockRow, LogicItemRow, SessionRow, TrialRow } from '../data/rows';
 import { detectFatigue, nextLevel, stabilityHold, startLevel, type DeltaInput } from '../engine/adaptive';
-import { daysBetween, localDayIso } from '../engine/dates';
+import { daysBetween, localDayIso, localDayNumber } from '../engine/dates';
 import type { PartId } from '../engine/dayPlan';
 import { deriveModuleStates, isCleanBlock, isCountedSession, movesLevel } from '../engine/derive';
+import { applySet, type ExerciseState } from '../engine/deriveLogic';
 import { SERIES_FORMS, nextSeriesForm, parseResults, type DiagnosticResults, type ModuleRestarts } from '../engine/diagnostic';
 import type { Rating } from '../engine/elo';
 import { CALIBRATION_BLOCKS } from '../engine/phases';
@@ -12,7 +13,23 @@ import { OVERLOAD_LEVEL_STEP, isTestFormat, warmupLevel, type ModuleState, type 
 import { stabilityOf } from '../engine/reaction/stability';
 import type { BlockTimeline, TrialResult } from '../engine/reaction/types';
 import { readinessOfLatest } from '../engine/readiness';
-import { BAND_MODULES, isBandModule, isModuleId, isReactionModule, type BlockFlag, type LayoutId, type ModuleId, type SeriesRatingKey, type SessionKind } from '../engine/types';
+import {
+  BAND_MODULES,
+  SET_SIZE,
+  isBandModule,
+  isLogicExerciseId,
+  isModuleId,
+  isReactionModule,
+  type BlockFlag,
+  type FlaggedItem,
+  type LayoutId,
+  type LessonId,
+  type LogicExerciseId,
+  type ModuleId,
+  type PatternId,
+  type SeriesRatingKey,
+  type SessionKind,
+} from '../engine/types';
 import { CARD_LESSON, nextMemoryMode, type MemoryMode } from '../modules/memory/params';
 import { memorySpan, scoreMemoryBlock, type MemoryAnswer } from '../modules/memory/score';
 import { bandIndex } from '../modules/reaction/common';
@@ -29,6 +46,7 @@ import {
   partRule,
   plannedParts,
   ruleDue,
+  scaledCount,
   scoreReaction,
   scoreSeries,
   trainingBlockSeed,
@@ -70,9 +88,13 @@ import {
   type PastDiagnostic,
   type SaveErrorWhat,
   type SeriesAnswer,
+  type SetItem,
+  type SetItemResult,
   type Step,
   type StepOf,
+  type TaskAnswer,
 } from './steps';
+import { buildSet, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
 import { cardDoneView } from './wording/cardDone';
 import { restLine } from './wording/rest';
 import { resultCard } from './wording/result';
@@ -82,6 +104,10 @@ export interface SessionStartOptions {
   plan: SessionPlan;
   /** A card of the day: the other card, not done when this one starts (the line «Ещё не сделано: …», §7.9; task U4b1). */
   otherCard?: PartId | null;
+  /** The lessons «Как решать» seen (Settings.lessonsSeen): a set takes at most two kinds with a lesson not seen (§4.4). */
+  lessonsSeen?: readonly LessonId[];
+  /** The tasks marked «Задание с ошибкой?» (Settings.flaggedItems): a set leaves them out (§3.9, U-R32). */
+  flaggedItems?: readonly FlaggedItem[];
   /**
    * The user's own layout (the primary): diagnostics and test-format runs play it, the other blocks the plan's layout of
    * the day when it has one (F9). A block that needs more keys than the mouse has switches to the keyboard.
@@ -131,9 +157,69 @@ interface ActiveBlock {
   paramsJson: string;
 }
 
+/** A segment of the eleven modules (§11.4): its level, parts, bands and fatigue are read by its module. */
+type ModuleSegment = Segment & { module: ModuleId };
+
+/** A segment of the eleven modules: not a set of «Счёт и логика» (number series are one too) nor «Как на тесте». */
+function isModuleSegment(s: Segment): s is ModuleSegment {
+  return s.purpose !== 'logic' && s.purpose !== 'mock' && isModuleId(s.module);
+}
+
+/**
+ * A segment of a set (§6.2, §8.7): `size` tasks of one exercise, played in blocks until they are stored — one block, or
+ * after an Esc with solved tasks a new block with the rest.
+ */
+interface SetRun {
+  index: number;
+  exercise: LogicExerciseId;
+  /** The tasks the segment plays: segment.items (SET_SIZE of the exercise), under the e2e scale scaledCount of it. */
+  size: number;
+  /** Tasks stored, or given up on after a failed write (they were played): the next block plays size − done. */
+  done: number;
+  /** Blocks stored or given up on, and restarts of the set on screen (an Esc before any task): the seed of the next. */
+  blocksDone: number;
+  attempt: number;
+  /** The rows of the blocks stored, in order, and their scored tasks: the segment's result and its mistakes (U-R35). */
+  rows: BlockRow[];
+  results: SetItemResult[];
+  /** The tasks on screen when an Esc ended a block (§8.7): they go to the end of the order of the bank records. */
+  shown: { pattern: PatternId; seed: number; at: string }[];
+  /** The set on screen and what it was built from. */
+  current: { ctx: SetContext; items: SetItem[]; structTarget: number } | null;
+}
+
+/**
+ * A plan the controller plays (§11.4): a set segment names an exercise of «Счёт и логика», any other segment one of the
+ * eleven modules, and a logic session has sets only; a segment of «Как на тесте» is not played yet (task I5a), nor its
+ * session (sessionRules).
+ */
+function checkPlan(plan: SessionPlan): void {
+  for (const s of plan.segments) {
+    // A session of the card «Счёт и логика» plays sets only (§6.2).
+    const ok = s.purpose === 'logic' ? isLogicExerciseId(s.module) : plan.kind !== 'logic' && s.purpose !== 'mock' && isModuleId(s.module);
+    if (!ok) throw new RangeError(`SessionController: a ${s.purpose} segment of ${s.module} cannot be played`);
+  }
+}
+
+/** The answers discardBlock got for a set: a set's own (TaskAnswer), never a number series' (RangeError). */
+function taskAnswersOf(answered: readonly (SeriesAnswer | TaskAnswer)[]): TaskAnswer[] {
+  return answered.map((a): TaskAnswer => {
+    if (typeof a.given === 'number' || 'skipped' in a) throw new RangeError(`discardBlock: ${a.itemId} is a number-series answer, the step is a set`);
+    return 'reason' in a ? a : { itemId: a.itemId, given: a.given, timeMs: a.timeMs };
+  });
+}
+
+/** The answers discardBlock got for a block of the eleven modules: number series' (SeriesAnswer), never a set's (RangeError). */
+function seriesAnswersOf(answered: readonly (SeriesAnswer | TaskAnswer)[]): SeriesAnswer[] {
+  return answered.map((a): SeriesAnswer => {
+    if (typeof a.given === 'string' || 'reason' in a) throw new RangeError(`discardBlock: ${a.itemId} is an answer of a set, the step is a block`);
+    return 'skipped' in a ? a : { itemId: a.itemId, given: a.given, timeMs: a.timeMs };
+  });
+}
+
 interface SegmentRun {
   index: number;
-  segment: Segment;
+  segment: ModuleSegment;
   /** Segment level: the next block plays at it (a mix overload block above it, planBlock). */
   L: number;
   /**
@@ -312,7 +398,8 @@ interface SessionRules {
 
 /**
  * The rules of each kind (the table of §11.4). An exhaustive switch: a new kind does not compile without its rules.
- * `logic` and `mock` are refused until their tasks give them a branch of the controller.
+ * `logic` plays sets (their own branch: exercise_state and, for number series, the ratings; no module_state, no
+ * diagnostic row); `mock` is refused until task I5a gives it a branch of the controller.
  */
 function sessionRules(kind: SessionKind): SessionRules {
   switch (kind) {
@@ -322,6 +409,7 @@ function sessionRules(kind: SessionKind): SessionRules {
     case 'free':
       return { fixedRuns: false, movesLevels: true, readsHistory: true, resultPerExercise: true, writesDiagnostic: false };
     case 'logic':
+      return { fixedRuns: false, movesLevels: false, readsHistory: true, resultPerExercise: true, writesDiagnostic: false };
     case 'mock':
       throw new Error(`SessionController: вид сессии пока не поддержан (${kind})`);
   }
@@ -381,6 +469,11 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  *   due (training and free sessions), else that instruction with «Часть k из n», else `rest` — in a diagnostic too
  *   (§11.4).
  * - The memory modes go on in their cycle across training and free sessions (memoryStart, U-R27).
+ * - A set segment of «Счёт и логика» (`purpose: 'logic'`, in a `logic` or a `free` session, §11.4) has its own branch:
+ *   the rule, the set (buildSet), its result; no level, band, part or fatigue of a module. Each block of a set is one
+ *   addBlock with its tasks, then the exercise cache (applySet: the rating and the pace) and, for number series, the
+ *   ratings — never a module state nor a check row. Esc in a set (discardSet, §8.7) keeps the solved tasks as a block and
+ *   plays the rest of the segment as a new one; the segment plays blocks until its tasks are stored.
  */
 export class SessionController {
   readonly sessionId = uuidv4();
@@ -406,6 +499,18 @@ export class SessionController {
   private endedAt: string | null = null;
   private readonly otherCard: PartId | null;
   private seg: SegmentRun | null = null;
+  /** The set segment being played; null outside one (then `seg` is the segment of a module, or none). */
+  private set: SetRun | null = null;
+  /**
+   * Sessions with sets (§11.4): the exercise states as of session start (getExerciseStates), then after each stored set
+   * (applySet); every stored task (listLogicItems) with those of this session's sets; the kind of the session of each
+   * block of this session (the history read at start knows the others). null and empty without a set segment.
+   */
+  private exerciseStates: Record<LogicExerciseId, ExerciseState> | null;
+  private readonly logicItems: LogicItemRow[];
+  private readonly ownBlocks = new Map<string, SessionKind>();
+  private readonly lessonsSeen: ReadonlySet<LessonId>;
+  private readonly flagged: readonly FlaggedItem[];
   /** The part the instruction or the rest on screen comes before, and its rule (partRule). */
   private next: { plan: BlockPlan; rule: PartRule } | null = null;
   /**
@@ -472,6 +577,7 @@ export class SessionController {
     ratings: Map<SeriesRatingKey, Rating>,
     earlierDiagnostics: PastDiagnostic[] | null,
     read: HistoryRead | null,
+    logic: { states: Record<LogicExerciseId, ExerciseState>; items: LogicItemRow[] } | null,
   ) {
     this.repo = o.repo;
     this.plan = o.plan;
@@ -490,12 +596,18 @@ export class SessionController {
     this.past = read?.past ?? null;
     this.levelBlocks = read?.levelBlocks ?? null;
     this.otherCard = o.otherCard ?? null;
+    this.exerciseStates = logic?.states ?? null;
+    this.logicItems = logic?.items ?? [];
+    this.lessonsSeen = new Set(o.lessonsSeen ?? []);
+    this.flagged = [...(o.flaggedItems ?? [])];
   }
 
   /**
    * Creates the session row and shows the first instruction (or `save_error` if the row cannot be written). A training
    * or free session whose block history cannot be read takes its window floors from the light level rows (Р18, T-R78);
-   * when those cannot be read either, nothing is written and the step is `history_error`.
+   * when those cannot be read either, nothing is written and the step is `history_error`. A session with sets also reads
+   * the exercise states and every stored task (§11.4); when they cannot be read, the session does not start (it rejects).
+   * RangeError for a plan the controller cannot play (checkPlan): «Как на тесте» comes with task I5a.
    */
   static async start(o: SessionStartOptions): Promise<SessionController> {
     const scale = o.scale ?? 1;
@@ -504,13 +616,16 @@ export class SessionController {
     if (rules.writesDiagnostic && o.plan.diagnosticNumber === undefined) {
       throw new RangeError('a diagnostic plan needs diagnosticNumber');
     }
-    const [states, ratings, earlier, read] = await Promise.all([
+    checkPlan(o.plan);
+    const sets = o.plan.segments.some((s) => s.purpose === 'logic');
+    const [states, ratings, earlier, read, logic] = await Promise.all([
       o.repo.getModuleStates(),
       o.repo.getRatings(),
       rules.writesDiagnostic ? SessionController.readOrLog(o.repo, o.now, 'earlier diagnostics', () => SessionController.earlierDiagnostics(o.repo)) : [],
       rules.readsHistory ? SessionController.readOrLog(o.repo, o.now, 'block history', () => SessionController.blockHistory(o.repo, o.plan.kind, o.now())) : null,
+      sets ? Promise.all([o.repo.getExerciseStates(), o.repo.listLogicItems()]).then(([s, items]) => ({ states: s, items })) : null,
     ]);
-    const c = new SessionController(o, scale, states, ratings, earlier, read);
+    const c = new SessionController(o, scale, states, ratings, earlier, read, logic);
     if (!rules.readsHistory || read !== null || (await c.readLevelFloors())) await c.open();
     else c.current = { kind: 'history_error' };
     return c;
@@ -636,6 +751,11 @@ export class SessionController {
 
   ackInstruction(): void {
     this.take('instruction');
+    if (this.set !== null) {
+      // The rule of a set (§8.4); its lessons wait for task I4b.
+      this.startSet(this.set);
+      return;
+    }
     const seg = this.segment();
     if (this.next === null) throw new Error('SessionController: instruction without a block');
     seg.lastCore = this.next.rule.core;
@@ -646,7 +766,18 @@ export class SessionController {
   /** Leaves the result of an exercise (§7.1) for the next exercise, or the end of the session after the last one. */
   async continueAfterResult(): Promise<void> {
     this.take('result');
-    await this.exclusive(() => this.enterSegment(this.segment().index + 1));
+    const index = this.set?.index ?? this.segment().index;
+    await this.exclusive(() => this.enterSegment(index + 1));
+  }
+
+  /**
+   * The answers of the set on screen (one per task, in order; RangeError before anything changes for any other): the set
+   * is scored and stored as one block (storeSet), then its result (§11.4).
+   */
+  async submitTaskSet(answers: readonly TaskAnswer[]): Promise<void> {
+    const step = this.take('task_set');
+    const results = scoreSet(step.items, answers);
+    await this.exclusive(() => this.storeSet(results));
   }
 
   /** Leaves the rest between two parts (§7.8) for the next part. */
@@ -845,13 +976,19 @@ export class SessionController {
    *   block follows; an earlier Esc, a focus loss or a drawing error restarts it for free, and the next stored block of
    *   the segment records the restart (summaryJson.restarts);
    * - diagnostics: restartDiagnostic.
-   * `answered`: number series, the answers given so far (the first items of the block, in order).
+   * - a set (§8.7): discardSet, whatever the reason and the share.
+   * `answered`: number series and sets, the answers given so far (the first items of the block, in order).
    */
-  async discardBlock(reason: DiscardReason, progress: number, answered: readonly SeriesAnswer[] = []): Promise<DiscardOutcome> {
+  async discardBlock(
+    reason: DiscardReason,
+    progress: number,
+    answered: readonly SeriesAnswer[] | readonly TaskAnswer[] = [],
+  ): Promise<DiscardOutcome> {
     if (this.busy) throw new Error('SessionController: another action is in progress');
     const step = this.current;
-    if (!isBlockStep(step)) throw new Error(`SessionController: expected a block step, current step is ${step.kind}`);
     if (!(progress >= 0 && progress <= 1)) throw new RangeError(`discardBlock: progress must be within [0, 1], got ${String(progress)}`);
+    if (step.kind === 'task_set') return this.discardSet(step, taskAnswersOf(answered));
+    if (!isBlockStep(step)) throw new Error(`SessionController: expected a block step, current step is ${step.kind}`);
     const module = moduleOfBlock(step);
     if (this.rules.fixedRuns) return this.restartDiagnostic(module, reason, progress);
     if (reason !== 'user' || progress <= DISCARD_FREE_SHARE + SHARE_EPS) {
@@ -859,7 +996,7 @@ export class SessionController {
       this.restartBlock(module, reason);
       return { kind: 'restarted' };
     }
-    return this.countDiscard(step, progress, answered);
+    return this.countDiscard(step, progress, seriesAnswersOf(answered));
   }
 
   /**
@@ -969,10 +1106,17 @@ export class SessionController {
   private async enterSegment(index: number): Promise<void> {
     this.next = null;
     this.active = null;
+    this.set = null;
     const segment = this.plan.segments[index];
     if (segment === undefined) {
       this.seg = null;
       await this.finish();
+      return;
+    }
+    if (!isModuleSegment(segment)) {
+      // A set of «Счёт и логика»: its own branch (§11.4); checkPlan let no other segment through.
+      this.seg = null;
+      this.enterSet(index, segment);
       return;
     }
     const { L, startDrop } = this.segmentLevel(segment);
@@ -1003,7 +1147,7 @@ export class SessionController {
   }
 
   /** The level the segment starts at, and whether it is the start drop of startLevel (T-R36). */
-  private segmentLevel(segment: Segment): { L: number; startDrop: boolean } {
+  private segmentLevel(segment: ModuleSegment): { L: number; startDrop: boolean } {
     const { module } = segment;
     const at = (L: number): { L: number; startDrop: boolean } => ({ L, startDrop: false });
     if (this.rules.fixedRuns) return at(segment.fixedL ?? 0);
@@ -1254,6 +1398,202 @@ export class SessionController {
     const warmup = this.warmup ?? this.dayBefore.warmup;
     const model = cardDone({ part, outcomes, warmup, startedAt, endedAt, otherCard: this.otherCard });
     return { kind: 'card', view: cardDoneView(model) };
+  }
+
+  // ---------- sets of «Счёт и логика» ----------
+
+  /**
+   * A set segment (§6.2, §11.4): its rule (instructionView of the set, «20 заданий»), then the set. No lesson comes before
+   * it yet (task I4b). The size is segment.items, SET_SIZE of the exercise without it, scaledCount of it under the e2e
+   * scale.
+   */
+  private enterSet(index: number, segment: Segment): void {
+    const exercise = segment.module;
+    if (!isLogicExerciseId(exercise)) throw new RangeError(`SessionController: ${exercise} has no sets`);
+    const size = scaledCount(segment.items ?? SET_SIZE[exercise], this.scale);
+    this.set = { index, exercise, size, done: 0, blocksDone: 0, attempt: 0, rows: [], results: [], shown: [], current: null };
+    const plan: BlockPlan = { kind: 'taskset', exercise, size };
+    this.current = { kind: 'instruction', view: instructionView(plan, this.layout, { dayLayout: null, part: null, parts: 1, minutes: null }) };
+  }
+
+  /**
+   * The next block of the set segment: buildSet of the tasks left (size − done), with the exercise state and the series
+   * ratings of now, every stored task and the kind of its session, the lessons seen, the flagged tasks, today and the
+   * session's own seed of the segment, block and attempt (setBlockSeed, U-R36 b); the tasks dropped by an Esc go to the
+   * end of the order of the bank records. «Задание {from} из {of}» numbers on across the blocks of the segment.
+   */
+  private startSet(run: SetRun): void {
+    const now = this.now().toISOString();
+    const ctx: SetContext = {
+      exercise: run.exercise,
+      size: run.size - run.done,
+      state: this.exerciseStateOf(run.exercise),
+      ratings: this.ratings,
+      history: [...this.logicItems],
+      sessionKinds: this.blockKinds(),
+      lessonsSeen: this.lessonsSeen,
+      flagged: this.flagged,
+      today: localDayNumber(now),
+      blockSeed: setBlockSeed(this.plan.seed, this.sessionId, run.index, run.blocksDone, run.attempt),
+      shown: [...run.shown],
+    };
+    const { items, structTarget } = buildSet(ctx);
+    run.current = { ctx, items, structTarget };
+    const plan: BlockPlan = { kind: 'taskset', exercise: run.exercise, size: ctx.size };
+    this.active = { plan, startedAt: now, paramsJson: JSON.stringify(setParams(ctx, items, structTarget)) };
+    this.current = { kind: 'task_set', exercise: run.exercise, items, from: run.done + 1, of: run.size };
+  }
+
+  /**
+   * Esc in a set (§8.7, decision 31), `answered` the answers to its first tasks: the task on screen is dropped — it does
+   * not count and goes to the end of the order of the bank records. Without an answer nothing is stored and the set
+   * starts again with a new seed (`set_restarted`); with answers they are stored as an ordinary block of the segment
+   * (storeSet, no flag, no penalty) and the rest of the segment comes in a new block (`set_saved`). RangeError, before
+   * anything changes, for answers that are not those of the set's first tasks.
+   */
+  private async discardSet(step: StepOf<'task_set'>, answered: readonly TaskAnswer[]): Promise<DiscardOutcome> {
+    const run = this.setRun();
+    const solved = answered.length;
+    if (solved > step.items.length) throw new RangeError(`discardBlock: ${String(solved)} answers for a set of ${String(step.items.length)} tasks`);
+    const results = scoreSet(step.items.slice(0, solved), answered);
+    const onScreen = step.items[solved];
+    if (onScreen !== undefined) run.shown.push({ pattern: onScreen.task.pattern, seed: onScreen.task.seed, at: this.now().toISOString() });
+    if (solved === 0) {
+      run.attempt++;
+      this.startSet(run);
+      return { kind: 'set_restarted' };
+    }
+    const left = run.size - run.done - solved;
+    await this.exclusive(() => this.storeSet(results));
+    return { kind: 'set_saved', solved, left };
+  }
+
+  /**
+   * One block of a set (§11.4, §10.3): its rows (setRows), the state of the exercise after it — applySet over those rows,
+   * the one rule of the rating and the pace (Р11) — and its summary; score = correct / tasks, both levels 0, no flags.
+   * Writes, in one queue: addBlock with its tasks, then the exercise cache (saveExerciseStates) and, for number series,
+   * the ratings (saveRatings); never a module state nor a check row. The in-memory effects (the segment's rows and tasks,
+   * the state, the ratings, the history of tasks) apply right after addBlock succeeds; a block given up on counts as
+   * played (its tasks are not played again) and leaves no other trace. Then the rest of the segment, or its result.
+   */
+  private async storeSet(results: readonly SetItemResult[]): Promise<void> {
+    const run = this.setRun();
+    const active = this.block();
+    const current = run.current;
+    if (current === null) throw new Error('SessionController: no set is on screen');
+    const { exercise } = run;
+    const id = uuidv4();
+    const items = setRows(id, results, this.now().toISOString());
+    const before = this.exerciseStateOf(exercise);
+    const applied = applySet(before, this.ratings, { blockId: id, exercise, startedAt: active.startedAt }, setDeriveItems(id, exercise, items));
+    const states = { ...this.exerciseStatesOrThrow(), [exercise]: applied.state };
+    const ratings = exercise === 'numseries' ? new Map(applied.seriesRatings) : null;
+    const correct = results.filter((r) => r.correct).length;
+    // paramsJson of the tasks stored: after an Esc, the solved ones.
+    const paramsJson = JSON.stringify(setParams(current.ctx, results.map((r) => r.item), current.structTarget));
+    const summaryJson = JSON.stringify(setSummary(results, before, applied.state));
+    const row = blockRow(id, this.sessionId, { module: exercise, lBefore: 0, lAfter: 0, score: correct / results.length, flags: [] }, { startedAt: active.startedAt, paramsJson }, summaryJson);
+    const played = (): void => {
+      run.done += results.length;
+      run.blocksDone++;
+      run.attempt = 0;
+      run.current = null;
+      this.active = null;
+    };
+
+    let committed = false;
+    let addTried = false;
+    const writes: Write[] = [
+      {
+        label: 'addBlock',
+        run: async () => {
+          // A failed reply may come after the commit: a retry first checks whether the block is already there (M8).
+          if (addTried && (await this.repo.hasBlock(id))) return;
+          addTried = true;
+          await this.repo.addBlock(row, [], items);
+        },
+      },
+      {
+        label: 'commit',
+        run: () => {
+          if (committed) return Promise.resolve();
+          committed = true;
+          run.rows.push(row);
+          run.results.push(...results);
+          played();
+          this.exerciseStates = states;
+          if (ratings !== null) this.ratings = ratings;
+          this.logicItems.push(...items);
+          this.ownBlocks.set(id, this.plan.kind);
+          if (this.past !== null) appendPast(this.past, row, this.plan.kind);
+          return Promise.resolve();
+        },
+      },
+      { label: 'saveExerciseStates', run: () => this.repo.saveExerciseStates(states) },
+      ...(ratings === null ? [] : [{ label: 'saveRatings', run: () => this.repo.saveRatings(ratings) }]),
+    ];
+    await this.save(
+      {
+        what: `${exercise} set`,
+        stage: () => (committed ? 'block_cache' : 'block'),
+        onSaved: () => this.afterSet(run),
+        onAbandon: () => {
+          if (!committed) played();
+          return this.afterSet(run);
+        },
+      },
+      writes,
+    );
+  }
+
+  /** After a block of a set: the next block while tasks are left (the segment plays blocks until `size` are stored), else the result. */
+  private async afterSet(run: SetRun): Promise<void> {
+    if (run.done < run.size) this.startSet(run);
+    else await this.leaveSet(run);
+  }
+
+  /**
+   * The end of a set segment: its result — exerciseOutcome of its stored blocks with their scored tasks (the mistakes,
+   * U-R35) against the past results — then the results join them; straight to the next segment when nothing was stored.
+   */
+  private async leaveSet(run: SetRun): Promise<void> {
+    if (run.rows.length === 0) {
+      await this.enterSegment(run.index + 1);
+      return;
+    }
+    const result = exerciseOutcome({ blocks: run.rows, items: run.results, history: this.results, now: this.now() });
+    this.appendResults(run.rows);
+    this.outcomes.push(result);
+    const last = this.plan.kind === 'free' && run.index === this.plan.segments.length - 1;
+    this.current = { kind: 'result', exercise: result.exercise, view: resultCard(result, this.now()), last };
+  }
+
+  /** The kind of the session of every block known: the history read at start (with this session's blocks) and this session's sets. */
+  private blockKinds(): Map<string, SessionKind> {
+    const kinds = new Map<string, SessionKind>();
+    const past = this.past;
+    if (past !== null) {
+      for (const b of past.blocks) {
+        const kind = past.kinds.get(b.sessionId);
+        if (kind !== undefined) kinds.set(b.id, kind);
+      }
+    }
+    for (const [id, kind] of this.ownBlocks) kinds.set(id, kind);
+    return kinds;
+  }
+
+  private exerciseStatesOrThrow(): Record<LogicExerciseId, ExerciseState> {
+    if (this.exerciseStates === null) throw new Error('SessionController: the exercise states were not read (a session without sets)');
+    return this.exerciseStates;
+  }
+
+  private exerciseStateOf(exercise: LogicExerciseId): ExerciseState {
+    return this.exerciseStatesOrThrow()[exercise];
+  }
+
+  private setRun(): SetRun {
+    if (this.set === null) throw new Error('SessionController: no set segment is running');
+    return this.set;
   }
 
   // ---------- blocks ----------

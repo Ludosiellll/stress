@@ -363,7 +363,8 @@ export function repositoryContract(make: () => Promise<Repository>): void {
 
     it('round-trips the four 0.4.0 fields of an item: answer text, given text, D_eff and review stage (spec §10.3)', async () => {
       const repo = await make();
-      await repo.createSession(session('s1', T1, { kind: 'logic' }));
+      // «Как на тесте»: one block holds kinds of every exercise (U-R34).
+      await repo.createSession(session('s1', T1, { kind: 'mock' }));
       const items = [
         item('i1', 'b1', T1, { family: 'p_fracadd', answer: 0, given: null, answerText: '1 3/4', givenText: '1 3/4', dEff: 1234.5, reviewStage: 1 }),
         item('i2', 'b1', T1, { family: 'v_odd', answer: 0, given: null, correct: false, answerText: '#2+#5', givenText: null, dEff: -12, reviewStage: 2 }),
@@ -373,7 +374,7 @@ export function repositoryContract(make: () => Promise<Repository>): void {
         // A row as 0.3.0 wrote it: none of the four.
         item('i5', 'b1', T3),
       ];
-      await repo.addBlock(block('b1', 's1', T1, { module: 'mental' }), [], items);
+      await repo.addBlock(block('b1', 's1', T1, { module: 'mock' }), [], items);
       expect(await repo.listLogicItems()).toEqual(items);
     });
 
@@ -393,10 +394,40 @@ export function repositoryContract(make: () => Promise<Repository>): void {
         [/givenText is longer than 32 characters/, { givenText: `${'1'.repeat(31)}😀` }],
       ];
       for (const [message, over] of bad) {
-        await expect(repo.addBlock(block('b1', 's1', T1, { module: 'mental' }), [], [item('i0', 'b1', T1), item('i1', 'b1', T1, over)]), JSON.stringify(over)).rejects.toThrow(message);
+        const rows = [item('i0', 'b1', T1, { family: 'm_chain' }), item('i1', 'b1', T1, { family: 'm_chain', ...over })];
+        await expect(repo.addBlock(block('b1', 's1', T1, { module: 'mental' }), [], rows), JSON.stringify(over)).rejects.toThrow(message);
       }
       expect(await repo.listBlocks()).toEqual([]);
       expect(await repo.listLogicItems()).toEqual([]);
+    });
+
+    it('rejects an item of another exercise in a block of «Счёт и логика» and stores nothing; «Как на тесте» and the eleven modules take any kind (U-R34)', async () => {
+      const repo = await make();
+      await repo.addSessions([session('s1', T1, { kind: 'logic' }), session('s2', T2, { kind: 'mock' })]);
+      const own = item('i1', 'b1', T1, { family: 'm_chain' });
+      await expect(repo.addBlock(block('b1', 's1', T1, { module: 'mental' }), [], [own, item('i2', 'b1', T1, { family: 'p_of' })])).rejects.toThrow(
+        /logic item i2: p_of is not a kind of mental/,
+      );
+      expect(await repo.listBlocks()).toEqual([]);
+      expect(await repo.listLogicItems()).toEqual([]);
+      await repo.addBlock(block('b1', 's1', T1, { module: 'mental' }), [], [own]);
+      await repo.addBlock(block('b3', 's2', T2, { module: 'mock' }), [], [item('i4', 'b3', T2, { family: 'p_of' }), item('i5', 'b3', T2, { family: 'v_odd' })]);
+      // Number series is one of the eleven modules of 0.3.0, whose blocks are not checked; nor is ПЗМР.
+      await repo.addBlock(block('b4', 's1', T2, { module: 'numseries' }), [], [item('i6', 'b4', T2), item('i7', 'b4', T2, { family: 'm_mul' })]);
+      await repo.addBlock(block('b5', 's1', T3), [], [item('i8', 'b5', T3)]);
+      expect((await repo.listLogicItems()).map((i) => i.id)).toEqual(['i1', 'i4', 'i5', 'i6', 'i7', 'i8']);
+    });
+
+    it('a restored block keeps an item of another exercise: the file is not refused, the caches skip it (U-R34)', async () => {
+      const repo = await make();
+      await repo.createSession(session('s1', T1, { kind: 'logic' }));
+      const rows = [item('i1', 'b1', T1, { family: 'm_chain' }), item('i2', 'b1', T1, { family: 'p_of' })];
+      await repo.addBlock(block('b1', 's1', T1, { module: 'mental' }), [], rows, { restored: true });
+      expect(await repo.listLogicItems()).toEqual(rows);
+      // The other checks still hold for a restored block.
+      await expect(repo.addBlock(block('b2', 's1', T2, { module: 'mental' }), [], [item('i3', 'b2', T2, { family: 'm_chain', dEff: Number.NaN })], { restored: true })).rejects.toThrow(
+        /dEff is not a finite number/,
+      );
     });
 
     it('rejects trials or items that name another block', async () => {

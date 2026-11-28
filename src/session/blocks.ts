@@ -14,6 +14,7 @@ import { createRng, deriveSeed } from '../engine/rng';
 import { quantile, sdTrimmed } from '../engine/stats';
 import {
   isBandModule,
+  isModuleId,
   isReactionModule,
   type BandModuleId,
   type FamilyId,
@@ -340,7 +341,7 @@ export const MAX_PARTS = 12;
 export function plannedParts(segment: Segment, first: BlockPlan, scale: number): number {
   if (segment.purpose === 'test_format') return 1;
   if (segment.budgetMs === 0) return segment.runs ?? 1;
-  const nominalMs = NOMINAL_PART_MS[segment.module];
+  const nominalMs = isModuleId(segment.module) ? NOMINAL_PART_MS[segment.module] : undefined;
   if (nominalMs === undefined) throw new RangeError(`plannedParts: ${segment.module} has no nominal part, so its segment cannot have a time budget`);
   let sizeFactor = 1;
   if (first.kind === 'reaction') {

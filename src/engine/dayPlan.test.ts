@@ -63,7 +63,7 @@ function trainingPlan(i: DayInput) {
 }
 
 const session = (id: string, kind: SessionKind, startedAt: string, endedAt: string | null = null): DaySession => ({ id, kind, startedAt, endedAt });
-const part = (sessionId: string, module: ModuleId, flags: BlockFlag[] = []): DayBlock => ({ sessionId, module, flags, items: 0 });
+const part = (sessionId: string, module: DayBlock['module'], flags: BlockFlag[] = []): DayBlock => ({ sessionId, module, flags, items: 0 });
 const purposes = (p: DayPart): string[] => p.plan.segments.map((s) => `${s.module}:${s.purpose}`);
 
 describe('planDay: the card «Реакция и внимание» on a usual day (spec §6.3, §6.6)', () => {

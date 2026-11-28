@@ -13,7 +13,7 @@ import {
   type TestFormatId,
 } from '../../src/engine/planner';
 import { trainingDayNumber } from '../../src/engine/layouts';
-import { MODULE_IDS, type BlockFlag, type LayoutId, type ModuleId } from '../../src/engine/types';
+import { MODULE_IDS, isModuleId, type BlockFlag, type LayoutId, type ModuleId } from '../../src/engine/types';
 import { Rand } from './models/learner';
 
 /**
@@ -45,6 +45,12 @@ const blocksOf = (segment: Segment): number => (segment.budgetMs === 0 ? (segmen
 /** Local 18:00 of day `day` of the course (local calendar days, DST-safe). */
 const at = (day: number, minute: number): string => new Date(2026, 10, 2 + day, 18, minute).toISOString();
 
+/** The module of a segment of the card: planTraining plans nothing else. */
+function moduleOf(segment: Segment): ModuleId {
+  if (!isModuleId(segment.module)) throw new Error(`planTraining planned ${segment.module}`);
+  return segment.module;
+}
+
 function isOverloadBlock(segment: Segment, blockIndex: number): boolean {
   return segment.overload === 'finisher' || (segment.overload === 'mix' && blockIndex % 2 === 1);
 }
@@ -63,16 +69,17 @@ function simulate(): Record<ModuleId, number[]> {
     sessions.push({ id: sessionId, startedAt: today, kind: 'training' });
     let minute = 1;
     for (const segment of plan.segments) {
+      const module = moduleOf(segment);
       for (let i = 0; i < blocksOf(segment); i++) {
         const overload = isOverloadBlock(segment, i);
         // The warm-up is no regular block (F5): it keeps out of L_saved and lastTrainedAt like an overload block.
         const warmup = segment.purpose === 'warmup';
         const flags: BlockFlag[] = overload ? ['overload'] : warmup ? ['warmup'] : [];
-        const lAfter = L_NORM[segment.module] + (overload ? OVERLOAD_LEVEL_STEP : 0);
+        const lAfter = L_NORM[module] + (overload ? OVERLOAD_LEVEL_STEP : 0);
         // Blocks of the load bands (Р9): the levels count as played.
         const paramsJson = JSON.stringify({ band: Math.floor(lAfter / 4) });
-        blocks.push({ sessionId, module: segment.module, lAfter, flags, startedAt: at(day, minute++), paramsJson });
-        const days = regularDays[segment.module];
+        blocks.push({ sessionId, module, lAfter, flags, startedAt: at(day, minute++), paramsJson });
+        const days = regularDays[module];
         if (flags.length === 0 && days.at(-1) !== day) days.push(day);
       }
     }
@@ -129,19 +136,20 @@ function simulateRuns(): { runsByWeek: number[]; formats: Record<TestFormatId, n
     sessions.push({ id: sessionId, startedAt: today, kind: 'training' });
     let minute = 1;
     for (const segment of plan.segments) {
+      const module = moduleOf(segment);
       const startedAt = at(day, minute++);
       if (segment.purpose === 'test_format') {
         // One block at L_saved that moves nothing.
-        const lAfter = states[segment.module].lSaved;
-        blocks.push({ sessionId, module: segment.module, lAfter, flags: ['test_format'], startedAt, paramsJson: '{"band":0}' });
+        const lAfter = states[module].lSaved;
+        blocks.push({ sessionId, module, lAfter, flags: ['test_format'], startedAt, paramsJson: '{"band":0}' });
         runs.push(startedAt);
         runDays.push(phase.dayNumber);
         formats[segment.module as TestFormatId]++;
         continue;
       }
       const flags: BlockFlag[] = segment.overload === undefined ? (segment.purpose === 'warmup' ? ['warmup'] : []) : ['overload'];
-      const lAfter = L_NORM[segment.module];
-      blocks.push({ sessionId, module: segment.module, lAfter, flags, startedAt, paramsJson: JSON.stringify({ band: Math.floor(lAfter / 4) }) });
+      const lAfter = L_NORM[module];
+      blocks.push({ sessionId, module, lAfter, flags, startedAt, paramsJson: JSON.stringify({ band: Math.floor(lAfter / 4) }) });
     }
   }
   const weeks = Math.floor((RUN_DAYS - TEST_FORMAT_FROM_DAY + 1) / 7);

@@ -11,7 +11,7 @@ import { IMPORT_CHUNK, importBundle, previewImport, reasonText, YIELD_EVERY_BLOC
 import { MemoryRepository } from './memoryRepository';
 import type { Repository } from './repository';
 import { block, item, session, trial } from './repository.contract';
-import type { DiagnosticRow, WellbeingRow } from './rows';
+import type { BlockRow, DiagnosticRow, LogicItemRow, WellbeingRow } from './rows';
 import { SqliteRepository } from './sqliteRepository';
 
 const T1 = '2026-10-01T08:00:00.000Z';
@@ -454,35 +454,39 @@ describe.each(TARGETS)('the pinned files of 0.2.0 and 0.3.0 restore into an empt
     ]);
     const sessionOf = (m: BlockModuleId): string => (m === 'mock' ? 'mock' : LOGIC_EXERCISE_IDS.some((e) => e === m) ? 'logic' : 'train');
     let minute = 0;
+    const written: { blocks: BlockRow[]; items: LogicItemRow[] } = { blocks: [], items: [] };
     for (const module of BLOCK_MODULE_IDS) {
       minute += 5;
       // Each exercise's set holds every pattern of it; the «Как на тесте» block its own pattern.
       const patterns = ALL_PATTERN_IDS.filter((p) => patternOwner(p) === module);
       const id = `b-${module}`;
       const set = patterns.length > 0;
-      await source.addBlock(
-        block(id, sessionOf(module), at(minute), set ? { module, lBefore: 0, lAfter: 0, score: 0.5, paramsJson: '{"exercise":"x"}' } : { module }),
-        set ? [] : [trial(`t-${module}`, id, 0)],
-        patterns.map((family, k) =>
-          item(`i-${family}`, id, at(minute + k / 100), {
-            family,
-            answer: 0,
-            given: null,
-            answerText: `#${String(k)}`,
-            givenText: k % 2 === 0 ? null : '#0',
-            dEff: 900 + k,
-            reviewStage: ([null, 1, 2, 3] as const)[k % 4] ?? null,
-            correct: k % 3 !== 0,
-            timeMs: 5000 + k,
-            timeLimitMs: 20_000,
-          }),
-        ),
+      const row = block(id, sessionOf(module), at(minute), set ? { module, lBefore: 0, lAfter: 0, score: 0.5, paramsJson: '{"exercise":"x"}' } : { module });
+      const items = patterns.map((family, k) =>
+        item(`i-${family}`, id, at(minute + k / 100), {
+          family,
+          answer: 0,
+          given: null,
+          answerText: `#${String(k)}`,
+          givenText: k % 2 === 0 ? null : '#0',
+          dEff: 900 + k,
+          reviewStage: ([null, 1, 2, 3] as const)[k % 4] ?? null,
+          correct: k % 3 !== 0,
+          timeMs: 5000 + k,
+          timeLimitMs: 20_000,
+        }),
       );
+      await source.addBlock(row, set ? [] : [trial(`t-${module}`, id, 0)], items);
+      written.blocks.push(row);
+      written.items.push(...items);
     }
     const target = await make();
     const report = await importBundle(target, parse(await exportBundle(source, '0.4.0')), { pause: noPause });
     expect(report.error).toBeNull();
     const restored = await history(target);
+    // The rows the test wrote, not only what the source reads back (U-R34): one read path cannot hide a lost field.
+    expect(restored.blocks).toEqual(written.blocks);
+    expect(restored.logicItems).toEqual(written.items);
     expect(restored).toEqual(await history(source));
     expect(new Set(restored.blocks.map((b) => b.module))).toEqual(new Set(BLOCK_MODULE_IDS));
     expect(new Set(restored.logicItems.map((i) => i.family))).toEqual(new Set(ALL_PATTERN_IDS));
@@ -492,6 +496,23 @@ describe.each(TARGETS)('the pinned files of 0.2.0 and 0.3.0 restore into an empt
     // Every exercise played one set of the «Счёт и логика» session; «Как на тесте» moves nothing.
     for (const e of LOGIC_EXERCISE_IDS) expect((await target.getExerciseStates())[e].sets, e).toBe(1);
     expect((await target.getRatings()).has('s_replace')).toBe(true);
+  });
+
+  it('a file whose set holds a task of another exercise is restored whole; the caches skip that task (U-R34)', async () => {
+    const own = item('i1', 'b1', T1, { family: 'm_chain', answer: 0, given: null, answerText: '25', givenText: '25', dEff: 900, timeLimitMs: 20_000 });
+    const foreign = item('i2', 'b1', T1, { family: 'p_of', answer: 0, given: null, correct: false, answerText: '12', givenText: '13', dEff: 900, timeLimitMs: 20_000 });
+    const set = block('b1', 's1', T1, { module: 'mental', lBefore: 0, lAfter: 0, score: 0.5, paramsJson: '{"exercise":"mental"}' });
+    const b = bundleOf({ appVersion: '0.4.0', sessions: [session('s1', T1, { kind: 'logic', appVersion: '0.4.0' })], blocks: [set], logicItems: [own, foreign] });
+    const target = await make();
+    const report = await importBundle(target, b, { pause: noPause });
+    expect(report.error).toBeNull();
+    expect(report.blocks).toEqual({ ...counts(1, 0), failed: 0 });
+    expect(await target.listLogicItems()).toEqual([own, foreign]);
+    // The state of «Устный счёт» is that of its own task alone.
+    const clean = new MemoryRepository();
+    await importBundle(clean, { ...b, logicItems: [own] }, { pause: noPause });
+    expect(await target.getExerciseStates()).toEqual(await clean.getExerciseStates());
+    expect((await target.getExerciseStates()).mental.n).toBe(1);
   });
 });
 

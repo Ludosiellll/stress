@@ -2,7 +2,7 @@ import type { AudioStressorParams } from '../engine/audio/stressors';
 import type { DiagnosticResults } from '../engine/diagnostic';
 import type { TrialSpec } from '../engine/reaction/types';
 import { plural } from '../engine/text';
-import type { ExerciseId, InputKey, LayoutId, ModuleId, ReactionModuleId, TableModuleId } from '../engine/types';
+import type { ExerciseId, InputKey, LayoutId, LogicExerciseId, ModuleId, ReactionModuleId, TableModuleId } from '../engine/types';
 import type { MemoryTrial } from '../modules/memory/generate';
 import type { MemoryMode, MemoryParams } from '../modules/memory/params';
 import type { BlockStressors } from '../modules/reaction/common';
@@ -62,6 +62,12 @@ export type Step =
       protocol: 'fixed' | 'span';
       audio: AudioStressorParams | null;
     }
+  /**
+   * A set of «Счёт и логика» (spec §11.4): its tasks, each with its own limit; `from` — the number of its first task and
+   * `of` — the tasks of the segment («Задание 4 из 10»: after an Esc the rest of the set is a new block). Answered with
+   * submitTaskSet; Esc with discardBlock and the answers given so far.
+   */
+  | { kind: 'task_set'; exercise: LogicExerciseId; items: SetItem[]; from: number; of: number }
   /** A one-time lesson before a new kind of block (F13: the strategy before the first 3×3 card); ackLesson() goes on. */
   | { kind: 'lesson'; lines: readonly string[] }
   /**
@@ -181,12 +187,16 @@ export interface SetItemResult {
 /**
  * What Esc (or a focus loss, a drawing error) did to the block on screen (F11): `restarted` — played again for free;
  * `counted` — stored as s = 0 (`progress` the share done, `levelMoves` whether the level changed, `series` number series,
- * whose answered items count); `refused` — a diagnostic task whose restart is used up: nothing changed.
+ * whose answered items count); `refused` — a diagnostic task whose restart is used up: nothing changed. A set (§8.7):
+ * `set_saved` — the `solved` tasks are stored, `left` tasks of the segment come in a new block; `set_restarted` — none was
+ * solved, the set starts again with new tasks.
  */
 export type DiscardOutcome =
   | { kind: 'restarted' }
   | { kind: 'counted'; progress: number; lBefore: number; lAfter: number; levelMoves: boolean; series: boolean }
-  | { kind: 'refused' };
+  | { kind: 'refused' }
+  | { kind: 'set_saved'; solved: number; left: number }
+  | { kind: 'set_restarted' };
 
 /** Opens the instruction of an overload table or memory block (finisher, plateau mix). */
 export const OVERLOAD_PREFIX = 'Блок с перегрузкой: уровень на 3 выше обычного. ';

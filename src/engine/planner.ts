@@ -2,7 +2,7 @@ import { daysBetween, localDayNumber, signedDaysBetween } from './dates';
 import { DIAGNOSTIC_VOLUME } from './diagnostic';
 import { dayLayout } from './layouts';
 import { TAPER_DAYS, isCalibrated, type PhaseId, type PhaseInfo } from './phases';
-import type { LayoutId, ModuleId, SessionKind } from './types';
+import { SET_SIZE, type ExerciseId, type LayoutId, type LogicExerciseId, type ModuleId, type SessionKind } from './types';
 
 export { daysBetween };
 
@@ -43,7 +43,11 @@ export const OLD_L_NORM: Readonly<Record<ModuleId, number>> = {
   numseries: 0,
 };
 
-export type SegmentPurpose = 'warmup' | 'reaction' | 'attention' | 'logic' | 'diagnostic' | 'free' | 'finisher' | 'test_format';
+/**
+ * logic: a «Счёт и логика» set (its module is a LogicExerciseId; `items` tasks); mock: «Как на тесте». Both play in their
+ * own branch of the controller (spec §11.4); the other purposes are those of the eleven modules.
+ */
+export type SegmentPurpose = 'warmup' | 'reaction' | 'attention' | 'logic' | 'mock' | 'diagnostic' | 'free' | 'finisher' | 'test_format';
 
 /**
  * An overload block of РДО, the tables or memory plays this many levels above the usual one (§6.3); a band module's
@@ -51,9 +55,13 @@ export type SegmentPurpose = 'warmup' | 'reaction' | 'attention' | 'logic' | 'di
  */
 export const OVERLOAD_LEVEL_STEP = 3;
 
-/** `budgetMs === 0` means fixed volume (Ruling R16): the controller uses trialCount / runs / items instead of time. */
+/**
+ * `budgetMs === 0` means fixed volume (Ruling R16): the controller uses trialCount / runs / items instead of time.
+ * `module` is an exercise of either card or 'mock' (spec §11.4): code of levels, bands and parts takes it only after
+ * isModuleId.
+ */
 export interface Segment {
-  module: ModuleId;
+  module: ExerciseId | 'mock';
   budgetMs: number;
   purpose: SegmentPurpose;
   /**
@@ -165,10 +173,10 @@ export interface TrainingExtras {
   trainingDay: number;
 }
 
-const TEST_FORMATS: ReadonlySet<ModuleId> = new Set<ModuleId>(TEST_FORMAT_ORDER);
+const TEST_FORMATS: ReadonlySet<string> = new Set<string>(TEST_FORMAT_ORDER);
 
-/** One of TEST_FORMAT_ORDER. */
-export function isTestFormat(m: ModuleId): m is TestFormatId {
+/** One of TEST_FORMAT_ORDER (any module of a segment or a block can be asked). */
+export function isTestFormat(m: ExerciseId | 'mock'): m is TestFormatId {
   return TEST_FORMATS.has(m);
 }
 
@@ -336,6 +344,14 @@ export function planFree(module: ModuleId, seed: number, phase?: PhaseInfo, layo
   if (layout === undefined) return plan;
   const day = phase === undefined ? null : { trainingDay: layout.trainingDay, daysToTest: phase.daysToTest };
   return { ...plan, layout: day === null ? layout.primary : dayLayout(layout.primary, day, layout.rotation) };
+}
+
+/**
+ * One set of a «Счёт и логика» exercise from «Упражнения» (spec §4.7): a free session of one logic segment of
+ * SET_SIZE[exercise] tasks, a fixed volume (§6.2).
+ */
+export function planFreeSet(exercise: LogicExerciseId, seed: number): SessionPlan {
+  return { kind: 'free', seed, segments: [{ module: exercise, purpose: 'logic', budgetMs: 0, items: SET_SIZE[exercise] }] };
 }
 
 /** A control diagnostic is due if none was done yet or ≥ 14 days have passed since the last one. */
