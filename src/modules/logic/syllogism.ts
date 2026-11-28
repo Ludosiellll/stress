@@ -130,14 +130,20 @@ const noneOfCInB = ({ A, B, C }: GroupNouns): string => `Все ${A.nomPl} — �
 const restOfA = ({ A, B }: GroupNouns): string => `Про ${A.genPl}, которые не ${B.nomPl}, ничего не сказано.`;
 const onlyNoBInC = ({ B, C }: GroupNouns): string => `Про ${C.genPl} известно только, что среди них нет ${B.genPl}.`;
 const anyAAmongC = ({ A, B, C }: GroupNouns): string => `Неизвестно, есть ли ${A.nomPl} среди тех ${C.genPl}, что ${B.nomPl}.`;
+const chainABC = ({ A, B, C }: GroupNouns): string => `Все ${A.nomPl} — среди ${B.genPl}, а все ${B.nomPl} — среди ${C.genPl}.`;
+const cAmongBNotA = ({ A, B, C }: GroupNouns): string => `${cap(C.nomPl)} могут оказаться среди тех ${B.genPl}, которые не ${A.nomPl}.`;
+/** The trap of L-R39: both groups inside the middle one say nothing about each other. */
+const bothInsideB = ({ A, B, C }: GroupNouns): string => `И ${A.nomPl}, и ${C.nomPl} — ${B.nomPl}, но друг с другом могут не пересекаться.`;
 
 /**
  * The table of L-R31 with the forms of L-R37 (C10, F11–F13, U12–U20: every quantifier combination that can hold two
- * verdicts holds both), in its order (stage = the row number): every verdict has a form at dMin 1050 and at dMax 1350,
- * its forms at most 100 apart, so each verdict comes equally at every target.
+ * verdicts holds both) and of L-R41 (C11, U21–U26: the trap «все A — B, все C — B ⇒ некоторые A — C?» at every D of the
+ * «верно» forms of its cell, and the rows that keep the cells it shares a D with), in its order (stage = the row
+ * number): every verdict has a form at dMin 1050 and at dMax 1350, its forms at most 100 apart, so each verdict comes
+ * equally at every target.
  */
 export const CAT_FORMS: readonly CatForm[] = [
-  catForm('C1', [all('A', 'B'), all('B', 'C')], all('A', 'C'), 'true', 1050, ({ A, B, C }) => `Все ${A.nomPl} — среди ${B.genPl}, а все ${B.nomPl} — среди ${C.genPl}.`),
+  catForm('C1', [all('A', 'B'), all('B', 'C')], all('A', 'C'), 'true', 1050, chainABC),
   catForm('C2', [all('A', 'B'), none('B', 'C')], none('A', 'C'), 'true', 1050, noneOfCInB),
   catForm('C3', [some('A', 'B'), all('B', 'C')], some('A', 'C'), 'true', 1050, ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, входят и в число ${C.genPl}.`),
   catForm('C9', [all('A', 'B'), none('B', 'C')], none('C', 'A'), 'true', 1100, noneOfCInB),
@@ -145,6 +151,7 @@ export const CAT_FORMS: readonly CatForm[] = [
   catForm('C4', [some('A', 'B'), none('B', 'C')], someNot('A', 'C'), 'true', 1150, ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, не могут быть среди ${C.genPl}.`),
   catForm('C7', [all('A', 'B'), none('C', 'B')], none('A', 'C'), 'true', 1150, ({ A, B, C }) => `Все ${A.nomPl} — среди ${B.genPl}, а из ${C.genPl} там никого нет.`),
   catForm('C6', [all('A', 'B'), all('B', 'C')], some('A', 'C'), 'true', 1200, ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}, значит, некоторые — тем более.`),
+  catForm('C11', [all('B', 'C'), all('A', 'B')], all('A', 'C'), 'true', 1250, chainABC),
   catForm('C5', [all('B', 'A'), all('B', 'C')], some('A', 'C'), 'true', 1300, ({ A, B, C }) => `Каждый из ${B.genPl} — и ${A.nomSg}, и ${C.nomSg} сразу.`),
   catForm('C8', [all('A', 'B'), all('B', 'C')], some('C', 'A'), 'true', 1350, ({ A, C }) => `Все ${A.nomPl} — ${C.nomPl}: эти люди и есть ${C.nomPl}, которые ${A.nomPl}.`),
   catForm('F1', [all('A', 'B'), all('B', 'C')], none('A', 'C'), 'false', 1050, ({ A, C }) => `Наоборот: все ${A.nomPl} входят в число ${C.genPl}.`),
@@ -173,10 +180,16 @@ export const CAT_FORMS: readonly CatForm[] = [
   catForm('U11', [some('A', 'B'), none('B', 'C')], some('A', 'C'), 'unknown', 1200, ({ A, B }) => `Про ${A.genPl}, которые не ${B.nomPl}, ничего не сказано.`),
   catForm('U18', [all('A', 'B'), some('C', 'B')], some('A', 'C'), 'unknown', 1200, anyAAmongC),
   catForm('U19', [all('A', 'B'), some('C', 'B')], some('C', 'A'), 'unknown', 1200, anyAAmongC),
+  catForm('U21', [all('A', 'B'), all('C', 'B')], some('C', 'A'), 'unknown', 1200, bothInsideB),
+  catForm('U26', [all('A', 'B'), some('B', 'C')], none('C', 'A'), 'unknown', 1200, anyAAmongC),
   catForm('U4', [some('A', 'B'), some('B', 'C')], some('A', 'C'), 'unknown', 1250, ({ A, B, C }) => `Это могут быть разные ${B.nomPl}: одни — ${A.nomPl}, другие — ${C.nomPl}.`),
-  catForm('U5', [all('A', 'B'), some('B', 'C')], some('A', 'C'), 'unknown', 1250, ({ A, B, C }) => `${cap(C.nomPl)} могут оказаться среди тех ${B.genPl}, которые не ${A.nomPl}.`),
+  catForm('U5', [all('A', 'B'), some('B', 'C')], some('A', 'C'), 'unknown', 1250, cAmongBNotA),
   catForm('U20', [all('A', 'B'), some('B', 'C')], none('A', 'C'), 'unknown', 1250, anyAAmongC),
+  catForm('U22', [all('C', 'B'), all('A', 'B')], some('A', 'C'), 'unknown', 1250, bothInsideB),
+  catForm('U24', [all('A', 'B'), some('B', 'C')], some('C', 'A'), 'unknown', 1250, cAmongBNotA),
+  catForm('U25', [all('A', 'C'), some('B', 'C')], some('A', 'B'), 'unknown', 1250, ({ A, B, C }) => `${cap(B.nomPl)} могут оказаться среди тех ${C.genPl}, которые не ${A.nomPl}.`),
   catForm('U2', [all('A', 'B'), all('C', 'B')], some('A', 'C'), 'unknown', 1300, bothInB),
+  catForm('U23', [all('C', 'B'), all('A', 'B')], some('C', 'A'), 'unknown', 1300, bothInsideB),
   catForm('U6', [none('A', 'B'), none('B', 'C')], none('A', 'C'), 'unknown', 1300, ({ A, C }) => `О связи ${A.genPl} и ${C.genPl} не сказано ничего.`),
   catForm('U9', [some('A', 'B'), all('B', 'C')], someNot('A', 'C'), 'unknown', 1300, ({ A, C }) => `Остальные ${A.nomPl} могут тоже входить в число ${C.genPl}, а могут и нет.`),
   catForm('U8', [all('A', 'B'), none('C', 'A')], none('C', 'B'), 'unknown', 1350, ({ A, B, C }) => `Среди ${B.genPl} могут быть не только ${A.nomPl}, но и ${C.nomPl}.`),
