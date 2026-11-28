@@ -16,6 +16,7 @@ import { HOBBY_NOUNS, ORDER_KINDS, REL_VERBS, type HobbyNoun, type OrderKind } f
 import {
   CAT_FORMS,
   DEFS,
+  formChances,
   ORDER_FORMS,
   REL_FORMS,
   CAT_TEXT_LIMIT,
@@ -993,82 +994,110 @@ const CUES: Readonly<Record<Id, readonly Cue[]>> = {
     ['the conclusion’s quantifier', (item) => quantifierOf(shownConclusion(item))],
   ],
 };
-/** No verdict above this share in a cell of at least CUE_MIN_CELL tasks (design target 65 %; L-R37). */
+/** No verdict above this exact share in a cell (design target 65 %; L-R37, L-R53). */
 const CUE_LIMIT = 0.7;
-const CUE_MIN_CELL = 100;
-const CUE_TASKS = 3000;
+/** A cell counts when it holds at least this share of a kind's tasks (100 of 3000; L-R53). */
+const CUE_MIN_CELL = 1 / 30;
+/** Shown tasks read of each form: every one must fall into the same cell of every feature (L-R53). */
+const CUE_READS = 12;
 /**
  * Cells logic limits to one verdict, with the proof; together at most 10 % of a kind's tasks (L-R37). None is needed:
- * every cell of at least 100 tasks holds two verdicts or more.
+ * every cell that counts holds two verdicts or more.
  */
 const CUE_EXEMPT: Readonly<Record<Id, Readonly<Record<string, string>>>> = { l_cat: {}, l_order: {}, l_rel: {} };
 /**
  * L-R41, L-R47: «Нек» after two «Все» may only be «верно» or «неопределённо» (no «все» premise refutes «некоторые»), and
- * «верно» is its natural answer in six of the eight variants (75 %). The trap rows hold it at about 78 % by design, and
- * single samples of 3000 tasks range from 72 % to 84 %, hence 0.86.
+ * «верно» is its natural answer in six of the eight variants (75 %); the trap rows hold it at 77.9 % exactly. The bound
+ * 0.86 of L-R47 stays (L-R53).
  */
 const CUE_TRAP: { id: Id; key: string; limit: number } = { id: 'l_cat', key: 'the conclusion’s quantifier × the two premises’ quantifiers = Нек | Все + Все', limit: 0.86 };
 
-/** The target of task i: an integer from 850…1350, as sessions draw it (L-R47); `grid` keeps the 50-step grid of the forms' D for the report. */
-function cueTarget(i: number, grid: boolean): number {
-  const rng = createRng(deriveSeed(i + 1, 'cue-target'));
-  return grid ? rng.pick(TARGETS) : rng.int(850, 1350);
+/** The integer targets of the model (L-R47): from the lowest dMin to the highest dMax of the three kinds, 850…1350. */
+const CUE_TARGETS: readonly number[] = (() => {
+  const [low, high] = [Math.min(...IDS.map((id) => DEFS[id].dMin)), Math.max(...IDS.map((id) => DEFS[id].dMax))];
+  return Array.from({ length: high - low + 1 }, (_, i) => low + i);
+})();
+const FORMS: Readonly<Record<Id, readonly { name: string; verdict: V; d: number }[]>> = { l_cat: CAT_FORMS, l_order: ORDER_FORMS, l_rel: REL_FORMS };
+
+/** The exact share of each form among a kind's tasks: the mean over the integer targets of its chance by the rule of pickForm. */
+function exactWeights(id: Id): Map<string, number> {
+  const weights = new Map<string, number>();
+  for (const target of CUE_TARGETS) {
+    for (const [name, chance] of formChances(FORMS[id], target)) weights.set(name, (weights.get(name) ?? 0) + chance / CUE_TARGETS.length);
+  }
+  return weights;
 }
-function cueSample(id: Id, tasks = CUE_TASKS, grid = false): TaskItem[] {
-  return Array.from({ length: tasks }, (_, i) => generateTask(id, i + 1, cueTarget(i, grid)));
-}
-/** feature → cell → counts by verdict key. */
-function cueCells(id: Id, items: readonly TaskItem[]): Map<string, Map<string, number[]>> {
-  const out = new Map<string, Map<string, number[]>>();
-  for (const [name, of] of CUES[id]) {
-    const cells = new Map<string, number[]>();
-    for (const item of items) {
-      const cell = of(item);
-      const row = cells.get(cell) ?? [0, 0, 0];
-      row[verdictKey(item.answer)] = (row[verdictKey(item.answer)] ?? 0) + 1;
-      cells.set(cell, row);
+
+/** CUE_READS shown tasks of each form, generated at the form's D (seeds 1, 2, … until every form of that D has them). */
+function readsOf(id: Id): Map<string, TaskItem[]> {
+  const reads = new Map<string, TaskItem[]>(FORMS[id].map((f) => [f.name, []]));
+  for (const d of new Set(FORMS[id].map((f) => f.d))) {
+    const here = FORMS[id].filter((f) => f.d === d).map((f) => f.name);
+    for (let seed = 1; seed <= 20_000 && here.some((name) => (reads.get(name)?.length ?? 0) < CUE_READS); seed++) {
+      const item = generateTask(id, seed, d);
+      const list = reads.get(str(item.params, 'form'));
+      if (list !== undefined && list.length < CUE_READS) list.push(item);
     }
-    out.set(name, cells);
+  }
+  return reads;
+}
+
+/**
+ * feature → cell → the exact share of each verdict's tasks in it. The cell of a form is read from its shown tasks; a
+ * form with fewer than CUE_READS tasks, or whose tasks fall into two cells of a feature, is a problem.
+ */
+function exactCells(id: Id, problems: string[]): Map<string, Map<string, number[]>> {
+  const [weights, reads] = [exactWeights(id), readsOf(id)];
+  const out = new Map<string, Map<string, number[]>>();
+  for (const [feature, of] of CUES[id]) {
+    const cells = new Map<string, number[]>();
+    for (const form of FORMS[id]) {
+      const items = reads.get(form.name) ?? [];
+      if (items.length < CUE_READS) problems.push(`${form.name}: only ${String(items.length)} shown tasks read`);
+      const seen = [...new Set(items.map(of))];
+      if (seen.length !== 1) problems.push(`${form.name}: its tasks fall into ${String(seen.length)} cells of «${feature}» (${seen.join('; ')})`);
+      const row = cells.get(seen[0] ?? '') ?? [0, 0, 0];
+      row[KEY[form.verdict]] = (row[KEY[form.verdict]] ?? 0) + (weights.get(form.name) ?? 0);
+      cells.set(seen[0] ?? '', row);
+    }
+    out.set(feature, cells);
   }
   return out;
 }
 
-describe('surface cues (L-R37): over 3000 tasks per kind, no verdict above 70 % in a cell of 100 tasks or more', () => {
+describe('surface cues (L-R37, L-R53): the exact share of each verdict, no verdict above 70 % in a cell of 1/30 of the tasks or more', () => {
   it.each(IDS)('%s', (id) => {
     const problems: string[] = [];
     let exempt = 0;
-    for (const [feature, cells] of cueCells(id, cueSample(id))) {
-      for (const [cell, counts] of cells) {
-        const n = counts.reduce((a, b) => a + b, 0);
+    for (const [feature, cells] of exactCells(id, problems)) {
+      for (const [cell, weights] of cells) {
+        const n = weights.reduce((a, b) => a + b, 0);
         if (n < CUE_MIN_CELL) continue;
-        const top = Math.max(...counts) / n;
+        const top = Math.max(...weights) / n;
         const key = `${feature} = ${cell}`;
         if (Object.hasOwn(CUE_EXEMPT[id], key)) {
           exempt += n;
-          if (counts.filter((c) => c > 0).length !== 1) problems.push(`${key}: exempt, but holds more than one verdict (${counts.join(' / ')})`);
+          if (weights.filter((w) => w > 0).length !== 1) problems.push(`${key}: exempt, but holds more than one verdict`);
           continue;
         }
         const limit = id === CUE_TRAP.id && key === CUE_TRAP.key ? CUE_TRAP.limit : CUE_LIMIT;
-        if (top > limit) problems.push(`${key}: ${counts.join(' / ')} (n ${String(n)}), a verdict above ${String(Math.round(limit * 100))} %`);
+        if (top > limit) problems.push(`${key}: ${weights.map((w) => (100 * w / n).toFixed(1)).join(' / ')} % of ${(100 * n).toFixed(1)} % of the tasks, a verdict above ${String(Math.round(limit * 100))} %`);
       }
     }
     expect(problems).toEqual([]);
-    expect(exempt / CUE_TASKS).toBeLessThanOrEqual(0.1);
+    expect(exempt).toBeLessThanOrEqual(0.1);
   });
 });
 
 if (process.env.LIST) {
-  it.each(IDS)('%s: the cue cells for the report (LIST=1), 10000 tasks, grid and integer targets', (id) => {
-    const out = [`${id}: признаки L-R37, 10000 заданий; цель на сетке 850, 900, …, 1350 | цель — целое из 850…1350 (верно / неверно / неопределённо)`];
-    const [grid, ints] = [cueCells(id, cueSample(id, 10_000, true)), cueCells(id, cueSample(id, 10_000))];
-    const cell = (counts: readonly number[] | undefined): string => {
-      const [t = 0, f = 0, u = 0] = counts ?? [];
-      const n = t + f + u;
-      return n === 0 ? '— |' : `${String(n)} | ${share(t, n)} / ${share(f, n)} / ${share(u, n)}${n >= 333 && Math.max(t, f, u) / n > 0.7 ? ' ⚑' : ''} |`;
-    };
-    for (const [feature, cells] of ints) {
-      const keys = [...new Set([...cells.keys(), ...(grid.get(feature)?.keys() ?? [])])].sort((x, y) => x.localeCompare(y));
-      for (const key of keys) out.push(`| ${feature} | ${key} | ${cell(grid.get(feature)?.get(key))} ${cell(cells.get(key))}`);
+  it.each(IDS)('%s: the exact cue cells for the report (LIST=1)', (id) => {
+    const out = [`${id}: признаки L-R37, точные доли (цели — целые из 850…1350): доля заданий вида | верно / неверно / неопределённо`];
+    for (const [feature, cells] of exactCells(id, [])) {
+      for (const [cell, [t = 0, f = 0, u = 0]] of [...cells].sort(([x], [y]) => x.localeCompare(y))) {
+        const n = t + f + u;
+        const pct = (w: number): string => `${(100 * w / n).toFixed(1)} %`;
+        out.push(`| ${feature} | ${cell} | ${(100 * n).toFixed(1)} % | ${pct(t)} / ${pct(f)} / ${pct(u)} |${n >= CUE_MIN_CELL && Math.max(t, f, u) / n > 0.65 ? ' ⚑' : ''}${n < CUE_MIN_CELL ? ' (not counted)' : ''}`);
+      }
     }
     process.stdout.write(`${out.join('\n')}\n\n`);
   });
@@ -1159,11 +1188,11 @@ const EXAMPLES: readonly { id: Id; form: string; seed: number; text: readonly st
   { id: 'l_rel', form: 'R10', seed: 1, text: ['1. Сосед В позвонил соседу Б.', '2. Сосед Б не позвонил соседу А.', '3. Соседу А не позвонил сосед Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это второе утверждение, только слова переставлены.', 'Ответ: верно.'] },
   { id: 'l_rel', form: 'R16', seed: 3, text: ['1. Сосед Б написал соседу В.', '2. Сосед В не написал соседу А.', '3. Соседу В написал сосед Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это первое утверждение, только слова переставлены.', 'Ответ: верно.'] },
   { id: 'l_rel', form: 'R4', seed: 10, text: ['1. Сосед В написал соседу А.', '2. Сосед А написал соседу Б.', '3. Сосед А не написал соседу Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это прямо противоречит второму утверждению.', 'Ответ: неверно.'] },
-  { id: 'l_rel', form: 'R17', seed: 4, text: ['1. Сосед Б принёс газету соседу А.', '2. Сосед А принёс газету соседу В.', '3. Сосед Б не принёс газету соседу А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это прямо противоречит первому утверждению.', 'Ответ: неверно.'] },
+  { id: 'l_rel', form: 'R17', seed: 4, text: ['1. Сосед Б отказал соседу А.', '2. Сосед А отказал соседу В.', '3. Сосед Б не отказал соседу А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это прямо противоречит первому утверждению.', 'Ответ: неверно.'] },
   { id: 'l_rel', form: 'R8', seed: 10, text: ['1. Сосед В написал соседу А.', '2. Сосед А не написал соседу Б.', '3. Сосед А написал соседу Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это прямо противоречит второму утверждению.', 'Ответ: неверно.'] },
-  { id: 'l_rel', form: 'R13', seed: 4, text: ['1. Сосед Б принёс газету соседу А.', '2. Сосед А не принёс газету соседу В.', '3. Сосед Б не принёс газету соседу А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это прямо противоречит первому утверждению.', 'Ответ: неверно.'] },
+  { id: 'l_rel', form: 'R13', seed: 4, text: ['1. Сосед Б отказал соседу А.', '2. Сосед А не отказал соседу В.', '3. Сосед Б не отказал соседу А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это прямо противоречит первому утверждению.', 'Ответ: неверно.'] },
   { id: 'l_rel', form: 'R11', seed: 10, text: ['1. Сосед В написал соседу А.', '2. Сосед А не написал соседу Б.', '3. Соседу А не написал сосед В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это противоречит первому утверждению, слова только переставлены.', 'Ответ: неверно.'] },
-  { id: 'l_rel', form: 'R15', seed: 4, text: ['1. Сосед Б принёс газету соседу А.', '2. Сосед А не принёс газету соседу В.', '3. Соседу В принёс газету сосед А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это противоречит второму утверждению, слова только переставлены.', 'Ответ: неверно.'] },
+  { id: 'l_rel', form: 'R15', seed: 4, text: ['1. Сосед Б отказал соседу А.', '2. Сосед А не отказал соседу В.', '3. Соседу В отказал сосед А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Это противоречит второму утверждению, слова только переставлены.', 'Ответ: неверно.'] },
   { id: 'l_rel', form: 'R6', seed: 5, text: ['1. Сосед А пожаловался соседу Б.', '2. Сосед Б пожаловался соседу В.', '3. Сосед В пожаловался соседу А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей А и Б и про Б и В. Про В и А — ничего.', 'Ответ: неопределённо.'] },
   { id: 'l_rel', form: 'R18', seed: 2, text: ['1. Сосед А посочувствовал соседу В.', '2. Сосед В посочувствовал соседу Б.', '3. Сосед В не посочувствовал соседу А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей А и В и про В и Б. В обратную сторону, от В к А, — ничего.', 'Ответ: неопределённо.'] },
   { id: 'l_rel', form: 'R9', seed: 5, text: ['1. Сосед А пожаловался соседу Б.', '2. Сосед Б не пожаловался соседу В.', '3. Сосед В не пожаловался соседу А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей А и Б и про Б и В. Про В и А — ничего.', 'Ответ: неопределённо.'] },
@@ -1171,7 +1200,7 @@ const EXAMPLES: readonly { id: Id; form: string; seed: number; text: readonly st
   { id: 'l_rel', form: 'R19', seed: 22, text: ['1. Сосед В помог соседу А.', '2. Сосед А помог соседу Б.', '3. Соседу В помог сосед Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей В и А и про А и Б. Про Б и В — ничего.', 'Ответ: неопределённо.'] },
   { id: 'l_rel', form: 'R20', seed: 86, text: ['1. Сосед В оставил записку соседу Б.', '2. Сосед Б оставил записку соседу А.', '3. Соседу В оставил записку сосед Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей В и Б и про Б и А. В обратную сторону, от Б к В, — ничего.', 'Ответ: неопределённо.'] },
   { id: 'l_rel', form: 'R21', seed: 191, text: ['1. Сосед А посочувствовал соседу В.', '2. Сосед В посочувствовал соседу Б.', '3. Соседу Б посочувствовал сосед А.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей А и В и про В и Б. Про А и Б — ничего.', 'Ответ: неопределённо.'] },
-  { id: 'l_rel', form: 'R22', seed: 52, text: ['1. Сосед Б подарил открытку соседу А.', '2. Сосед А не подарил открытку соседу В.', '3. Сосед Б подарил открытку соседу В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей Б и А и про А и В. Про Б и В — ничего.', 'Ответ: неопределённо.'] },
+  { id: 'l_rel', form: 'R22', seed: 52, text: ['1. Сосед Б открыл дверь соседу А.', '2. Сосед А не открыл дверь соседу В.', '3. Сосед Б открыл дверь соседу В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей Б и А и про А и В. Про Б и В — ничего.', 'Ответ: неопределённо.'] },
   { id: 'l_rel', form: 'R23', seed: 2, text: ['1. Сосед А посочувствовал соседу В.', '2. Сосед В не посочувствовал соседу Б.', '3. Сосед А не посочувствовал соседу Б.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей А и В и про В и Б. Про А и Б — ничего.', 'Ответ: неопределённо.'] },
   { id: 'l_rel', form: 'R24', seed: 36, text: ['1. Сосед В позвонил соседу А.', '2. Сосед А не позвонил соседу Б.', '3. Сосед Б позвонил соседу В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей В и А и про А и Б. Про Б и В — ничего.', 'Ответ: неопределённо.'] },
   { id: 'l_rel', form: 'R1', seed: 5, text: ['1. Сосед А пожаловался соседу Б.', '2. Сосед Б пожаловался соседу В.', '3. Сосед А пожаловался соседу В.', 'Первые два утверждения верны. Верно ли третье?'], solution: ['Сказано только про соседей А и Б и про Б и В. Про А и В — ничего.', 'Ответ: неопределённо.'] },

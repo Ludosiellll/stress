@@ -40,12 +40,26 @@ function verdictOf(outcomes: ReadonlySet<boolean>, who: string): Verdict3 {
   return outcomes.has(true) ? 'true' : 'false';
 }
 
-/** The verdict equally likely, then the form of that verdict nearest to targetD; at equal distance — by the rng (§3.6.1). */
-function pickForm<F extends Form>(forms: readonly F[], targetD: number, rng: Rng): F {
-  const verdict = rng.pick(VERDICTS);
+/** The forms of a verdict nearest to targetD (all of them at equal distance). */
+function nearestOf<F extends Form>(forms: readonly F[], verdict: Verdict3, targetD: number): F[] {
   const own = forms.filter((f) => f.verdict === verdict);
   const gap = Math.min(...own.map((f) => Math.abs(f.d - targetD)));
-  return rng.pick(own.filter((f) => Math.abs(f.d - targetD) === gap));
+  return own.filter((f) => Math.abs(f.d - targetD) === gap);
+}
+
+/** The verdict equally likely, then the form of that verdict nearest to targetD; at equal distance — by the rng (§3.6.1). */
+function pickForm<F extends Form>(forms: readonly F[], targetD: number, rng: Rng): F {
+  return rng.pick(nearestOf(forms, rng.pick(VERDICTS), targetD));
+}
+
+/** The chance of each form at targetD, by the rule of pickForm: each verdict 1/3, shared equally by its nearest forms. */
+export function formChances(forms: readonly Form[], targetD: number): Map<string, number> {
+  const chances = new Map<string, number>();
+  for (const verdict of VERDICTS) {
+    const near = nearestOf(forms, verdict, targetD);
+    for (const f of near) chances.set(f.name, (chances.get(f.name) ?? 0) + 1 / VERDICTS.length / near.length);
+  }
+  return chances;
 }
 
 /** The first of at most `tries` draws that fits, or null: build then gives up, and the next attempt starts anew. */
@@ -132,14 +146,16 @@ const onlyNoBInC = ({ B, C }: GroupNouns): string => `Про ${C.genPl} изве
 const anyAAmongC = ({ A, B, C }: GroupNouns): string => `Неизвестно, есть ли ${A.nomPl} среди тех ${C.genPl}, что ${B.nomPl}.`;
 const chainABC = ({ A, B, C }: GroupNouns): string => `Все ${A.nomPl} — среди ${B.genPl}, а все ${B.nomPl} — среди ${C.genPl}.`;
 const cAmongBNotA = ({ A, B, C }: GroupNouns): string => `${cap(C.nomPl)} могут оказаться среди тех ${B.genPl}, которые не ${A.nomPl}.`;
-/** The trap of L-R39: both groups inside the middle one say nothing about each other. */
+/** U8, U27, U28: the middle group may hold more than A, and C may be among the rest of it. */
 const notOnlyAInB = ({ A, B, C }: GroupNouns): string => `Среди ${B.genPl} могут быть не только ${A.nomPl}, но и ${C.nomPl}.`;
+/** The trap of L-R39 (U21–U23): two groups inside the middle one say nothing about each other. */
 const bothInsideB = ({ A, B, C }: GroupNouns): string => `И ${A.nomPl}, и ${C.nomPl} — ${B.nomPl}, но это могут быть совсем разные люди.`;
 
 /**
  * The table of L-R31 with the forms of L-R37 (C10, F11–F13, U12–U20: every quantifier combination that can hold two
  * verdicts holds both) and of L-R41 (C11, U21–U26: the trap «все A — B, все C — B ⇒ некоторые A — C?» at 1200, 1250
- * and 1300, where the «верно» forms of its cell stand — not at 1350, where C8 stands alone —, and the rows that keep the cells it shares a D with) and of L-R47 (U27, U28:
+ * and 1300 — the «верно» forms of its cell stand at 1200 and 1300 (C6, C5) and both come at the targets between; C8
+ * stands alone at 1350 —, and the rows that keep the cells it shares a D with) and of L-R47 (U27, U28:
  * «неопределённо» rows of «Ни | Все + Ни», which held «верно» 75 % at integer targets), in its order (stage = the row
  * number): every verdict has a form at dMin 1050 and at dMax 1350, its forms at most 100 apart, so each verdict comes
  * equally at every target.
