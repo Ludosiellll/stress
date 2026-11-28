@@ -30,8 +30,9 @@ import {
   levelChanges,
   levelFloors,
   planBlock,
+  partRule,
   plannedParts,
-  ruleKey,
+  ruleDue,
   scoreReaction,
   scoreSeries,
   trainingBlockSeed,
@@ -39,6 +40,7 @@ import {
   type BlockPlan,
   type BlockStep,
   type DiagnosticPart,
+  type PartRule,
   type PlanContext,
   type SeriesOutcome,
   type WindowFloors,
@@ -179,8 +181,12 @@ interface SegmentRun {
   attempt: number;
   /** Diagnostics: the current block was already replayed once for timingUnreliable (I1). */
   unreliableReplayed: boolean;
-  /** The rule key (ruleKey) of the last instruction shown in the segment: the next part gets one when it changes. */
-  lastRule: string | null;
+  /**
+   * What the rule screens of this run of the exercise have shown (U-R33): the core of the last one and every distractor
+   * they announced; a new segment starts empty.
+   */
+  lastCore: string | null;
+  announced: Set<string>;
   /** The rest line (restLine) of the part just finished. */
   lastLine: string | null;
   /** The summary of the part just stored; null for a part counted as 0 after Esc. */
@@ -326,10 +332,11 @@ function compareWithPrevious(earlier: readonly PastDiagnostic[], readiness: numb
  *   budget, or its `runs` (default 1) without one (the table of the card, free number series, every diagnostic
  *   segment). A part restarted before it counts takes no number; one counted as 0 after Esc does. Only the fatigue
  *   question ends a segment earlier.
- * - An instruction (instructionView) comes before the first part of a segment, and before a later part when its rule
- *   changes (ruleKey, U-R26: the tasks of the table, the modes of memory, the keys and colours that move with the level;
- *   not the pace of «Поймай момент» nor the sound of an overload part). Between the parts of a training or free segment
- *   there is one screen: the fatigue question when it is due, else that instruction with «Часть k из n», else `rest`.
+ * - An instruction (instructionView) comes before the first part of a segment, and before a later part when its core
+ *   rule changes (partRule, U-R26, U-R33: the task, the keys and the colours, the table's task, the memory mode; not the
+ *   pace of «Поймай момент» nor a distractor) or it brings a distractor (sound, noise, flicker) not announced in this
+ *   run yet: each one is announced once per run. Between the parts of a training or free segment there is one screen:
+ *   the fatigue question when it is due, else that instruction with «Часть k из n», else `rest`.
  *   The summary comes after the last part of a segment (until task U4b1); a diagnostic keeps it after every block and
  *   plays its next block straight on, or after its instruction.
  * - The memory modes go on in their cycle across training and free sessions (memoryStart, U-R27).
@@ -353,8 +360,8 @@ export class SessionController {
   /** Replaced before start() resolves. */
   private current: Step = { kind: 'wellbeing' };
   private seg: SegmentRun | null = null;
-  /** The part the instruction or the rest on screen comes before, and its rule key (ruleKey). */
-  private next: { plan: BlockPlan; rule: string } | null = null;
+  /** The part the instruction or the rest on screen comes before, and its rule (partRule). */
+  private next: { plan: BlockPlan; rule: PartRule } | null = null;
   /**
    * The badge «Сегодня кнопки: …» (§8.4) still marks the next instruction of a reaction block on the layout of the day,
    * when that is not the user's own (F9): the first one of the session.
@@ -567,7 +574,8 @@ export class SessionController {
     this.take('instruction');
     const seg = this.segment();
     if (this.next === null) throw new Error('SessionController: instruction without a block');
-    seg.lastRule = this.next.rule;
+    seg.lastCore = this.next.rule.core;
+    for (const d of this.next.rule.distractors) seg.announced.add(d);
     this.startBlock(this.next.plan);
   }
 
@@ -954,7 +962,8 @@ export class SessionController {
       setupBefore: this.counted && this.past !== null && isReactionModule(segment.module) ? lastSetup(this.past, segment.module) : null,
       attempt: 0,
       unreliableReplayed: false,
-      lastRule: null,
+      lastCore: null,
+      announced: new Set(),
       lastLine: null,
       lastView: null,
       restarts: [],
@@ -1049,9 +1058,10 @@ export class SessionController {
   }
 
   /**
-   * The next part: its instruction when the segment starts or its rule changed (ruleKey, §8.4, U-R26), «Часть k из n»
-   * on it between parts; otherwise, between two parts of a training or free segment (`rest`), the rest step, or the
-   * part itself (`start`: after the fatigue question, in a diagnostic). The first instruction of a reaction block on the
+   * The next part: its instruction when the segment starts, its core rule changed or it brings a distractor not announced
+   * in this run yet (ruleDue, §8.4, U-R26, U-R33), with «Часть k из n» between parts; otherwise, between two parts of a
+   * training or free segment (`rest`), the rest step, or the part itself (`start`: after the fatigue question, in a
+   * diagnostic). The first instruction of a reaction block on the
    * layout of the day, when that is not the user's own, has the badge «Сегодня кнопки: …» (F9); tables, memory and
    * number series do not use the layout (T-R65). The badge is no change of rules. Before the first 3×3 card ever the
    * strategy lesson comes, then the card's instruction (F13).
@@ -1070,10 +1080,10 @@ export class SessionController {
       minutes: segment.budgetMs > 0 && segment.purpose !== 'test_format' ? segment.budgetMs / MS_PER_MINUTE : null,
       warmup: segment.purpose === 'warmup',
     });
-    const rule = ruleKey(plan, layout);
+    const rule = partRule(plan, layout);
     this.next = { plan, rule };
     const lesson = this.lessonDue(plan);
-    if (lesson || rule !== seg.lastRule) {
+    if (lesson || ruleDue({ core: seg.lastCore, announced: seg.announced }, rule)) {
       if (dayLayout !== null) this.dayKeysDue = false;
       const step: StepOf<'instruction'> = { kind: 'instruction', view };
       if (lesson) {

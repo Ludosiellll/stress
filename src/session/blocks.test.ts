@@ -61,8 +61,10 @@ import {
   NOMINAL_PART_MS,
   planBlock,
   plannedParts,
+  DISTRACTOR_SOUND,
+  partRule,
   plainInstruction,
-  ruleKey,
+  ruleDue,
   scaledCount,
   scaledPractice,
   scoreReaction,
@@ -1730,44 +1732,111 @@ describe('plannedParts: the number of parts, fixed when the segment starts (§6.
   });
 });
 
-describe('ruleKey: what makes the rule of a part (§8.4, U-R26)', () => {
+describe('partRule and ruleDue: the rule returns when the task changes or a distractor is new in the run (§8.4, U-R26, U-R33)', () => {
   const ctx: PlanContext = { layout: 'keyboard', scale: 1, diagnostic: false, ...PLAIN };
   const seg = (module: ModuleId, over: Partial<Segment> = {}): Segment => ({ module, budgetMs: 300_000, purpose: 'reaction', ...over });
+  const NOISE = 'Вокруг будут появляться другие фигуры, на них не реагируй.';
+  const FLICKER = 'Вместе с фигурами будет мерцать фон.';
+  /** The rule screens of `n` parts of `segment` held at level L: their part numbers, by ruleDue over partRule. */
+  function screens(segment: Segment, L: number, n = 8): { parts: number[]; coreChanges: number; shown: string[] } {
+    let core: string | null = null;
+    const announced = new Set<string>();
+    const parts: number[] = [];
+    const shown: string[] = [];
+    let prev: string | null = null;
+    let coreChanges = 0;
+    for (let i = 0; i < n; i++) {
+      const rule = partRule(planBlock(segment, L, i, ctx), 'keyboard');
+      if (prev !== null && rule.core !== prev) coreChanges++;
+      prev = rule.core;
+      if (!ruleDue({ core, announced }, rule)) continue;
+      parts.push(i + 1);
+      shown.push(`${rule.core}|${[...rule.distractors].sort().join('|')}`);
+      core = rule.core;
+      for (const d of rule.distractors) announced.add(d);
+    }
+    return { parts, coreChanges, shown };
+  }
 
-  it('the pace of «Поймай момент» is a condition: another speed, the same key; the screen names the speed', () => {
+  it('the pace of «Поймай момент» is no part of the rule: another speed, the same rule; the screen names the speed', () => {
     const [slow, fast] = [0, 1].map((rdoCount) => planBlock(seg('rdo'), 4, 0, { ...ctx, rdoCount }));
     if (slow?.kind !== 'reaction' || fast === undefined) throw new Error('two reaction plans');
     expect(plainInstruction(slow, 'keyboard').text).not.toBe(plainInstruction(fast, 'keyboard').text);
-    expect(ruleKey(slow, 'keyboard')).toBe(ruleKey(fast, 'keyboard'));
-    // The module's own text and the keys: no speed note.
-    expect(ruleKey(slow, 'keyboard')).toBe(`${rdo.instruction('keyboard', slow.params as RdoParams, false)}\nПробел`);
+    expect(partRule(slow, 'keyboard')).toEqual(partRule(fast, 'keyboard'));
+    // The module's own text and the keys: no speed note, no distractor.
+    expect(partRule(slow, 'keyboard')).toEqual({ core: `${rdo.instruction('keyboard', slow.params as RdoParams, false)}\nПробел`, distractors: [] });
   });
 
-  it('an overload part is a condition: a ПЗМР mix at level 20 has one key; the screen leaves out the sound sentence', () => {
+  it('the core leaves out sound, noise and flicker; they are the distractors, the headphones sentence one entry', () => {
+    // ПЗМР at level 20 (band 5): the figures near the circle, the flicker, the sound.
+    const plan = planBlock(seg('pzmr'), 20, 0, ctx);
+    const rule = partRule(plan, 'keyboard');
+    expect(rule.distractors).toEqual([NOISE, FLICKER, DISTRACTOR_SOUND]);
+    expect(rule.core).not.toMatch(/фигуры|мерцать|наушник/);
+    expect(plainInstruction(plan, 'keyboard').text).toContain('надень наушники');
+    // «Реакция при помехах»: its figures are its task, in the core; only the flicker and the sound are distractors.
+    const pomeh = partRule(planBlock(seg('pomeh'), 20, 0, ctx), 'keyboard');
+    expect(pomeh.core).toContain('фигуры');
+    expect(pomeh.distractors).toEqual([FLICKER, DISTRACTOR_SOUND]);
+  });
+
+  it('an overload part brings the sound it plays, whatever the band; its displayed rule leaves the sentence out', () => {
     const mix = seg('pzmr', { overload: 'mix' });
-    const [normal, overload] = [0, 1].map((i) => planBlock(mix, 20, i, ctx));
+    const [normal, overload] = [0, 1].map((i) => planBlock(mix, 4, i, ctx));
     if (normal === undefined || overload === undefined) throw new Error('two plans');
-    expect(plainInstruction(normal, 'keyboard').text).toContain('надень наушники');
-    expect(plainInstruction(overload, 'keyboard').text).not.toContain('надень наушники');
-    expect(ruleKey(overload, 'keyboard')).toBe(ruleKey(normal, 'keyboard'));
+    expect(partRule(normal, 'keyboard').distractors).toEqual([]);
+    expect(partRule(overload, 'keyboard')).toEqual({ core: partRule(normal, 'keyboard').core, distractors: [DISTRACTOR_SOUND] });
+    expect(plainInstruction(overload, 'keyboard').text).not.toContain('наушник');
   });
 
-  it('keys, colours, the task and the mode are the rule: each changes the key', () => {
+  it('ruleDue: another core, or a distractor not announced in the run; a new run starts empty', () => {
+    const rule = { core: 'a', distractors: [NOISE] };
+    expect(ruleDue({ core: null, announced: new Set() }, rule)).toBe(true);
+    expect(ruleDue({ core: 'a', announced: new Set([NOISE]) }, rule)).toBe(false);
+    expect(ruleDue({ core: 'a', announced: new Set([NOISE, DISTRACTOR_SOUND]) }, { core: 'a', distractors: [] })).toBe(false);
+    expect(ruleDue({ core: 'a', announced: new Set() }, rule)).toBe(true);
+    expect(ruleDue({ core: 'b', announced: new Set([NOISE]) }, rule)).toBe(true);
+  });
+
+  it('a ПЗМР plateau mix shows the rule once more for each new distractor: sound at 12–15, noise at 8–11, flicker at 16–19', () => {
+    const mix = seg('pzmr', { overload: 'mix' });
+    for (const L of [8, 12, 16]) expect(screens(mix, L).parts, `level ${String(L)}`).toEqual([1, 2]);
+    expect(screens(mix, 20).parts).toEqual([1]);
+  });
+
+  it('no plateau mix of any exercise at levels 0–40 repeats a rule screen without a change of task, keys or colours', () => {
+    const counts: string[] = [];
+    for (const module of REACTION_MODULE_IDS) {
+      for (let L = 0; L <= 40; L++) {
+        const { parts, coreChanges, shown } = screens(seg(module, { overload: 'mix' }), L);
+        // The same displayed sentences twice are a repeat; a part that changes the core may bring them back.
+        if (coreChanges === 0) expect(new Set(shown).size, `${module} at ${String(L)}`).toBe(shown.length);
+        // Without a core change: the first rule and at most one more, for the distractors the overload parts add.
+        if (coreChanges === 0) expect(parts.length, `${module} at ${String(L)}`).toBeLessThanOrEqual(2);
+        counts.push(`${module}:${String(L)}:${String(parts.length)}`);
+      }
+    }
+    // The exercises whose mixes alternated in U4a2 round 1 (the next band brings its own sound) no longer do.
+    for (const [module, from] of [['gonogo', 20], ['stroop', 16], ['taskswitch', 16], ['szmr', 28], ['pzmr', 12]] as const) {
+      for (let L = from; L < from + 4; L++) expect(counts, `${module} at ${String(L)}`).toContain(`${module}:${String(L)}:2`);
+    }
+  });
+
+  it('keys, colours, the task and the mode are the core: a mix that changes them shows the rule at every change', () => {
     // СЗМР: a third colour at level 8; the same level on the arrows.
-    const szmr0 = planBlock(seg('szmr'), 0, 0, ctx);
-    expect(ruleKey(planBlock(seg('szmr'), 8, 0, ctx), 'keyboard')).not.toBe(ruleKey(szmr0, 'keyboard'));
-    expect(ruleKey(planBlock(seg('szmr'), 0, 0, { ...ctx, layout: 'pult' }), 'pult')).not.toBe(ruleKey(szmr0, 'keyboard'));
-    expect(ruleKey(szmr0, 'keyboard').endsWith('\nF, J')).toBe(true);
-    // An overload part of a mix that plays 4 colours on 4 keys (СЗМР at level 10).
-    const mix = seg('szmr', { overload: 'mix' });
-    expect(ruleKey(planBlock(mix, 10, 1, ctx), 'keyboard')).not.toBe(ruleKey(planBlock(mix, 10, 0, ctx), 'keyboard'));
+    const szmr0 = partRule(planBlock(seg('szmr'), 0, 0, ctx), 'keyboard');
+    expect(partRule(planBlock(seg('szmr'), 8, 0, ctx), 'keyboard').core).not.toBe(szmr0.core);
+    expect(partRule(planBlock(seg('szmr'), 0, 0, { ...ctx, layout: 'pult' }), 'pult').core).not.toBe(szmr0.core);
+    expect(szmr0.core.endsWith('\nF, J')).toBe(true);
+    // A mix at level 10: its overload parts play 4 colours on 4 keys, so every part shows its rule.
+    expect(screens(seg('szmr', { overload: 'mix' }), 10).parts).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     // The tasks of «Красно-чёрная таблица», the modes of memory.
     const gorbov = seg('gorbov', { budgetMs: 0, runs: 3 });
-    expect(new Set([0, 1, 2].map((i) => ruleKey(planBlock(gorbov, 0, i, ctx), 'keyboard'))).size).toBe(3);
+    expect(new Set([0, 1, 2].map((i) => partRule(planBlock(gorbov, 0, i, ctx), 'keyboard').core)).size).toBe(3);
     const memory = seg('memory');
-    expect(ruleKey(planBlock(memory, 0, 1, ctx), 'keyboard')).not.toBe(ruleKey(planBlock(memory, 0, 0, ctx), 'keyboard'));
+    expect(partRule(planBlock(memory, 0, 1, ctx), 'keyboard').core).not.toBe(partRule(planBlock(memory, 0, 0, ctx), 'keyboard').core);
     const table = planBlock(seg('schulte'), 0, 0, ctx);
-    expect(ruleKey(table, 'keyboard')).toBe(`${plainInstruction(table, 'keyboard').text}\nМышь`);
+    expect(partRule(table, 'keyboard')).toEqual({ core: `${plainInstruction(table, 'keyboard').text}\nМышь`, distractors: [] });
   });
 });
 

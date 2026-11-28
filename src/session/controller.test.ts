@@ -2674,6 +2674,56 @@ describe('SessionController — overload', () => {
     expect(between).toEqual(['rest:2/9', 'rest:3/9', 'rest:4/9']);
   });
 
+  /** Misses the first 3 of 15 signals (s 0.8: the level holds) and answers the others at 130 ms, inside every window here. */
+  const holding: Respond = (spec, idx) => {
+    const r = perfectPlayer(spec, idx);
+    return r === null || idx < 3 ? null : { ...r, rtMs: 130 };
+  };
+  /** The screen between each two of the first `n` parts. */
+  async function screensBetween(h: Harness, n: number, respond: Respond): Promise<string[]> {
+    const between: string[] = [];
+    for (let part = 1; part <= n; part++) {
+      if (part > 1) between.push(label(h.c.step));
+      await playReaction(h, respond);
+    }
+    return between;
+  }
+
+  it('a distractor is announced once per run: a ПЗМР mix at level 13 shows the rule before its first part with sound only (U-R33)', async () => {
+    // Level 13 (band 3, the figures far away): the overload parts play band 4, with its sound, and the finisher sound.
+    const h = await begin(training(overloadSegment('pzmr', 'mix')), { repo: await trainedRepo('pzmr', 14) });
+    expect(expectStep(h.c, 'instruction').view.rule).not.toContain('наушник');
+    const between: string[] = [];
+    const views: InstructionView[] = [];
+    for (let part = 1; part <= 5; part++) {
+      if (part > 1) between.push(label(h.c.step));
+      if (h.c.step.kind === 'instruction') views.push(h.c.step.view);
+      await playReaction(h, holding);
+    }
+    expect(between).toEqual(['instruction:pzmr', 'rest:3/9', 'rest:4/9', 'rest:5/9']);
+    // The first part with sound: its rule, with the badges of the overload part.
+    expect(views[1]).toMatchObject({ partLabel: 'Часть 2 из 9', badges: ['Усиленное', 'Со звуком — надень наушники'] });
+  });
+
+  it('the flicker of the next band is announced once too: a ПЗМР mix at level 17 (U-R33)', async () => {
+    const h = await begin(training(overloadSegment('pzmr', 'mix')), { repo: await trainedRepo('pzmr', 18) });
+    expect(await screensBetween(h, 5, holding)).toEqual(['instruction:pzmr', 'rest:3/9', 'rest:4/9', 'rest:5/9']);
+  });
+
+  it('a level step inside a run that adds sound shows the rule once (U-R33)', async () => {
+    // Level 15 (band 3, no sound); a perfect first part takes it to 17 (band 4, with sound).
+    const fast: Respond = (spec, idx) => {
+      const r = perfectPlayer(spec, idx);
+      return r === null ? null : { ...r, rtMs: 130 };
+    };
+    const h = await begin(training({ module: 'pzmr', budgetMs: 5 * MIN, purpose: 'reaction' }), { repo: await trainedRepo('pzmr', 16) });
+    expect(expectStep(h.c, 'instruction').view.rule).not.toContain('наушник');
+    expect(await screensBetween(h, 3, fast)).toEqual(['instruction:pzmr', 'rest:3/9']);
+    const levels = (await h.repo.listBlocks()).filter((b) => b.sessionId === h.c.sessionId).map((b) => b.lBefore);
+    // Band 3, then band 4 for the second and third parts.
+    expect(levels).toEqual([15, 17, 19]);
+  });
+
   it('the instruction of an overload part has the badge «Усиленное»', async () => {
     const repo = await trainedRepo('szmr', 10);
     const h = await begin(training(overloadSegment('szmr', 'mix')), { repo });

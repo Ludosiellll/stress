@@ -573,18 +573,67 @@ export function plainInstruction(plan: BlockPlan, layout: LayoutId): { text: str
 }
 
 /**
- * What makes the rule of a part (spec §8.4, U-R26): the module's instruction for the plan's parameters and the keys it
- * plays, without the conditions around the rule — the pace of «Поймай момент» (rdoSpeedNote) and the overload flag (an
- * overload part drops its sound sentence: its sound is a condition). The meanings of the keys are in the module's
- * text (instructionView checks each one against it). A later part of a segment gets the rule again only when this
- * changes; the screen shows plainInstruction.
+ * The rule of a part as the rule screen between parts follows it (spec §8.4, U-R26, U-R33).
+ * - `core`: what the user must do — the module's instruction with every distractor off (sound, visual noise, flicker),
+ *   without the overload flag and without the pace of «Поймай момент», and the keys it plays. The meanings of the keys
+ *   are in the module's text (instructionView checks each one against it).
+ * - `distractors`: the distractor sentences the part brings — the sentences of the module's instruction for its own
+ *   parameters that the core lacks (noise, flicker); the headphones sentence, and the sound every overload part plays
+ *   (the finisher sound, announced by a badge), are one entry, DISTRACTOR_SOUND.
+ * The screen shows plainInstruction with all its sentences.
  */
-export function ruleKey(plan: BlockPlan, layout: LayoutId): string {
+export interface PartRule {
+  core: string;
+  distractors: readonly string[];
+}
+
+/** The one distractor entry of the sound: the headphones sentence of the rule or the sound badge of an overload part. */
+export const DISTRACTOR_SOUND = 'sound';
+
+/** The sentences of an instruction. */
+const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+/).filter((t) => t !== '');
+
+/**
+ * A reaction block's parameters with every distractor off: no sound, no visual noise. The figures of «Реакция при
+ * помехах» are its task, not a distractor: there only their flicker goes.
+ */
+function withoutDistractors(module: ReactionModuleId, params: unknown): unknown {
+  const p = params as { noise?: object | null };
+  if (module === 'pomeh') return { ...p, noise: { ...p.noise, flicker: false }, audio: null };
+  return { ...p, noise: null, audio: null };
+}
+
+export function partRule(plan: BlockPlan, layout: LayoutId): PartRule {
   if (plan.kind !== 'reaction') {
     const { text, keysHint } = plainInstruction(plan, layout);
-    return `${text}\n${keysHint}`;
+    return { core: `${text}\n${keysHint}`, distractors: [] };
   }
-  return `${reactionModules[plan.module].instruction(layout, plan.params, false)}\n${plan.keys.map(keyLabel).join(', ')}`;
+  const mod = reactionModules[plan.module];
+  const core = mod.instruction(layout, withoutDistractors(plan.module, plan.params), false);
+  const coreSentences = new Set(sentencesOf(core));
+  const notes = sentencesOf(mod.instruction(layout, plan.params, false))
+    .filter((t) => !coreSentences.has(t))
+    .map((t) => (t.includes('наушник') ? DISTRACTOR_SOUND : t));
+  // An overload part plays the finisher sound on every trial (overloadStressors).
+  if (plan.overload) notes.push(DISTRACTOR_SOUND);
+  return { core: `${core}\n${plan.keys.map(keyLabel).join(', ')}`, distractors: [...new Set(notes)] };
+}
+
+/** What the rule screens of a run of an exercise have shown so far (U-R33). */
+export interface RuleShown {
+  /** The core of the last rule shown; null before the first one. */
+  core: string | null;
+  /** Every distractor entry a rule screen of the run has announced. */
+  announced: ReadonlySet<string>;
+}
+
+/**
+ * Whether a part comes after its rule screen (U-R33): the core differs from the previous part's (the last one shown:
+ * a part without a screen kept it), or the part brings a distractor not announced in this run yet. A new run starts
+ * with `{ core: null, announced: ∅ }`, so its first part always shows its rule.
+ */
+export function ruleDue(shown: RuleShown, rule: PartRule): boolean {
+  return rule.core !== shown.core || rule.distractors.some((d) => !shown.announced.has(d));
 }
 
 /** Training and free blocks: deriveSeed(plan.seed, `segment:block:attempt`). */
