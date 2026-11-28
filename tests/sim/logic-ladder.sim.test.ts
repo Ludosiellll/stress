@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { mean } from '../../src/engine/stats';
+import { playExercise, type PlayedTask, type Run } from './models/logicLearner';
+
+const SEEDS = Array.from({ length: 10 }, (_, i) => i + 1);
+/** 40 sets of 20 tasks of «Устный счёт», one a day. */
+const ITEMS = 800;
+
+let cached: Run[] | null = null;
+/** One run per seed; each run is played once per file. */
+const allRuns = (): Run[] => (cached ??= SEEDS.map((seed) => playExercise('mental', seed, { items: ITEMS })));
+
+/** Tasks from..to of a run, numbered from 1. */
+const tasksOf = (run: Run, from: number, to: number): PlayedTask[] => run.tasks.filter((t) => t.n >= from && t.n <= to);
+const successShare = (tasks: readonly PlayedTask[]): number => mean(tasks.map((t) => (t.correct ? 1 : 0)));
+/** The rating of a task: the rating of its exercise once the task's set is counted. */
+const meanRating = (tasks: readonly PlayedTask[]): number => mean(tasks.map((t) => t.rating));
+
+describe('logic ladder on mental arithmetic (logic-ladder, §4.10)', () => {
+  // Seeds 1–10: success over tasks 201–800 0.778–0.807 (mean 0.789); mean rating of tasks 201–400 1198–1303, of tasks
+  // 601–800 1449–1539; the pace first rises after task 180–280 and reaches 4–5.
+  it('success over tasks 201–800 averages 0.70–0.85 over seeds 1–10 and stays within 0.66–0.88 for each seed', () => {
+    const shares = allRuns().map((run) => successShare(tasksOf(run, 201, 800)));
+    shares.forEach((share, i) => {
+      const label = `seed ${String(SEEDS[i])}`;
+      expect(share, label).toBeGreaterThanOrEqual(0.66);
+      expect(share, label).toBeLessThanOrEqual(0.88);
+    });
+    expect(mean(shares)).toBeGreaterThanOrEqual(0.7);
+    expect(mean(shares)).toBeLessThanOrEqual(0.85);
+  });
+
+  it('in each run the mean rating of tasks 601–800 is above that of tasks 201–400 and at least 1300', () => {
+    for (const [i, run] of allRuns().entries()) {
+      const label = `seed ${String(SEEDS[i])}`;
+      const late = meanRating(tasksOf(run, 601, 800));
+      expect(late, label).toBeGreaterThan(meanRating(tasksOf(run, 201, 400)));
+      expect(late, label).toBeGreaterThanOrEqual(1300);
+    }
+  });
+});
