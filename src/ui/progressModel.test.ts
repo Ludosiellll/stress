@@ -103,9 +103,9 @@ describe('diagnosticCharts', () => {
     const charts = diagnosticCharts([row(1, full), row(2, fullW2), row(3, { ...fullW2, unreliable: ['taskswitch'] })]);
     const byId = Object.fromEntries(charts.map((c) => [c.id, c]));
     expect(charts.slice(6).map((c) => [c.title, c.yLabel])).toEqual([
-      ['Помехоустойчивость: разница, мс', 'мс'],
-      ['Струп: интерференция, мс', 'мс'],
-      ['Переключение правил: цена переключения, мс', 'мс'],
+      ['Реакция при помехах: разница, мс', 'мс'],
+      ['Цвет и слово: интерференция, мс', 'мс'],
+      ['Смена правил: цена переключения, мс', 'мс'],
       ['Память: объём', 'цифр'],
     ]);
     expect(byId.pomeh?.series[0]?.points.map((p) => p.y)).toEqual([null, 35, 35]);
@@ -879,7 +879,7 @@ describe('noise band and trend (F7, Р19)', () => {
     const chart = indexChart(rows);
     expect(chart.marker).toEqual({ x: '№4', label: '0.3.0: новый формат' });
     expect(chart.footnote).toBe(
-      'Диагностика №4 — первая в формате 0.3.0: Горбов на одной таблице, новые числовые ряды. Π и «Логика» с неё считаются от новой базы, поэтому индекс в этой точке может снизиться из-за смены формата.',
+      'Диагностика №4 — первая в формате 0.3.0: красно-чёрная таблица одна на все три задания, новые числовые ряды. Π и «Логика» с неё считаются от новой базы, поэтому индекс в этой точке может снизиться из-за смены формата.',
     );
     // Only a note: the points and the trend are the same.
     expect(chart.trends[0]?.band.map((b) => b.x)).toEqual(['№1', '№3', '№4', '№5']);

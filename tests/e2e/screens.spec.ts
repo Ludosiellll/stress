@@ -528,9 +528,9 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   await expect(page.locator('.chart-point').first()).toBeVisible();
   await shot(page, 'progress-full', true);
   // The W2 diagnostic charts: Помехоустойчивость, Струп, Переключение правил, Память.
-  const pomehChart = page.locator('.chart-card').filter({ hasText: 'Помехоустойчивость: разница, мс' });
+  const pomehChart = page.locator('.chart-card').filter({ hasText: 'Реакция при помехах: разница, мс' });
   await pomehChart.scrollIntoViewIfNeeded();
-  for (const title of ['Помехоустойчивость: разница, мс', 'Струп: интерференция, мс', 'Переключение правил: цена переключения, мс', 'Память: объём']) {
+  for (const title of ['Реакция при помехах: разница, мс', 'Цвет и слово: интерференция, мс', 'Смена правил: цена переключения, мс', 'Память: объём']) {
     await expect(page.locator('.chart-card').filter({ hasText: title }).locator('.chart-point'), title).not.toHaveCount(0);
   }
   await shot(page, 'progress-new-charts');

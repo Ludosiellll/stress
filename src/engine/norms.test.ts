@@ -4,8 +4,6 @@ import {
   BAND_LABELS,
   KEYBOARD_OFFSET_MS,
   NORMS,
-  NORM_HINTS,
-  cutText,
   gradeByBands,
   type NormId,
   type NormTable,
@@ -41,12 +39,8 @@ describe('gradeByBands', () => {
       toNext: { at: 277, inclusive: true },
     });
     expect(gradeByBands(220, NORMS.pzmrMean)).toEqual({ band: 5, label: 'высокий', nextLabel: null, toNext: null });
-    expect(cutText(NORMS.gorbovSimple.cuts[1], NORMS.gorbovSimple)).toBe('до 37 с');
-    expect(cutText(NORMS.pzmrMean.cuts[1], NORMS.pzmrMean)).toBe('меньше 234 мс');
-    expect(cutText(NORMS.memorySpan.cuts[1], NORMS.memorySpan)).toBe('от 8');
     const [, c1, c2, c3] = NORMS.memorySpan.cuts;
     const strict: NormTable = { ...NORMS.memorySpan, cuts: [{ at: 8, inclusive: false }, c1, c2, c3] };
-    expect(cutText(strict.cuts[0], strict)).toBe('больше 8');
     expect(gradeByBands(8, strict).band).toBe(4);
   });
 
@@ -132,17 +126,6 @@ describe('gradeByBands', () => {
       for (const cut of NORMS[id].cuts) expect(Object.isFrozen(cut)).toBe(true);
     }
     expect(Object.isFrozen(BAND_LABELS)).toBe(true);
-    expect(Object.isFrozen(NORM_HINTS)).toBe(true);
-  });
-
-  it('NORM_HINTS are the exact texts', () => {
-    expect(NORM_HINTS).toEqual({
-      gonogo: 'Ориентир: ошибки на no-go у студентов 7–21 % при 30 % no-go, в зависимости от темпа (Hasegawa 2020).',
-      stroop:
-        'Ориентир: интерференция у молодых взрослых обычно 60–90 мс; меньше 40 — выше среднего, больше 150 — ниже среднего (Rouder 2023, клавиатура).',
-      taskswitch: 'Ориентир: цена переключения при короткой подсказке обычно около 60 ± 70 мс (Stasenko 2017).',
-      schulte5: 'Ориентир: для Шульте 5×5 традиционная норма взрослых на бумаге 40–50 с, хороший результат 25–30 с.',
-    });
   });
 
   it('every table runs its cuts from the best band to the worst, without a repeat', () => {
@@ -162,11 +145,6 @@ describe('gradeByBands', () => {
     const next: string = g.nextLabel;
     const at: number = g.toNext.at;
     expect([next, at]).toEqual(['выше среднего', 37]);
-  });
-
-  it('cutText writes a fractional bound with a decimal comma', () => {
-    expect(cutText({ at: 29.5, inclusive: true }, NORMS.gorbovSimple)).toBe('до 29,5 с');
-    expect(cutText({ at: 7.5, inclusive: false }, NORMS.memorySpan)).toBe('больше 7,5');
   });
 
   it('rejects a value that is not a finite number', () => {

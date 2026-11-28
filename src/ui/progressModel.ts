@@ -475,13 +475,13 @@ export function diagnosticCharts(rows: readonly DiagnosticRow[]): ChartSpec[] {
     return { id, title, yLabel: unit, unit, lowerIsBetter, series, unreliable, domain, whole: true };
   };
   const drafts: Draft[] = [
-    reaction('pzmr', 'ПЗМР, медиана, мс', 'мс', true, 'ПЗМР', 'pzmrMedianRt'),
-    reaction('szmr', 'СЗМР, медиана, мс', 'мс', true, 'СЗМР', 'szmrMedianRt'),
-    reaction('gonogo', 'Go/No-Go, точность, %', '%', false, 'Go/No-Go', 'gonogoScore', PERCENT),
-    reaction('rdo', 'РДО, средняя ошибка по модулю, мс', 'мс', true, 'РДО', 'rdoMeanAbsErrorMs'),
+    reaction('pzmr', `${moduleTitles.pzmr}, медиана, мс`, 'мс', true, moduleTitles.pzmr, 'pzmrMedianRt'),
+    reaction('szmr', `${moduleTitles.szmr}, медиана, мс`, 'мс', true, moduleTitles.szmr, 'szmrMedianRt'),
+    reaction('gonogo', `${moduleTitles.gonogo}, точность, %`, '%', false, moduleTitles.gonogo, 'gonogoScore', PERCENT),
+    reaction('rdo', `${moduleTitles.rdo}, средняя ошибка по модулю, мс`, 'мс', true, moduleTitles.rdo, 'rdoMeanAbsErrorMs'),
     {
       id: 'gorbov',
-      title: 'Таблица Горбова: V, P, Π, с',
+      title: `${moduleTitles.gorbov}: V, P, Π, с`,
       yLabel: 'с',
       unit: 'с',
       lowerIsBetter: true,
@@ -510,9 +510,9 @@ export function diagnosticCharts(rows: readonly DiagnosticRow[]): ChartSpec[] {
       domain: NON_NEGATIVE,
       whole: true,
     },
-    reaction('pomeh', 'Помехоустойчивость: разница, мс', 'мс', true, moduleTitles.pomeh, cost('pomehQuietRt', 'pomehNoisyRt', 'pomehDeltaMs'), {}),
-    reaction('stroop', 'Струп: интерференция, мс', 'мс', true, moduleTitles.stroop, cost('stroopCongruentRt', 'stroopIncongruentRt', 'stroopInterferenceMs'), {}),
-    reaction('taskswitch', 'Переключение правил: цена переключения, мс', 'мс', true, moduleTitles.taskswitch, cost('switchRepeatRt', 'switchSwitchRt', 'switchCostMs'), {}),
+    reaction('pomeh', `${moduleTitles.pomeh}: разница, мс`, 'мс', true, moduleTitles.pomeh, cost('pomehQuietRt', 'pomehNoisyRt', 'pomehDeltaMs'), {}),
+    reaction('stroop', `${moduleTitles.stroop}: интерференция, мс`, 'мс', true, moduleTitles.stroop, cost('stroopCongruentRt', 'stroopIncongruentRt', 'stroopInterferenceMs'), {}),
+    reaction('taskswitch', `${moduleTitles.taskswitch}: цена переключения, мс`, 'мс', true, moduleTitles.taskswitch, cost('switchRepeatRt', 'switchSwitchRt', 'switchCostMs'), {}),
     {
       id: 'memory',
       title: 'Память: объём',
@@ -546,7 +546,7 @@ function formatChange(parsed: readonly { x: string; r: DiagnosticResults | null 
   return {
     marker: { x: change.x, label: '0.3.0: новый формат' },
     footnote:
-      `Диагностика ${change.x} — первая в формате 0.3.0: Горбов на одной таблице, новые числовые ряды. ` +
+      `Диагностика ${change.x} — первая в формате 0.3.0: красно-чёрная таблица одна на все три задания, новые числовые ряды. ` +
       'Π и «Логика» с неё считаются от новой базы, поэтому индекс в этой точке может снизиться из-за смены формата.',
   };
 }

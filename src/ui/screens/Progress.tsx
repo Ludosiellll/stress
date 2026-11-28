@@ -108,11 +108,11 @@ function FormOfDay({ model }: { model: ProgressModel }) {
       <h2 id="form-of-day-title">Форма дня</h2>
       <div className="chart-grid">
         <ChartCard
-          title="Разминка ПЗМР: медиана по дням, мс"
+          title={`Разминка (${moduleTitles.pzmr.toLocaleLowerCase('ru')}): медиана по дням, мс`}
           note="меньше — лучше"
           yLabel="мс"
           lowerIsBetter
-          series={[{ name: 'Разминка ПЗМР', points: model.formOfDay }]}
+          series={[{ name: 'Разминка', points: model.formOfDay }]}
           domain={{ min: 0 }}
           whole
           trends={[model.formOfDayTrend]}
@@ -204,7 +204,7 @@ function TestFormats({ model }: { model: ProgressModel }) {
             </tbody>
           </table>
           {model.testFormats.some((f) => f.unreliable.length > 0) && <p className="muted">Прогоны с пропусками кадров не входят в лучший результат.</p>}
-          {model.testFormats.some((f) => f.format === 'rdo') && <p className="muted">У РДО в колонке «Среднее» — среднее отклонение от отметки.</p>}
+          {model.testFormats.some((f) => f.format === 'rdo') && <p className="muted">У упражнения «{moduleTitles.rdo}» в колонке «Среднее» — среднее отклонение от отметки.</p>}
         </>
       )}
     </section>
@@ -274,7 +274,7 @@ function Levels({ model }: { model: ProgressModel }) {
       {model.readapt.map((c) => (
         <p key={c.module}>{noBreakUnits(readaptLine(c))}</p>
       ))}
-      <h3>РДО: смещение по скоростям за 28 дней</h3>
+      <h3>{moduleTitles.rdo}: смещение по скоростям за 28 дней</h3>
       <p>{noBreakUnits(rdoBiasLine(model.rdoBias))}</p>
       <div className="chart-grid">
         {model.levels.map((l) => (

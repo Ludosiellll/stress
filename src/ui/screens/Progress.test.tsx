@@ -53,8 +53,8 @@ describe('Progress: Горбов on one table after three (F10)', () => {
     await seedDiagnostic(repo, 2, { gorbovOneTable: true, gorbov: { V: 40, P: 80, Pi: 20 } });
     await renderProgress(repo);
     const note = 'Диагностика №1 — на трёх разных таблицах (до 0.3.0). Тренд и полоса шума — только по диагностикам на одной таблице.';
-    expect(within(chartOf('Таблица Горбова: V, P, Π, с')).getByText(note)).toBeTruthy();
-    expect(within(chartOf('ПЗМР, медиана, мс')).queryByText(/на трёх разных таблицах/)).toBeNull();
+    expect(within(chartOf('Красно-чёрная таблица: V, P, Π, с')).getByText(note)).toBeTruthy();
+    expect(within(chartOf('Простая реакция, медиана, мс')).queryByText(/на трёх разных таблицах/)).toBeNull();
     // One table for the three tasks: V, P and Π are named by the tasks.
     expect(screen.getByText('V — среднее время первых двух заданий, P — время третьего, Π — разница между третьим и суммой первых двух.')).toBeTruthy();
   });
@@ -71,11 +71,11 @@ describe('Progress: the index chart at the change of formats (T-R78)', () => {
     expect(card.querySelector('line.chart-marker')).not.toBeNull();
     expect(
       within(card).getByText(
-        'Диагностика №2 — первая в формате 0.3.0: Горбов на одной таблице, новые числовые ряды. Π и «Логика» с неё считаются от новой базы, поэтому индекс в этой точке может снизиться из-за смены формата.',
+        'Диагностика №2 — первая в формате 0.3.0: красно-чёрная таблица одна на все три задания, новые числовые ряды. Π и «Логика» с неё считаются от новой базы, поэтому индекс в этой точке может снизиться из-за смены формата.',
       ),
     ).toBeTruthy();
     // The other charts have no marker.
-    expect(chartOf('ПЗМР, медиана, мс').querySelector('line.chart-marker')).toBeNull();
+    expect(chartOf('Простая реакция, медиана, мс').querySelector('line.chart-marker')).toBeNull();
   });
 });
 
@@ -87,7 +87,7 @@ describe('Progress: number series of the forms v2 after the old ones (F12)', () 
     await renderProgress(repo);
     const note = 'Диагностика №1 — с прежними задачами (до 0.3.0). Тренд и полоса шума — только по диагностикам с новыми задачами.';
     expect(within(chartOf('Числовые ряды, верно из 20')).getByText(note)).toBeTruthy();
-    expect(within(chartOf('ПЗМР, медиана, мс')).queryByText(/с прежними задачами/)).toBeNull();
+    expect(within(chartOf('Простая реакция, медиана, мс')).queryByText(/с прежними задачами/)).toBeNull();
   });
 });
 
@@ -109,19 +109,19 @@ describe('Progress with two diagnostics', () => {
   it('draws one chart per metric with two points each and the direction under the title', async () => {
     await seeded();
     for (const [title, direction, points] of [
-      ['ПЗМР, медиана, мс', 'меньше — лучше', 2],
-      ['СЗМР, медиана, мс', 'меньше — лучше', 2],
-      ['Go/No-Go, точность, %', 'больше — лучше', 2],
-      ['РДО, средняя ошибка по модулю, мс', 'меньше — лучше', 2],
+      ['Простая реакция, медиана, мс', 'меньше — лучше', 2],
+      ['Реакция с выбором, медиана, мс', 'меньше — лучше', 2],
+      ['Нажать или удержаться, точность, %', 'больше — лучше', 2],
+      ['Поймай момент, средняя ошибка по модулю, мс', 'меньше — лучше', 2],
       ['Числовые ряды, верно из 20', 'больше — лучше', 2],
-      ['Таблица Горбова: V, P, Π, с', 'меньше — лучше', 6],
+      ['Красно-чёрная таблица: V, P, Π, с', 'меньше — лучше', 6],
     ] as const) {
       const card = chartOf(title);
       expect(within(card).getByText(direction)).toBeTruthy();
       expect(card.querySelectorAll('circle')).toHaveLength(points);
       expect(card.querySelector('svg')?.getAttribute('role')).toBe('img');
     }
-    expect(chartOf('ПЗМР, медиана, мс').querySelector('svg')?.getAttribute('aria-label')).toMatch(/№1: 320.*№2: 300/);
+    expect(chartOf('Простая реакция, медиана, мс').querySelector('svg')?.getAttribute('aria-label')).toMatch(/№1: 320.*№2: 300/);
   });
 
   it('draws the L_NORM line with its label on every module with a level', async () => {
@@ -227,7 +227,7 @@ describe('Progress after the load bands (F3, spec §3.1.6)', () => {
     for (const [i, e] of [2, 4, 3, 3.4].entries()) await rdo(`b${String(i)}`, 10 - i, 3000, e);
     await rdo('c', 2, 4000, 11);
     await renderProgress(repo);
-    const heading = screen.getByRole('heading', { name: 'РДО: смещение по скоростям за 28 дней' });
+    const heading = screen.getByRole('heading', { name: 'Поймай момент: смещение по скоростям за 28 дней' });
     expect(heading.closest('section')?.getAttribute('aria-labelledby')).toBe('levels-title');
     // Units stay with their numbers (T-R26).
     const NB = '\u00a0';
@@ -237,7 +237,7 @@ describe('Progress after the load bands (F3, spec §3.1.6)', () => {
   it('«РДО: смещение по скоростям» without РДО blocks: a dash at every speed', async () => {
     await renderProgress();
     const NB = '\u00a0';
-    const heading = screen.getByRole('heading', { name: 'РДО: смещение по скоростям за 28 дней' });
+    const heading = screen.getByRole('heading', { name: 'Поймай момент: смещение по скоростям за 28 дней' });
     expect(heading.nextElementSibling?.textContent).toBe(`1,5${NB}с: — · 2${NB}с: — · 3${NB}с: — · 4${NB}с: —`);
   });
 
@@ -286,10 +286,10 @@ describe('Progress with an unreliable measurement', () => {
     await seedDiagnostic(repo, 1, {});
     await seedDiagnostic(repo, 2, { pzmrMedianRt: 300, unreliable: ['pzmr'] });
     await renderProgress(repo);
-    const card = chartOf('ПЗМР, медиана, мс');
+    const card = chartOf('Простая реакция, медиана, мс');
     expect([...card.querySelectorAll('circle > title')].map((t) => t.textContent)).toEqual(['№1: 320', '№2: 300 (замер ненадёжен)']);
     expect(within(card).getByText('Замер ненадёжен (пропуски кадров): №2')).toBeTruthy();
-    expect(within(chartOf('СЗМР, медиана, мс')).queryByText(/Замер ненадёжен/)).toBeNull();
+    expect(within(chartOf('Реакция с выбором, медиана, мс')).queryByText(/Замер ненадёжен/)).toBeNull();
     expect(screen.getByText('В последней диагностике замер ненадёжен: Простая реакция. Индекс учитывает эти значения.')).toBeTruthy();
   });
 });
@@ -300,7 +300,7 @@ describe('Progress edge cases', () => {
     await seedDiagnostic(repo, 1, { pzmrMedianRt: null });
     await seedDiagnostic(repo, 2, { pzmrMedianRt: 300 });
     await renderProgress(repo);
-    const card = chartOf('ПЗМР, медиана, мс');
+    const card = chartOf('Простая реакция, медиана, мс');
     expect(card.querySelectorAll('circle')).toHaveLength(1);
     expect(card.querySelector('circle > title')?.textContent).toBe('№2: 300');
     // The x slot of №1 stays; nothing is drawn at zero.
@@ -393,8 +393,8 @@ describe('Progress edge cases', () => {
     const headings = screen.getAllByRole('heading').map((h) => h.textContent);
     const at = headings.indexOf('Форма дня');
     expect(at).toBe(headings.indexOf('Оценка по модулям') + 1);
-    expect(headings[at + 1]).toBe('Разминка ПЗМР: медиана по дням, мс');
-    const card = chartOf('Разминка ПЗМР: медиана по дням, мс');
+    expect(headings[at + 1]).toBe('Разминка (простая реакция): медиана по дням, мс');
+    const card = chartOf('Разминка (простая реакция): медиана по дням, мс');
     expect(within(card).getByText('меньше — лучше')).toBeTruthy();
     expect(card.querySelectorAll('circle')).toHaveLength(2);
     expect(card.querySelector('p.muted.chart-note')).toBeNull();
@@ -413,7 +413,7 @@ describe('Progress edge cases', () => {
       );
     }
     await renderProgress(repo);
-    const card = chartOf('Разминка ПЗМР: медиана по дням, мс');
+    const card = chartOf('Разминка (простая реакция): медиана по дням, мс');
     const marked = new Date(Date.now() - 3 * 86_400_000);
     const label = `${String(marked.getDate()).padStart(2, '0')}.${String(marked.getMonth() + 1).padStart(2, '0')}`;
     expect(card.querySelector('p.muted.chart-note')?.textContent).toBe(
@@ -457,7 +457,7 @@ describe('Progress edge cases', () => {
       ['Реакция с выбором', '401\u00a0мс', '55\u00a0мс', '2', '0', '1'],
       ['Поймай момент', '18\u00a0мс', '22\u00a0мс', '4', '0', '1'],
     ]);
-    expect(table.nextElementSibling?.textContent).toBe('У РДО в колонке «Среднее» — среднее отклонение от отметки.');
+    expect(table.nextElementSibling?.textContent).toBe('У упражнения «Поймай момент» в колонке «Среднее» — среднее отклонение от отметки.');
   });
 
   it('the РДО note under «Лучшие результаты» shows only when there is an РДО row (T-R54)', async () => {
@@ -471,7 +471,7 @@ describe('Progress edge cases', () => {
     expect(within(table).getAllByRole('row')).toHaveLength(2);
     // Nor the note on dropped frames without such a run.
     expect(table.nextElementSibling).toBeNull();
-    expect(screen.queryByText('У РДО в колонке «Среднее» — среднее отклонение от отметки.')).toBeNull();
+    expect(screen.queryByText('У упражнения «Поймай момент» в колонке «Среднее» — среднее отклонение от отметки.')).toBeNull();
   });
 
   it('a run with dropped frames is named under its charts, left out of the best and noted under the table (T-R78)', async () => {
@@ -592,11 +592,11 @@ describe('Progress: noise band and trend (F7)', () => {
     const repo = new MemoryRepository();
     await weekly(repo, [300, 298, 295, 292, 290, 288]);
     await renderProgress(repo);
-    const card = chartOf('ПЗМР, медиана, мс');
+    const card = chartOf('Простая реакция, медиана, мс');
     // A number keeps its unit on its line (T-R26).
     expect(card.querySelector('p.chart-trend')?.textContent).toBe('Тренд: −12\u00a0мс за 5 недель — лучше (шум ±3\u00a0мс)');
     expect(card.querySelectorAll('polygon.chart-band')).toHaveLength(1);
-    const gorbov = chartOf('Таблица Горбова: V, P, Π, с');
+    const gorbov = chartOf('Красно-чёрная таблица: V, P, Π, с');
     expect([...gorbov.querySelectorAll('p.chart-trend')].map((p) => p.textContent)).toEqual([
       'V: тренд 0\u00a0с за 5 недель — в пределах шума (шум ±0,0\u00a0с)',
       'P: тренд 0\u00a0с за 5 недель — в пределах шума (шум ±0,0\u00a0с)',
@@ -624,16 +624,16 @@ describe('Progress: noise band and trend (F7)', () => {
     const repo = new MemoryRepository();
     await weekly(repo, [300, 298]);
     await renderProgress(repo);
-    expect([...chartOf('ПЗМР, медиана, мс').querySelectorAll('p.chart-trend')].map((p) => p.textContent)).toEqual([
+    expect([...chartOf('Простая реакция, медиана, мс').querySelectorAll('p.chart-trend')].map((p) => p.textContent)).toEqual([
       'Полоса шума и тренд появятся после 3 точек.',
     ]);
     // Three short series, one line, which counts diagnostics on one table (T-R62).
-    expect([...chartOf('Таблица Горбова: V, P, Π, с').querySelectorAll('p.chart-trend')].map((p) => p.textContent)).toEqual([
+    expect([...chartOf('Красно-чёрная таблица: V, P, Π, с').querySelectorAll('p.chart-trend')].map((p) => p.textContent)).toEqual([
       'Полоса шума и тренд появятся после 3 диагностик на одной таблице.',
     ]);
-    expect(chartOf('ПЗМР, медиана, мс').querySelector('polygon')).toBeNull();
+    expect(chartOf('Простая реакция, медиана, мс').querySelector('polygon')).toBeNull();
     // No warm-ups: «Нет данных», no trend line.
-    expect(chartOf('Разминка ПЗМР: медиана по дням, мс').querySelector('p.chart-trend')).toBeNull();
+    expect(chartOf('Разминка (простая реакция): медиана по дням, мс').querySelector('p.chart-trend')).toBeNull();
   });
 
   it('the run charts and the form of the day have their trend lines', async () => {
@@ -646,7 +646,7 @@ describe('Progress: noise band and trend (F7)', () => {
       await repo.addBlock(block(`w${String(d)}`, `s${String(d)}`, day(d), { flags: ['warmup'], summaryJson: JSON.stringify({ cleanHitRts: [mean] }) }), [], []);
     }
     await renderProgress(repo);
-    for (const title of ['Реакция с выбором: среднее, мс', 'Разминка ПЗМР: медиана по дням, мс']) {
+    for (const title of ['Реакция с выбором: среднее, мс', 'Разминка (простая реакция): медиана по дням, мс']) {
       const card = chartOf(title);
       expect(card.querySelector('p.chart-trend')?.textContent).toMatch(/^Тренд: −\d+\u00a0мс за 3 недели — /);
       expect(card.querySelectorAll('polygon.chart-band')).toHaveLength(1);

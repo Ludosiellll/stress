@@ -114,20 +114,3 @@ export function gradeByBands(value: number, table: NormTable): Grade {
   if (band === 5) return { band, label, nextLabel: null, toNext: null };
   return { band, label, nextLabel: BAND_LABELS[band], toNext: table.cuts[(4 - band) as 0 | 1 | 2 | 3] };
 }
-
-/** «до 37 с», «меньше 234 мс», «от 8», «больше 8». */
-export function cutText(c: NormCut, table: NormTable): string {
-  const word = table.better === 'lower' ? (c.inclusive ? 'до' : 'меньше') : c.inclusive ? 'от' : 'больше';
-  const unit = table.unit === '' ? '' : ` ${table.unit}`;
-  return `${word} ${String(c.at).replace('.', ',')}${unit}`;
-}
-
-/** One-line hints where there are no bands (Справочник «Нормы», подсказки). */
-export const NORM_HINTS: Readonly<{ gonogo: string; stroop: string; taskswitch: string; schulte5: string }> =
-  Object.freeze({
-    gonogo: 'Ориентир: ошибки на no-go у студентов 7–21 % при 30 % no-go, в зависимости от темпа (Hasegawa 2020).',
-    stroop:
-      'Ориентир: интерференция у молодых взрослых обычно 60–90 мс; меньше 40 — выше среднего, больше 150 — ниже среднего (Rouder 2023, клавиатура).',
-    taskswitch: 'Ориентир: цена переключения при короткой подсказке обычно около 60 ± 70 мс (Stasenko 2017).',
-    schulte5: 'Ориентир: для Шульте 5×5 традиционная норма взрослых на бумаге 40–50 с, хороший результат 25–30 с.',
-  });

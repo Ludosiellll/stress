@@ -36,7 +36,7 @@ const UNRELIABLE = 'замер ненадёжен';
 /** The change of a row whose two values were measured differently (Р25): Горбов's tables, the number-series forms. */
 const INCOMPARABLE = 'несравнимо: формат изменён в 0.3.0';
 /** Under the table of the first diagnostic on one table after one on three (F10). */
-const FIRST_ONE_TABLE = 'Горбов: первая диагностика на одной таблице — сравнение с прошлыми условное.';
+const FIRST_ONE_TABLE = `${moduleTitles.gorbov}: первая диагностика на одной таблице — сравнение с прошлыми условное.`;
 
 /** The module whose restarts a row reports (F11): Горбов's three rows share one. */
 const ROW_MODULE: Readonly<Record<DiagnosticRowId, ModuleId>> = {
@@ -71,9 +71,9 @@ const LABELS: Readonly<Record<DiagnosticRowId, string>> = {
   szmr: `${moduleTitles.szmr} — медиана времени реакции`,
   gonogo: `${moduleTitles.gonogo} — верные ответы`,
   rdo: `${moduleTitles.rdo} — средняя ошибка по модулю`,
-  gorbovV: 'Горбов — V, среднее время заданий 1 и 2',
-  gorbovP: 'Горбов — P, время задания 3',
-  gorbovPi: 'Горбов — Π, переключение внимания',
+  gorbovV: `${moduleTitles.gorbov} — V, среднее время заданий 1 и 2`,
+  gorbovP: `${moduleTitles.gorbov} — P, время задания 3`,
+  gorbovPi: `${moduleTitles.gorbov} — Π, переключение внимания`,
   numseries: `${moduleTitles.numseries} — решено верно`,
   pomeh: `${moduleTitles.pomeh} — разница с помехами и без`,
   stroop: `${moduleTitles.stroop} — интерференция`,

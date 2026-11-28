@@ -1,6 +1,7 @@
 import type { DiagnosticFormat, DiagnosticMetrics } from '../engine/diagnostic';
 import { NORMS, gradeByBands, type NormId } from '../engine/norms';
 import type { LayoutId } from '../engine/types';
+import { moduleTitles } from '../modules/registry';
 import { decimal, round1, shownCost, signedMs, whole } from './steps';
 
 /** One row of the diagnostic results on «Сессия завершена». */
@@ -189,18 +190,18 @@ export function diagnosticDetailLines(d: DiagnosticMetrics): string[] {
   const early = count(d.rdoEarly);
   const late = count(d.rdoLate);
   if (pzmrSdRt !== null && pzmrIqrRt !== null && pzmrFalseStarts !== null) {
-    lines.push(`ПЗМР: разброс (SD) ${String(whole(pzmrSdRt))} мс, IQR ${String(whole(pzmrIqrRt))} мс, фальстарты ${String(pzmrFalseStarts)}`);
+    lines.push(`${moduleTitles.pzmr}: разброс (SD) ${String(whole(pzmrSdRt))} мс, IQR ${String(whole(pzmrIqrRt))} мс, фальстарты ${String(pzmrFalseStarts)}`);
   }
   if (szmrSdRt !== null && szmrIqrRt !== null && szmrFalseStarts !== null && szmrWrong !== null) {
     lines.push(
-      `СЗМР: разброс (SD) ${String(whole(szmrSdRt))} мс, IQR ${String(whole(szmrIqrRt))} мс, фальстарты ${String(szmrFalseStarts)}, неверная клавиша ${String(szmrWrong)}`,
+      `${moduleTitles.szmr}: разброс (SD) ${String(whole(szmrSdRt))} мс, IQR ${String(whole(szmrIqrRt))} мс, фальстарты ${String(szmrFalseStarts)}, неверная клавиша ${String(szmrWrong)}`,
     );
   }
   if (commissions !== null && omissions !== null) {
-    lines.push(`Go/No-Go: нажатия на no-go ${String(commissions)}, пропуски ${String(omissions)}`);
+    lines.push(`${moduleTitles.gonogo}: нажатия на no-go ${String(commissions)}, пропуски ${String(omissions)}`);
   }
   if (early !== null && late !== null && rdoSignedBiasMs !== null) {
-    lines.push(`РДО: рано ${String(early)}, поздно ${String(late)}, смещение ${biasText(rdoSignedBiasMs)}`);
+    lines.push(`${moduleTitles.rdo}: рано ${String(early)}, поздно ${String(late)}, смещение ${biasText(rdoSignedBiasMs)}`);
   }
   return lines;
 }

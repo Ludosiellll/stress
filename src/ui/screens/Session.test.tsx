@@ -561,6 +561,49 @@ describe('Session steps', () => {
     }
   });
 
+  it('React owns the class: nothing adds, removes or toggles .app-chrome by hand (text, block, re-render, crash; U-R30)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const spies = (['add', 'remove', 'toggle'] as const).map((name) => vi.spyOn(DOMTokenList.prototype, name));
+    const touched = (): unknown[][] => spies.flatMap((spy) => spy.mock.calls.filter((args) => (args as unknown[]).includes('app-chrome')));
+    const chrome = (): boolean | undefined => document.querySelector('section.session')?.classList.contains('app-chrome');
+    try {
+      // A text screen.
+      await renderSession(fakeDriver(INSTRUCTION));
+      expect(chrome()).toBe(true);
+      cleanup();
+      // A block, rendered again with new props, then the crash fallback over it.
+      let broken = false;
+      const c = fakeDriver(REACTION);
+      Object.defineProperty(c, 'step', {
+        get: (): Step => {
+          if (broken) throw new Error('нет такого шага');
+          return REACTION;
+        },
+      });
+      c.discardBlock.mockImplementation(() => {
+        broken = true;
+        return Promise.resolve(RESTARTED);
+      });
+      const r = await renderSession(c);
+      expect(chrome()).toBe(false);
+      act(() => {
+        r.rerender();
+      });
+      await act(async () => {
+        await nextTask();
+      });
+      expect(chrome()).toBe(false);
+      frames.run(1000);
+      await press('Escape');
+      expect(await screen.findByText('Что-то пошло не так. Данные пройденных блоков сохранены.')).toBeTruthy();
+      expect(shownScreen()).toBe('crash');
+      expect(chrome()).toBe(true);
+      expect(touched()).toEqual([]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
   it('walks instruction → result → fatigue → the end of the card and back home', async () => {
     const c = fakeDriver(INSTRUCTION);
     c.ackInstruction.mockImplementation(() => {
@@ -828,9 +871,9 @@ describe('Session steps', () => {
       ['Реакция с выбором — медиана времени реакции', '402 мс', '—', '—'],
       ['Нажать или удержаться — верные ответы', '93 %', '—', '—'],
       ['Поймай момент — средняя ошибка по модулю', '19 мс', '—', '—'],
-      ['Горбов — V, среднее время заданий 1 и 2', '41,3 с', 'средний', '—'],
-      ['Горбов — P, время задания 3', '70,5 с', 'высокий', '—'],
-      ['Горбов — Π, переключение внимания', '−12,0 с', '—', '—'],
+      ['Красно-чёрная таблица — V, среднее время заданий 1 и 2', '41,3 с', 'средний', '—'],
+      ['Красно-чёрная таблица — P, время задания 3', '70,5 с', 'высокий', '—'],
+      ['Красно-чёрная таблица — Π, переключение внимания', '−12,0 с', '—', '—'],
       ['Числовые ряды — решено верно', '14 из 20', '—', '—'],
       ['Реакция при помехах — разница с помехами и без', 'нет данных', '—', '—'],
       ['Цвет и слово — интерференция', 'нет данных', '—', '—'],
