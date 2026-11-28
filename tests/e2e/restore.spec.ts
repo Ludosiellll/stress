@@ -11,12 +11,12 @@ import { E2E_URL, expect, freshPage, goTo, primary, screenIs, startExercise, tes
 // Free trainings at scale 0.02 still take tens of seconds each.
 test.describe.configure({ timeout: 240_000 });
 
-/** Plays one free training of `module` to its end screen and goes back to Home. */
+/** Plays one free training of `module` to its end screen and goes back to «Упражнения», where it was started. */
 async function freeTraining(page: Page, module: ModuleId): Promise<void> {
   await startExercise(page, module);
   await playSession(page);
   await primary(page);
-  await screenIs(page, 'home');
+  await screenIs(page, 'exercises');
 }
 
 /** The rows of «История сессий» as [date, type, blocks], or [] when there are none. */

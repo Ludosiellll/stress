@@ -34,7 +34,7 @@ const planItems = (): HTMLElement[] => within(screen.getByRole('list', { name: '
 const planLines = (): string[] => planItems().map((li) => li.textContent.replace(/\u00a0/g, ' '));
 
 async function renderHome(repo = new MemoryRepository()) {
-  const handlers = { onStart: vi.fn(), onFree: vi.fn(), onProgress: vi.fn(), onSettings: vi.fn() };
+  const handlers = { onStart: vi.fn() };
   renderWithApp(<Home {...handlers} />, createFakePlatform({ repo }), repo);
   // Not findByRole + an empty act: findByRole can resolve as soon as the DOM is committed, while React's
   // scheduler has yet to run Home's passive keydown effect, and an empty act does not flush that scheduler.
@@ -207,12 +207,9 @@ describe('Home actions', () => {
   });
 
   it('Enter on another focused button does not start the training', async () => {
-    const { onStart, onSettings } = await renderHome();
-    const settings = screen.getByRole('button', { name: 'Настройки' });
-    fireEvent.keyDown(settings, { key: 'Enter' });
+    const { onStart } = await renderHome();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Контрольная диагностика' }), { key: 'Enter' });
     expect(onStart).not.toHaveBeenCalled();
-    fireEvent.click(settings);
-    expect(onSettings).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a held Enter', async () => {
@@ -221,12 +218,12 @@ describe('Home actions', () => {
     expect(onStart).not.toHaveBeenCalled();
   });
 
-  it('opens free training and progress', async () => {
-    const { onFree, onProgress } = await renderHome();
-    fireEvent.click(screen.getByRole('button', { name: 'Свободная тренировка' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Прогресс' }));
-    expect(onFree).toHaveBeenCalledTimes(1);
-    expect(onProgress).toHaveBeenCalledTimes(1);
+  it('has no buttons of the other sections: they are in the top bar (spec §8.1, §7.13)', async () => {
+    await renderHome();
+    for (const name of ['Свободная тренировка', 'Прогресс', 'Настройки']) expect(screen.queryByRole('button', { name }), name).toBeNull();
+    expect(document.querySelector('[data-nav]')).toBeNull();
+    // Nothing takes the focus: Tab starts at the top bar, Enter on the page still starts the training.
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('starts diagnostic number 1 from the banner button', async () => {
@@ -396,35 +393,29 @@ describe('Home day change', () => {
 });
 
 describe('Home hooks (spec §8.14)', () => {
-  it('the root is home; the start is the main action, the diagnostic the second; the sections are navigation', async () => {
+  it('the root is home; the start is the main action, the diagnostic the second', async () => {
     const repo = new MemoryRepository();
-    renderWithApp(<Home onStart={vi.fn()} onFree={vi.fn()} onProgress={vi.fn()} onSettings={vi.fn()} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Home onStart={vi.fn()} />, createFakePlatform({ repo }), repo);
     expect(shownScreen()).toBe('loading');
     await settleUntil(() => screen.queryByRole('button', { name: 'Начать тренировку' }) !== null, 'Home');
     expect(shownScreen()).toBe('home');
     expect(attrOf('Начать тренировку', 'data-action')).toBe('primary');
     expect(attrOf('Контрольная диагностика', 'data-action')).toBe('secondary');
-    expect(attrOf('Свободная тренировка', 'data-nav')).toBe('exercises');
-    expect(attrOf('Прогресс', 'data-nav')).toBe('results');
-    expect(attrOf('Настройки', 'data-nav')).toBe('settings');
   });
 });
 
 describe('Home load failure', () => {
-  it('logs the error and keeps «Повторить» and «Настройки» available', async () => {
+  it('logs the error and keeps «Повторить»; the sections stay in the top bar', async () => {
     const repo = new MemoryRepository();
     const getSettings = vi.spyOn(repo, 'getSettings').mockRejectedValueOnce(new Error('плохая дата'));
-    const handlers = { onStart: vi.fn(), onFree: vi.fn(), onProgress: vi.fn(), onSettings: vi.fn() };
-    renderWithApp(<Home {...handlers} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Home onStart={vi.fn()} />, createFakePlatform({ repo }), repo);
     await screen.findByText(/Не удалось загрузить данные: плохая дата/);
     expect(shownScreen()).toBe('load-error');
     expect(attrOf('Повторить', 'data-action')).toBe('primary');
-    expect(attrOf('Настройки', 'data-nav')).toBe('settings');
+    expect(screen.queryByRole('button', { name: 'Настройки' })).toBeNull();
     await vi.waitFor(async () => {
       expect((await repo.listLog(5)).some((r) => r.level === 'error' && r.message.includes('плохая дата'))).toBe(true);
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Настройки' }));
-    expect(handlers.onSettings).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     await screen.findByRole('button', { name: 'Начать тренировку' });
     expect(getSettings).toHaveBeenCalledTimes(2);
@@ -433,8 +424,8 @@ describe('Home load failure', () => {
   it('reaches the error state from a damaged session date', async () => {
     const repo = new MemoryRepository();
     await repo.createSession(session('bad', '2026-10-01T08:00:00.000Z', { endedAt: 'вчера' }));
-    renderWithApp(<Home onStart={vi.fn()} onFree={vi.fn()} onProgress={vi.fn()} onSettings={vi.fn()} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Home onStart={vi.fn()} />, createFakePlatform({ repo }), repo);
     await screen.findByRole('alert');
-    expect(screen.getByRole('button', { name: 'Настройки' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy();
   });
 });

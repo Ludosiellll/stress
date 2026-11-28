@@ -9,11 +9,12 @@ import { useApp } from '../AppContext';
 import { buildReport, logEvent, safeAppVersion } from '../errorLog';
 import { decimal, localDate, localStamp } from '../format';
 import { collectFrameTimestamps } from '../frameSampler';
-import { dataNav, dataScreen } from '../screenIds';
+import { dataScreen } from '../screenIds';
 import RestoreSection from '../views/RestoreSection';
 
 export interface SettingsProps {
-  onBack: () => void;
+  /** true while a restore writes: the screen must stay open, so the app locks its top bar; false when it ends. */
+  onNavLock?: (locked: boolean) => void;
   /** Frame timestamps for the timing check; tests replace the 3-second sampler. Must reject when `signal` aborts. */
   measureFrames?: (signal: AbortSignal) => Promise<number[]>;
 }
@@ -115,7 +116,7 @@ function SelfCheckResult({ check, fresh }: { check: SelfCheck; fresh: boolean })
 type Busy = 'check' | 'export' | 'report' | 'restore' | null;
 type SoundCheck = 'idle' | 'playing' | 'unavailable' | 'silent' | 'muted';
 
-export default function Settings({ onBack, measureFrames = (signal) => collectFrameTimestamps(CHECK_MS, signal) }: SettingsProps) {
+export default function Settings({ onNavLock, measureFrames = (signal) => collectFrameTimestamps(CHECK_MS, signal) }: SettingsProps) {
   const { platform, repo, audio } = useApp();
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -174,16 +175,14 @@ export default function Settings({ onBack, measureFrames = (signal) => collectFr
     };
   }, [repo, platform, audio]);
 
+  // The screen stays open while a restore writes: the top bar is locked until it ends.
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent): void => {
-      // The measurement must not be disturbed (Escape would also hide the result), nor a restore.
-      if (e.key === 'Escape' && busy !== 'check' && busy !== 'restore') onBack();
-    };
-    window.addEventListener('keydown', onKeyDown);
+    if (!restoring) return;
+    onNavLock?.(true);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      onNavLock?.(false);
     };
-  }, [onBack, busy]);
+  }, [restoring, onNavLock]);
 
   /** Saves one setting; on failure puts the previous value back, shows the failure and logs it. */
   const save = async (what: string, patch: Partial<SettingsRow>, rollback: () => void): Promise<void> => {
@@ -353,11 +352,6 @@ export default function Settings({ onBack, measureFrames = (signal) => collectFr
       <div className="settings" {...dataScreen('load-error')}>
         <h2>Настройки</h2>
         <p role="alert">Не удалось загрузить настройки: {loadError}</p>
-        <div className="actions">
-          <button type="button" {...dataNav('home')} onClick={onBack}>
-            Назад
-          </button>
-        </div>
       </div>
     );
   }
@@ -459,11 +453,6 @@ export default function Settings({ onBack, measureFrames = (signal) => collectFr
       </section>
 
       <p>Версия приложения: {version ?? 'неизвестна'}</p>
-      <div className="actions">
-        <button type="button" {...dataNav('home')} disabled={restoring} onClick={onBack}>
-          Назад
-        </button>
-      </div>
     </div>
   );
 }

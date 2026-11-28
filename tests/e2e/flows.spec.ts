@@ -248,7 +248,7 @@ test('free training of rdo shows the assessment and compares with the previous s
     expect(kinds).toEqual(['rdo:timed']);
     await expect(page.getByRole('list', { name: 'Итог по модулям' })).toContainText('Реакция на движущийся объект: блоков');
     await primary(page);
-    await screenIs(page, 'home');
+    await screenIs(page, 'exercises');
   }
   // The very first РДО block: step 1 at the start level, no history yet. Only a block that enters the history
   // promises a comparison (FW4).
@@ -430,7 +430,7 @@ test('on a remote-control day the bot presses the arrows', async ({ page }) => {
   expect(titles).toEqual(['ПЗМР']);
   await pauseWithEscape(page);
   await action(page, 'exit');
-  await screenIs(page, 'home');
+  await screenIs(page, 'exercises');
 });
 
 test('focus loss mid-block shows repeat message', async ({ page }) => {

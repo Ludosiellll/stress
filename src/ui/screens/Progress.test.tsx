@@ -34,10 +34,9 @@ const shownScreen = (): string | null => document.querySelector('[data-screen]')
 const attrOf = (name: string, attr: string): string | null => screen.getByRole('button', { name }).getAttribute(attr);
 
 async function renderProgress(repo = new MemoryRepository()) {
-  const onBack = vi.fn();
-  renderWithApp(<Progress onBack={onBack} />, createFakePlatform({ repo }), repo);
+  renderWithApp(<Progress />, createFakePlatform({ repo }), repo);
   await screen.findByRole('heading', { name: 'Контрольные диагностики' });
-  return { repo, onBack };
+  return { repo };
 }
 
 const chartOf = (title: string): HTMLElement => {
@@ -538,7 +537,7 @@ describe('Progress edge cases', () => {
   it('a failing block history read shows the error and the retry, never a broken screen', async () => {
     const repo = new MemoryRepository();
     vi.spyOn(repo, 'listBlocks').mockRejectedValueOnce(new Error('база занята'));
-    renderWithApp(<Progress onBack={vi.fn()} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Progress />, createFakePlatform({ repo }), repo);
     expect((await screen.findByRole('alert')).textContent).toContain('база занята');
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(await screen.findByRole('table', { name: 'Оценка по модулям' })).toBeTruthy();
@@ -548,12 +547,11 @@ describe('Progress edge cases', () => {
   it('shows the error and retries when the data cannot be read', async () => {
     const repo = new MemoryRepository();
     const read = vi.spyOn(repo, 'listDiagnostics').mockRejectedValueOnce(new Error('диск занят'));
-    const onBack = vi.fn();
-    renderWithApp(<Progress onBack={onBack} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Progress />, createFakePlatform({ repo }), repo);
     expect((await screen.findByRole('alert')).textContent).toContain('диск занят');
     expect(shownScreen()).toBe('load-error');
     expect(attrOf('Повторить', 'data-action')).toBe('primary');
-    expect(attrOf('Назад', 'data-nav')).toBe('home');
+    expect(screen.queryByRole('button', { name: 'Назад' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(await screen.findByRole('heading', { name: 'Контрольные диагностики' })).toBeTruthy();
     expect(read).toHaveBeenCalledTimes(2);
@@ -562,22 +560,21 @@ describe('Progress edge cases', () => {
 });
 
 describe('Progress navigation', () => {
-  it('the root is results, «Загрузка…» is loading; «Назад» goes home (spec §8.14)', async () => {
+  it('the root is results, «Загрузка…» is loading; no «Назад»: the sections are in the top bar (spec §8.14, §7.13)', async () => {
     const repo = new MemoryRepository();
-    renderWithApp(<Progress onBack={vi.fn()} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Progress />, createFakePlatform({ repo }), repo);
     expect(shownScreen()).toBe('loading');
     await screen.findByRole('heading', { name: 'Контрольные диагностики' });
     expect(shownScreen()).toBe('results');
-    expect(attrOf('Назад', 'data-nav')).toBe('home');
+    expect(screen.queryByRole('button', { name: 'Назад' })).toBeNull();
+    expect(document.querySelector('[data-nav]')).toBeNull();
   });
 
-  it('«Назад» and Escape go back', async () => {
-    const { onBack } = await renderProgress();
-    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
-    expect(onBack).toHaveBeenCalledTimes(1);
+  it('Escape does nothing on a section (§8.1)', async () => {
+    await renderProgress();
     await new Promise((r) => setTimeout(r, 5));
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(onBack).toHaveBeenCalledTimes(2);
+    expect(shownScreen()).toBe('results');
   });
 });
 

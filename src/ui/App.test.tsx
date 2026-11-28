@@ -1,16 +1,34 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MemoryRepository } from '../data/memoryRepository';
-import { block, item, session } from '../data/repository.contract';
+import { exportBundle } from '../data/export';
+import { block, item, session, trial } from '../data/repository.contract';
 import { deriveRatings } from '../engine/derive';
 import { moduleTitles } from '../modules/registry';
-import { settleUntil } from '../testing/domFakes';
+import { nextTask, settleUntil } from '../testing/domFakes';
 import { createFakePlatform, type FakePlatformOptions } from '../testing/fakePlatform';
 import App from './App';
 
 /** The data-screen of the screen on display (spec §8.14). */
 const shownScreen = (): string | null => document.querySelector('[data-screen]')?.getAttribute('data-screen') ?? null;
 const attrOf = (name: string, attr: string): string | null => screen.getByRole('button', { name }).getAttribute(attr);
+/** The items of the top bar (spec §8.1). */
+const barItems = (): HTMLButtonElement[] => within(screen.getByRole('navigation', { name: 'Разделы' })).getAllByRole<HTMLButtonElement>('button');
+/** The section the bar marks as current, by its data-nav. */
+const current = (): string | null => barItems().find((b) => b.getAttribute('aria-current') === 'page')?.getAttribute('data-nav') ?? null;
+/** Clicks an item of the top bar. */
+const go = (name: string): void => {
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Разделы' })).getByRole('button', { name }));
+};
+const inSession = (): boolean => screen.queryByRole('region', { name: 'Сессия' }) !== null;
+
+/** Escape on the pre-session check leaves the session (its key listener is attached a task after it mounts). */
+async function leaveSession(): Promise<void> {
+  await settleUntil(() => {
+    if (inSession()) fireEvent.keyDown(document.body, { key: 'Escape' });
+    return !inSession() && shownScreen() !== 'loading' && shownScreen() !== null;
+  }, 'out of the session');
+}
 
 async function renderApp(options: FakePlatformOptions = {}) {
   const platform = createFakePlatform(options);
@@ -21,50 +39,122 @@ async function renderApp(options: FakePlatformOptions = {}) {
 }
 
 describe('App', () => {
-  it('renders the title and the home screen', async () => {
+  it('has no app heading: the name is in the window title only; the top bar is on Home (spec §8.1, §7.13)', async () => {
     await renderApp();
-    expect(screen.getByRole('heading', { level: 1, name: 'Тренажёр отбора' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(screen.queryByText('Тренажёр отбора')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Сегодня' })).toBeTruthy();
+    expect(current()).toBe('home');
   });
 
-  // Регрессия: без cleanup между тестами DOM накапливается и getByRole находит два заголовка.
+  // Регрессия: без cleanup между тестами DOM накапливается и getByRole находит две панели.
   it('starts each test with a clean DOM', async () => {
     await renderApp();
-    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getAllByRole('navigation', { name: 'Разделы' })).toHaveLength(1);
   });
 
-  it('goes to settings and back', async () => {
+  it('the bar comes before the section: Tab reaches its four items first', async () => {
     await renderApp();
-    fireEvent.click(screen.getByRole('button', { name: 'Настройки' }));
-    expect(await screen.findByRole('heading', { name: 'Настройки' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
-    expect(await screen.findByRole('button', { name: 'Начать тренировку' })).toBeTruthy();
+    const bar = screen.getByRole('navigation', { name: 'Разделы' });
+    const main = document.querySelector('main');
+    expect(main).not.toBeNull();
+    expect(bar.compareDocumentPosition(main as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Nothing in the section takes the focus away from the start of the page.
+    expect(document.activeElement).toBe(document.body);
   });
 
-  it('Enter on Home opens the session screen, which starts with the pre-session check', async () => {
+  it('the bar goes to each of the four sections and marks it; the section is the one of §8.1', async () => {
+    await renderApp();
+    go('Результаты');
+    expect(screen.getByRole('region', { name: 'Прогресс' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Контрольные диагностики' })).toBeTruthy();
+    expect(current()).toBe('results');
+    go('Упражнения');
+    expect(await screen.findByRole('region', { name: 'Свободная тренировка' })).toBeTruthy();
+    expect(current()).toBe('exercises');
+    go('Настройки');
+    expect(await screen.findByRole('heading', { name: 'Настройки' })).toBeTruthy();
+    expect(current()).toBe('settings');
+    go('Сегодня');
+    expect(await screen.findByRole('button', { name: 'Начать тренировку' })).toBeTruthy();
+    expect(current()).toBe('home');
+  });
+
+  it('Escape on a section does nothing', async () => {
+    await renderApp();
+    for (const [item, shown] of [['Результаты', 'results'], ['Упражнения', 'exercises'], ['Настройки', 'settings'], ['Сегодня', 'home']] as const) {
+      go(item);
+      await settleUntil(() => shownScreen() === shown, shown);
+      await nextTask();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await nextTask();
+      expect(shownScreen()).toBe(shown);
+      expect(current()).toBe(shown);
+    }
+  });
+
+  it('Enter on Home opens the session screen, which starts with the pre-session check; no bar in a session', async () => {
     await renderApp();
     fireEvent.keyDown(document.body, { key: 'Enter' });
     const session = await screen.findByRole('region', { name: 'Сессия' });
     expect(within(session).getByText('Проверка экрана и питания…')).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Разделы' })).toBeNull();
   });
 
-  it('opens the progress screen and free training and returns home', async () => {
+  it('a session started on Home returns to Home', async () => {
     await renderApp();
-    fireEvent.click(screen.getByRole('button', { name: 'Прогресс' }));
-    expect(screen.getByRole('region', { name: 'Прогресс' })).toBeTruthy();
-    expect(await screen.findByRole('heading', { name: 'Контрольные диагностики' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Свободная тренировка' }));
-    expect(await screen.findByRole('region', { name: 'Свободная тренировка' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
-    expect(await screen.findByRole('button', { name: 'Начать тренировку' })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    await screen.findByRole('region', { name: 'Сессия' });
+    await leaveSession();
+    expect(shownScreen()).toBe('home');
+    expect(current()).toBe('home');
   });
 
-  it('a module chosen in free training opens the session screen', async () => {
+  it('a module chosen in «Упражнения» opens the session screen without the bar; leaving it returns to «Упражнения»', async () => {
     await renderApp();
-    fireEvent.click(screen.getByRole('button', { name: 'Свободная тренировка' }));
+    go('Упражнения');
     fireEvent.click(await screen.findByRole('button', { name: moduleTitles.rdo }));
     expect(await screen.findByRole('region', { name: 'Сессия' })).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Разделы' })).toBeNull();
+    await leaveSession();
+    expect(await screen.findByRole('region', { name: 'Свободная тренировка' })).toBeTruthy();
+    expect(current()).toBe('exercises');
+  });
+
+  it('the diagnostic started on Home returns to Home', async () => {
+    await renderApp();
+    fireEvent.click(screen.getByRole('button', { name: 'Контрольная диагностика' }));
+    await screen.findByRole('region', { name: 'Сессия' });
+    await leaveSession();
+    expect(current()).toBe('home');
+  });
+
+  it('while Settings restores a file, the bar is locked: the screen stays open', async () => {
+    const platform = await renderApp();
+    go('Настройки');
+    await screen.findByText(/Версия приложения/);
+    let release: () => void = () => undefined;
+    platform.backupNow = () =>
+      new Promise((resolve) => {
+        release = () => { resolve(null); };
+      });
+    const source = new MemoryRepository();
+    await source.createSession(session('s1', '2026-10-01T08:00:00.000Z'));
+    await source.addBlock(block('b1', 's1', '2026-10-01T08:01:00.000Z'), [trial('t1', 'b1', 0)], []);
+    const text = await exportBundle(source, '0.2.0');
+    fireEvent.change(screen.getByLabelText('Файл экспорта'), { target: { files: [new File([text], 'trainer-export.json')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Восстановить' }));
+    await settleUntil(() => screen.queryByText('Резервная копия…') !== null, 'the restore');
+    for (const item of barItems()) expect(item.disabled, item.textContent).toBe(true);
+    go('Сегодня');
+    expect(shownScreen()).toBe('settings');
+
+    release();
+    await settleUntil(() => screen.queryByText(/^Готово\./) !== null, 'the result');
+    for (const item of barItems()) expect(item.disabled, item.textContent).toBe(false);
+    go('Сегодня');
+    expect(await screen.findByRole('button', { name: 'Начать тренировку' })).toBeTruthy();
   });
 
   it('shows why the database did not open', async () => {
@@ -91,26 +181,17 @@ describe('App', () => {
 
 describe('the world on display (spec §9.1, §9.2)', () => {
   const world = (): [string | undefined, string | undefined] => [document.documentElement.dataset.world, document.documentElement.dataset.theme];
-  const inSession = (): boolean => screen.queryByRole('region', { name: 'Сессия' }) !== null;
-
   beforeEach(() => {
     delete document.documentElement.dataset.world;
     delete document.documentElement.dataset.theme;
   });
 
-  /** Escape on the pre-session check goes back home (its key listener is attached a task after it mounts). */
-  async function leaveSession(): Promise<void> {
-    await settleUntil(() => {
-      if (inSession()) fireEvent.keyDown(document.body, { key: 'Escape' });
-      return !inSession() && screen.queryByRole('button', { name: 'Начать тренировку' }) !== null;
-    }, 'back home');
-  }
-
   it('Home and the other sections are paper, light; the new screens sit in .app-chrome', async () => {
     await renderApp();
     expect(world()).toEqual(['paper', 'light']);
     expect(document.querySelector('main')?.classList.contains('app-chrome')).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Настройки' }));
+    expect(screen.getByRole('navigation', { name: 'Разделы' }).closest('header')?.classList.contains('app-chrome')).toBe(true);
+    go('Настройки');
     await screen.findByRole('heading', { name: 'Настройки' });
     expect(world()).toEqual(['paper', 'light']);
   });
@@ -138,7 +219,7 @@ describe('the world on display (spec §9.1, §9.2)', () => {
 
   it('a free exercise is the device', async () => {
     await renderApp();
-    fireEvent.click(screen.getByRole('button', { name: 'Свободная тренировка' }));
+    go('Упражнения');
     fireEvent.click(await screen.findByRole('button', { name: moduleTitles.memory }));
     await screen.findByRole('region', { name: 'Сессия' });
     expect(world()).toEqual(['device', 'light']);

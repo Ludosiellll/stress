@@ -2,9 +2,11 @@ import { expect, test } from '@playwright/test';
 import { openApp, playSession } from './bot';
 import { E2E_URL, goTo, primary, screenIs, startExercise, test as guarded } from './fixtures';
 
-test('открывается главная страница с заголовком', async ({ page }) => {
+test('открывается главная страница с верхней панелью; название — в заголовке окна', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Тренажёр отбора' })).toBeVisible();
+  await expect(page.locator('[data-screen="home"]')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Разделы' })).toBeVisible();
+  await expect(page).toHaveTitle('Тренажёр отбора');
 });
 
 /**
@@ -21,7 +23,7 @@ guarded('the bot never meets a screen without data-screen', async ({ page }) => 
   expect(screens).not.toContain('unknown');
   expect(screens).toEqual(expect.arrayContaining(['instruction', 'reaction', 'summary', 'done']));
   await primary(page);
-  await screenIs(page, 'home');
+  await screenIs(page, 'exercises');
 
   // The same session screen without its mark: the bot throws instead of acting on it.
   await startExercise(page, 'pzmr');

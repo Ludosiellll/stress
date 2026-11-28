@@ -3,7 +3,6 @@ import { useApp } from '../AppContext';
 import LineChart, { type ChartDomain, type ChartSeries } from '../charts/LineChart';
 import { logEvent } from '../errorLog';
 import { decimal, noBreakUnits } from '../format';
-import { useKeyDown } from '../keys';
 import {
   loadProgressModel,
   SESSION_LINES,
@@ -15,14 +14,10 @@ import {
   type TestFormatProgress,
   type TrendView,
 } from '../progressModel';
-import { dataAction, dataNav, dataScreen } from '../screenIds';
+import { dataAction, dataScreen } from '../screenIds';
 import { moduleTitles } from '../../modules/registry';
 import { periodSeconds, plural, signedMs } from '../../session/steps';
 import ReadinessBlock from '../views/ReadinessBlock';
-
-export interface ProgressProps {
-  onBack: () => void;
-}
 
 function ChartCard(props: {
   title: string;
@@ -375,15 +370,11 @@ function History({ model }: { model: ProgressModel }) {
   );
 }
 
-export default function Progress({ onBack }: ProgressProps) {
+export default function Progress() {
   const { repo } = useApp();
   const [model, setModel] = useState<ProgressModel | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-
-  useKeyDown((e) => {
-    if (e.key === 'Escape') onBack();
-  });
 
   useEffect(() => {
     let live = true;
@@ -411,11 +402,6 @@ export default function Progress({ onBack }: ProgressProps) {
       {...dataScreen(error !== null && model === null ? 'load-error' : model === null ? 'loading' : 'results')}
     >
       <h2>Прогресс</h2>
-      <div className="actions">
-        <button type="button" {...dataNav('home')} onClick={onBack}>
-          Назад
-        </button>
-      </div>
       {error !== null && model === null ? (
         <>
           <p role="alert">Не удалось загрузить данные: {error}</p>

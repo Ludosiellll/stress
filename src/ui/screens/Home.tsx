@@ -4,21 +4,18 @@ import { useApp } from '../AppContext';
 import { logEvent } from '../errorLog';
 import { localDate, noBreakUnits } from '../format';
 import { loadHomeModel, planLine, type HomeModel } from '../homeModel';
-import { dataAction, dataNav, dataScreen } from '../screenIds';
+import { dataAction, dataScreen } from '../screenIds';
 import ReadinessBlock from '../views/ReadinessBlock';
 
 export interface HomeProps {
   onStart: (plan: SessionPlan) => void;
-  onFree: () => void;
-  onProgress: () => void;
-  onSettings: () => void;
 }
 
 const INTERACTIVE = 'button, a, input, select, textarea, [role="radio"]';
 const DIAGNOSTIC_DUE = 'Пора пройти контрольную диагностику (раз в 2 недели)';
 const REHEARSAL_DUE = 'Генеральная репетиция: пройди контрольную диагностику (в подводке — 2 раза)';
 
-export default function Home({ onStart, onFree, onProgress, onSettings }: HomeProps) {
+export default function Home({ onStart }: HomeProps) {
   const { repo } = useApp();
   const [model, setModel] = useState<HomeModel | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,9 +78,6 @@ export default function Home({ onStart, onFree, onProgress, onSettings }: HomePr
           <button type="button" {...dataAction('primary')} onClick={() => { setError(null); setAttempt((n) => n + 1); }}>
             Повторить
           </button>
-          <button type="button" {...dataNav('settings')} onClick={onSettings}>
-            Настройки
-          </button>
         </div>
       </div>
     );
@@ -125,20 +119,11 @@ export default function Home({ onStart, onFree, onProgress, onSettings }: HomePr
           ))}
         </ol>
         <div className="actions">
-          <button type="button" className="primary" {...dataAction('primary')} autoFocus onClick={() => { onStart(model.plan); }}>
+          <button type="button" className="primary" {...dataAction('primary')} onClick={() => { onStart(model.plan); }}>
             Начать тренировку
           </button>
           <button type="button" {...dataAction('secondary')} onClick={() => { onStart(model.diagnosticPlan); }}>
             Контрольная диагностика
-          </button>
-          <button type="button" {...dataNav('exercises')} onClick={onFree}>
-            Свободная тренировка
-          </button>
-          <button type="button" {...dataNav('results')} onClick={onProgress}>
-            Прогресс
-          </button>
-          <button type="button" {...dataNav('settings')} onClick={onSettings}>
-            Настройки
           </button>
         </div>
         <p className="muted">Enter — начать тренировку.</p>

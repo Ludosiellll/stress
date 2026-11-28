@@ -105,27 +105,23 @@ export function primary(page: Page): Promise<void> {
 /** A section with its navigation item. */
 const SECTIONS = ['home', 'results', 'exercises', 'settings'] as const satisfies readonly NavId[];
 
-/**
- * Goes to a section by its navigation item and waits for it. Until the top bar, the sections are reached from Home:
- * from another section «Назад» (`data-nav="home"`) leads there first.
- */
+/** Goes to a section by its item in the top bar (spec §8.1) and waits for it; from any section, in one step. */
 export async function goTo(page: Page, where: NavId): Promise<void> {
-  const shown = page.locator(SECTIONS.map((id) => `[data-screen="${id}"]`).join(', '));
-  await expect(shown).toBeVisible();
-  const current = await shown.getAttribute('data-screen');
-  if (current === where) return;
-  if (where !== 'home' && current !== 'home') await goTo(page, 'home');
+  await expect(page.locator(SECTIONS.map((id) => `[data-screen="${id}"]`).join(', '))).toBeVisible();
   await page.locator(`[data-nav="${where}"]`).click();
   await screenIs(page, where);
 }
 
-/** From Home: «Свободная тренировка», then the exercise by its `data-exercise`; the session screen comes up. */
+/**
+ * «Упражнения» in the top bar, then the exercise by its `data-exercise`; the session screen comes up. Leaving that
+ * session returns to «Упражнения».
+ */
 export async function startExercise(page: Page, module: ModuleId): Promise<void> {
   await goTo(page, 'exercises');
   await page.locator(`[data-exercise="${module}"]`).click();
 }
 
-/** From Home: the control diagnostic, the second action of Home. */
+/** From Home: the control diagnostic, the second action of Home; leaving it returns to Home. */
 export async function startDiagnostic(page: Page): Promise<void> {
   await page.locator('[data-screen="home"] [data-action="secondary"]').click();
 }

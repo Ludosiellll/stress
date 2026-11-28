@@ -11,14 +11,19 @@ import Home from './screens/Home';
 import Progress from './screens/Progress';
 import Session from './screens/Session';
 import Settings from './screens/Settings';
+import TopBar, { type Section } from './TopBar';
 
-/** Current screen. */
+/**
+ * Current screen (spec §8.1): a section of the top bar, or a session with the section it was started from. Until task
+ * U8a «Результаты» shows the 0.3.0 Progress screen, until U9 «Упражнения» the 0.3.0 free training; U8a and I4b add the
+ * nested pages.
+ */
 type Route =
   | { screen: 'home' }
-  | { screen: 'session'; plan: SessionPlan }
-  | { screen: 'free' }
-  | { screen: 'progress' }
-  | { screen: 'settings' };
+  | { screen: 'results' }
+  | { screen: 'exercises' }
+  | { screen: 'settings' }
+  | { screen: 'session'; plan: SessionPlan; from: 'home' | 'exercises' };
 
 /** The two looks of the app (spec §9.1): «тетрадь» and «прибор». */
 type World = 'paper' | 'device';
@@ -44,26 +49,20 @@ export interface AppProps {
   platform?: Platform;
 }
 
-function Screens({ route, go }: { route: Route; go: (next: Route) => void }) {
-  const home = useCallback(() => { go({ screen: 'home' }); }, [go]);
+function Screens({ route, go, lock }: { route: Route; go: (next: Route) => void; lock: (locked: boolean) => void }) {
   switch (route.screen) {
     case 'home':
-      return (
-        <Home
-          onStart={(plan) => { go({ screen: 'session', plan }); }}
-          onFree={() => { go({ screen: 'free' }); }}
-          onProgress={() => { go({ screen: 'progress' }); }}
-          onSettings={() => { go({ screen: 'settings' }); }}
-        />
-      );
-    case 'session':
-      return <Session plan={route.plan} onExit={home} />;
-    case 'free':
-      return <Free onStart={(plan) => { go({ screen: 'session', plan }); }} onBack={home} />;
-    case 'progress':
-      return <Progress onBack={home} />;
+      return <Home onStart={(plan) => { go({ screen: 'session', plan, from: 'home' }); }} />;
+    case 'session': {
+      const { from } = route;
+      return <Session plan={route.plan} onExit={() => { go({ screen: from }); }} />;
+    }
+    case 'exercises':
+      return <Free onStart={(plan) => { go({ screen: 'session', plan, from: 'exercises' }); }} />;
+    case 'results':
+      return <Progress />;
     case 'settings':
-      return <Settings onBack={home} />;
+      return <Settings onNavLock={lock} />;
   }
 }
 
@@ -72,6 +71,8 @@ export default function App({ platform: given }: AppProps) {
   const audio = useMemo(() => browserAudioOut(window), []);
   const [boot, setBoot] = useState<Boot>({ status: 'loading' });
   const [route, setRoute] = useState<Route>({ screen: 'home' });
+  // A section that must stay open (Settings while a restore writes) locks the bar.
+  const [navLocked, setNavLocked] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -102,27 +103,32 @@ export default function App({ platform: given }: AppProps) {
     setAttempt((n) => n + 1);
   };
 
+  const goSection = useCallback((section: Section): void => { setRoute({ screen: section }); }, []);
+
   // The new screens' rules apply inside .app-chrome only (spec §9.6). A session window carries the class itself, on its
-  // text screens and never on a signal screen, so the page around it has none.
+  // text screens and never on a signal screen, so the page around it has none. The bar is the paper world's: outside a
+  // session, once the sections can load (the app's name is in the window title only, §7.13).
   return (
-    <main className={route.screen === 'session' ? undefined : 'app-chrome'}>
-      <h1>Тренажёр отбора</h1>
-      {boot.status === 'loading' && <p {...dataScreen('loading')}>Загрузка…</p>}
-      {boot.status === 'failed' && (
-        <div {...dataScreen('boot-error')}>
-          <p role="alert">Не удалось открыть базу данных: {boot.message}</p>
-          <div className="actions">
-            <button type="button" {...dataAction('primary')} onClick={retry}>
-              Повторить
-            </button>
+    <>
+      {boot.status === 'ready' && route.screen !== 'session' && <TopBar current={route.screen} onGo={goSection} locked={navLocked} />}
+      <main className={route.screen === 'session' ? undefined : 'app-chrome'}>
+        {boot.status === 'loading' && <p {...dataScreen('loading')}>Загрузка…</p>}
+        {boot.status === 'failed' && (
+          <div {...dataScreen('boot-error')}>
+            <p role="alert">Не удалось открыть базу данных: {boot.message}</p>
+            <div className="actions">
+              <button type="button" {...dataAction('primary')} onClick={retry}>
+                Повторить
+              </button>
+            </div>
           </div>
-        </div>
-      )}
-      {boot.status === 'ready' && (
-        <AppContext.Provider value={{ platform, repo: boot.repo, audio }}>
-          <Screens route={route} go={setRoute} />
-        </AppContext.Provider>
-      )}
-    </main>
+        )}
+        {boot.status === 'ready' && (
+          <AppContext.Provider value={{ platform, repo: boot.repo, audio }}>
+            <Screens route={route} go={setRoute} lock={setNavLocked} />
+          </AppContext.Provider>
+        )}
+      </main>
+    </>
   );
 }

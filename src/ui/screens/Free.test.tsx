@@ -17,29 +17,29 @@ const attrOf = (name: string, attr: string): string | null => screen.getByRole('
 
 async function renderFree(repo = new MemoryRepository()) {
   const onStart = vi.fn();
-  const onBack = vi.fn();
-  renderWithApp(<Free onStart={onStart} onBack={onBack} />, createFakePlatform({ repo }), repo);
+  renderWithApp(<Free onStart={onStart} />, createFakePlatform({ repo }), repo);
   await screen.findByRole('button', { name: moduleTitles.rdo });
-  return { onStart, onBack };
+  return { onStart };
 }
 
 describe('Free', () => {
-  it('the root is exercises; every module button names its module; «Назад» goes home (spec §8.14)', async () => {
+  it('the root is exercises; every module button names its module; no «Назад»: the sections are in the top bar (spec §8.14, §7.13)', async () => {
     const repo = new MemoryRepository();
-    renderWithApp(<Free onStart={vi.fn()} onBack={vi.fn()} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Free onStart={vi.fn()} />, createFakePlatform({ repo }), repo);
     expect(shownScreen()).toBe('loading');
     await screen.findByRole('button', { name: moduleTitles.rdo });
     expect(shownScreen()).toBe('exercises');
     for (const m of MODULE_IDS) expect(attrOf(moduleTitles[m], 'data-exercise')).toBe(m);
-    expect(attrOf('Назад', 'data-nav')).toBe('home');
+    expect(screen.queryByRole('button', { name: 'Назад' })).toBeNull();
+    expect(document.querySelector('[data-nav]')).toBeNull();
   });
 
-  it('lists every module', async () => {
+  it('lists every module; the focus stays where it was, so Tab goes from the top bar into the list (§8.13)', async () => {
     await renderFree();
     const list = screen.getByRole('list', { name: 'Модули' });
     expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual(MODULE_IDS.map((m) => moduleTitles[m]));
     expect(within(list).getByRole('button', { name: 'Струп' })).toBeTruthy();
-    expect(document.activeElement?.textContent).toBe(moduleTitles.pzmr);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('starts a 5-minute free plan of the chosen module; the seed changes with the session count', async () => {
@@ -114,31 +114,30 @@ describe('Free', () => {
     const repo = new MemoryRepository();
     const yesterday = new Date(Date.now() - 86_400_000).toISOString();
     await repo.createSession(session('d', yesterday, { kind: 'diagnostic', endedAt: yesterday }));
+    // With a block of the card's exercises: only the kind of the session keeps it from being a training day.
+    await repo.addBlock(block('d1', 'd', yesterday, { module: 'pzmr' }), [], []);
     const first = await renderFree(repo);
     fireEvent.click(screen.getByRole('button', { name: moduleTitles.pzmr }));
     expect((first.onStart.mock.calls[0]?.[0] as SessionPlan).layout).toBe('keyboard');
   });
 
-  it('a failed load is shown and logged; «Назад» still works', async () => {
+  it('a failed load is shown and logged; the top bar leads away from it', async () => {
     const repo = new MemoryRepository();
     repo.listSessions = () => Promise.reject(new Error('база занята'));
-    const onBack = vi.fn();
-    renderWithApp(<Free onStart={vi.fn()} onBack={onBack} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Free onStart={vi.fn()} />, createFakePlatform({ repo }), repo);
     expect(await screen.findByText('Не удалось загрузить данные: база занята')).toBeTruthy();
     expect(shownScreen()).toBe('load-error');
-    expect(attrOf('Назад', 'data-nav')).toBe('home');
-    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
-    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Назад' })).toBeNull();
     await waitFor(async () => {
       expect((await repo.listLog(5)).map((l) => l.message)).toContain('Свободная тренировка: база занята');
     });
   });
 
-  it('«Назад» and Escape go back', async () => {
-    const { onBack } = await renderFree();
-    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+  it('Escape does nothing on a section (§8.1)', async () => {
+    const { onStart } = await renderFree();
     await nextTask();
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
-    expect(onBack).toHaveBeenCalledTimes(2);
+    expect(shownScreen()).toBe('exercises');
+    expect(onStart).not.toHaveBeenCalled();
   });
 });

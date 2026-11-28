@@ -216,3 +216,55 @@
     animation: none !important;
   }
 }
+
+/* ---------- the top bar: the four sections outside a session (§8.1, §9.5; mockup .bar, .tabs, .tab) ---------- */
+
+/* The header is .app-chrome itself (it sits next to <main>). Its items line up with the 640 px column of the sections. */
+:where(.app-chrome).bar {
+  display: flex;
+  height: 64px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+:where(.app-chrome) .tabs {
+  display: flex;
+  gap: 32px;
+  width: 640px;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+:where(.app-chrome) .tab {
+  display: flex;
+  align-items: center;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-soft);
+  font: 500 17px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+/* The current section: the text colour, a heavier weight and the pen's 3 px line along the bottom edge of the bar. */
+:where(.app-chrome) .tab[aria-current='page'] {
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 -3px 0 var(--pen);
+}
+
+:where(.app-chrome) .tab:disabled {
+  cursor: default;
+}
+
+/* An item is as high as the bar, whose top is the window's edge: the focus ring goes round its label instead. */
+:where(.app-chrome) .tab:focus-visible {
+  outline: none;
+}
+
+:where(.app-chrome) .tab:focus-visible > span {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}

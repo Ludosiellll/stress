@@ -25,7 +25,6 @@ function frames(count: number, step: number, hiccupEvery = 0): number[] {
 
 /** The data-screen of the screen on display (spec §8.14). */
 const shownScreen = (): string | null => document.querySelector('[data-screen]')?.getAttribute('data-screen') ?? null;
-const attrOf = (name: string, attr: string): string | null => screen.getByRole('button', { name }).getAttribute(attr);
 
 async function renderSettings(
   { audio, ...options }: FakePlatformOptions & { audio?: AudioOut } = {},
@@ -33,20 +32,21 @@ async function renderSettings(
 ) {
   const repo = options.repo ?? new MemoryRepository();
   const platform = createFakePlatform({ ...options, repo });
-  const onBack = vi.fn();
-  const view = renderWithApp(<Settings onBack={onBack} measureFrames={measureFrames} />, platform, repo, audio);
+  const onNavLock = vi.fn();
+  const view = renderWithApp(<Settings onNavLock={onNavLock} measureFrames={measureFrames} />, platform, repo, audio);
   await screen.findByText(/Версия приложения/);
-  return { repo, platform, onBack, measureFrames, view };
+  return { repo, platform, onNavLock, measureFrames, view };
 }
 
 describe('Settings hooks (spec §8.14)', () => {
-  it('the root is settings, «Загрузка…» is loading; «Назад» goes home', async () => {
+  it('the root is settings, «Загрузка…» is loading; no «Назад»: the sections are in the top bar (§7.13)', async () => {
     const repo = new MemoryRepository();
-    renderWithApp(<Settings onBack={vi.fn()} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Settings />, createFakePlatform({ repo }), repo);
     expect(shownScreen()).toBe('loading');
     await screen.findByText(/Версия приложения/);
     expect(shownScreen()).toBe('settings');
-    expect(attrOf('Назад', 'data-nav')).toBe('home');
+    expect(screen.queryByRole('button', { name: 'Назад' })).toBeNull();
+    expect(document.querySelector('[data-nav]')).toBeNull();
   });
 });
 
@@ -103,12 +103,12 @@ describe('Settings layout and date', () => {
     expect(input.value).toBe('');
   });
 
-  it('goes back on the button and on Escape, and shows the version', async () => {
-    const { onBack } = await renderSettings({ version: '1.2.3' });
+  it('shows the version; Escape does nothing on a section (§8.1)', async () => {
+    const { onNavLock } = await renderSettings({ version: '1.2.3' });
     expect(screen.getByText('Версия приложения: 1.2.3')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(onBack).toHaveBeenCalledTimes(2);
+    expect(shownScreen()).toBe('settings');
+    expect(onNavLock).not.toHaveBeenCalled();
   });
 
   it('tells in the web build that nothing is kept', async () => {
@@ -241,16 +241,13 @@ describe('Settings export and report', () => {
 });
 
 describe('Settings failures and cancellation', () => {
-  it('shows a load failure with «Назад» and logs it', async () => {
+  it('shows a load failure and logs it; the top bar leads away from it', async () => {
     const repo = new MemoryRepository();
     vi.spyOn(repo, 'getSettings').mockRejectedValue(new Error('база недоступна'));
-    const onBack = vi.fn();
-    renderWithApp(<Settings onBack={onBack} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Settings />, createFakePlatform({ repo }), repo);
     await screen.findByText(/Не удалось загрузить настройки: база недоступна/);
     expect(shownScreen()).toBe('load-error');
-    expect(attrOf('Назад', 'data-nav')).toBe('home');
-    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
-    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Назад' })).toBeNull();
     await waitFor(async () => {
       expect((await repo.listLog(5)).some((r) => r.level === 'error' && r.message.includes('база недоступна'))).toBe(true);
     });
@@ -260,7 +257,7 @@ describe('Settings failures and cancellation', () => {
     const repo = new MemoryRepository();
     const platform = createFakePlatform({ repo });
     platform.appVersion = () => Promise.reject(new Error('нет версии'));
-    renderWithApp(<Settings onBack={vi.fn()} />, platform, repo);
+    renderWithApp(<Settings />, platform, repo);
     await screen.findByText('Версия приложения: неизвестна');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить отчёт об ошибке' }));
     await screen.findByText(/Отчёт сохранён/);
@@ -310,7 +307,7 @@ describe('Settings failures and cancellation', () => {
         }),
     );
     const platform = createFakePlatform({ repo });
-    const view = renderWithApp(<Settings onBack={vi.fn()} measureFrames={measureFrames} />, platform, repo);
+    const view = renderWithApp(<Settings measureFrames={measureFrames} />, platform, repo);
     await screen.findByText(/Версия приложения/);
     fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
     await waitFor(() => { expect(seen).toBeDefined(); });
@@ -328,19 +325,17 @@ describe('Settings failures and cancellation', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Проверить тайминги (3 с)' }).disabled).toBe(false);
   });
 
-  it('ignores Escape during the measurement and honours it afterwards', async () => {
+  it('Escape during the measurement neither stops it nor hides its result; the bar stays open', async () => {
     let finish: (f: number[]) => void = () => undefined;
     const measureFrames = vi.fn(() => new Promise<number[]>((resolve) => { finish = resolve; }));
-    const { onBack } = await renderSettings({}, measureFrames);
+    const { onNavLock } = await renderSettings({}, measureFrames);
     fireEvent.click(screen.getByRole('button', { name: 'Проверить тайминги (3 с)' }));
-    // Not findByText: the screen must be idle, its Escape handling settled, before the key is pressed.
     await settleUntil(() => screen.queryByText(/Идёт замер/) !== null, 'the measurement');
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(onBack).not.toHaveBeenCalled();
     finish(frames(181, 1000 / 60));
     await settleUntil(() => screen.queryByText('Частота: 60 Гц') !== null, 'the measurement result');
-    fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(shownScreen()).toBe('settings');
+    expect(onNavLock).not.toHaveBeenCalled();
   });
 });
 
@@ -359,7 +354,7 @@ describe('Settings dropped-frame warning', () => {
     await screen.findByText(WARNING);
     expect(screen.getByText(WARNING).getAttribute('role')).toBe('alert');
     view.unmount();
-    renderWithApp(<Settings onBack={vi.fn()} />, createFakePlatform({ repo }), repo);
+    renderWithApp(<Settings />, createFakePlatform({ repo }), repo);
     await screen.findByText(WARNING);
     expect(screen.getByText(WARNING).getAttribute('role')).toBe('status');
   });
@@ -592,8 +587,8 @@ describe('Settings restore', () => {
 
   const disabled = (name: string): boolean | undefined => screen.queryByRole<HTMLButtonElement>('button', { name })?.disabled;
 
-  it('while a restore runs, every other control is locked and Escape does not leave', async () => {
-    const { platform, onBack, repo } = await renderSettings();
+  it('while a restore runs, every other control is locked and so is the top bar', async () => {
+    const { platform, onNavLock, repo } = await renderSettings();
     let release: () => void = () => undefined;
     platform.backupNow = () =>
       new Promise((resolve) => {
@@ -603,24 +598,22 @@ describe('Settings restore', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Восстановить' }));
     await settleUntil(() => screen.queryByText('Резервная копия…') !== null, 'the restore');
 
-    for (const name of ['Проверить тайминги (3 с)', 'Экспорт данных (JSON и CSV)', 'Сохранить отчёт об ошибке', 'Назад', 'Очистить', 'Проверить звук']) {
+    for (const name of ['Проверить тайминги (3 с)', 'Экспорт данных (JSON и CSV)', 'Сохранить отчёт об ошибке', 'Очистить', 'Проверить звук']) {
       expect(disabled(name), name).toBe(true);
     }
     for (const radio of screen.getAllByRole<HTMLInputElement>('radio')) expect(radio.disabled).toBe(true);
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Чередовать раскладки по дням' }).disabled).toBe(true);
     expect(screen.getByLabelText<HTMLInputElement>('Дата теста').disabled).toBe(true);
     expect(screen.getByRole<HTMLInputElement>('slider', { name: 'Громкость помех' }).disabled).toBe(true);
-    fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(onBack).not.toHaveBeenCalled();
+    expect(onNavLock.mock.calls).toEqual([[true]]);
 
     release();
     await settleUntil(() => screen.queryByText(/^Готово\./) !== null, 'the result');
     expect(await repo.listIds('blocks')).toEqual(new Set(['b1']));
-    for (const name of ['Проверить тайминги (3 с)', 'Экспорт данных (JSON и CSV)', 'Сохранить отчёт об ошибке', 'Назад', 'Очистить', 'Проверить звук']) {
+    for (const name of ['Проверить тайминги (3 с)', 'Экспорт данных (JSON и CSV)', 'Сохранить отчёт об ошибке', 'Очистить', 'Проверить звук']) {
       expect(disabled(name), name).toBe(false);
     }
-    fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(onNavLock.mock.calls).toEqual([[true], [false]]);
   });
 
   it('the restore is locked while an export runs', async () => {

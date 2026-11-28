@@ -71,11 +71,14 @@ async function untilInstruction(page: Page, exercise: ExerciseId, text?: string,
   }
 }
 
-/** Ends the session from the screen on display (Escape → the pause → its exit) and waits for Home. */
-async function endSession(page: Page): Promise<void> {
+/**
+ * Ends the session from the screen on display (Escape → the pause → its exit) and waits for the section it was started
+ * from (spec §8.1): Home, or «Упражнения» for an exercise started there.
+ */
+async function endSession(page: Page, from: 'home' | 'exercises'): Promise<void> {
   await pauseWithEscape(page);
   await action(page, 'exit');
-  await screenIs(page, 'home');
+  await screenIs(page, from);
 }
 
 /** Starts the block from the instruction on screen (its main action). */
@@ -294,6 +297,76 @@ async function answerMemoryTrial(page: Page, name: string | null): Promise<void>
   await page.waitForFunction((c) => document.querySelector('.memory-response .muted')?.textContent !== c, counter);
 }
 
+/** The items of the top bar as they are laid out. */
+async function barItems(page: Page): Promise<{ nav: string; left: number; right: number; top: number; bottom: number; current: boolean }[]> {
+  return page.locator('nav[aria-label="Разделы"] [data-nav]').evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { nav: el.getAttribute('data-nav') ?? '', left: r.left, right: r.right, top: r.top, bottom: r.bottom, current: el.getAttribute('aria-current') === 'page' };
+    }),
+  );
+}
+
+test('the top bar: four sections, the current one underlined, Tab, Enter and Space, never in a session (spec §8.1, §8.13, §9.5)', async ({ page }) => {
+  await openApp(page, E2E_URL);
+  const bar = page.locator('header:has(nav[aria-label="Разделы"])');
+  await expect(bar).toBeVisible();
+  await expect(page).toHaveTitle('Тренажёр отбора');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
+
+  // Mockup frame 1а: 64 px high with a 1 px line at the bottom, the items 32 px apart from the left edge of the 640 px
+  // column, 17 px of the interface font; the current one 600 in the text colour with the pen's 3 px line along the bottom.
+  const box = await bar.boundingBox();
+  expect(box).toMatchObject({ x: 0, y: 0, width: 1280, height: 64 });
+  expect(await bar.evaluate((el) => getComputedStyle(el).borderBottom)).toBe('1px solid rgb(213, 222, 234)');
+  const items = await barItems(page);
+  expect(items.map((i) => i.nav)).toEqual(['home', 'results', 'exercises', 'settings']);
+  expect(items.map((i) => i.current)).toEqual([true, false, false, false]);
+  expect(items[0]?.left).toBe(320);
+  for (const [a, b] of items.slice(0, -1).map((a, i) => [a, items[i + 1]] as const)) expect((b?.left ?? 0) - a.right).toBeCloseTo(32, 1);
+  for (const i of items) expect([i.top, i.bottom]).toEqual([0, 63]);
+  const style = (nav: string) =>
+    page.locator(`nav[aria-label="Разделы"] [data-nav="${nav}"]`).evaluate((el) => {
+      const c = getComputedStyle(el);
+      return { font: `${c.fontWeight} ${c.fontSize} ${c.fontFamily.split(',')[0] ?? ''}`, color: c.color, shadow: c.boxShadow };
+    });
+  expect(await style('home')).toEqual({ font: '600 17px "Golos Text"', color: 'rgb(24, 36, 60)', shadow: 'rgb(36, 73, 199) 0px -3px 0px 0px inset' });
+  expect(await style('results')).toEqual({ font: '500 17px "Golos Text"', color: 'rgb(91, 107, 134)', shadow: 'none' });
+
+  // Tab goes through the four items first, the ring of the paper world round each label, then into the section.
+  for (const nav of ['home', 'results', 'exercises', 'settings']) {
+    await page.keyboard.press('Tab');
+    const focused = page.locator(`nav[aria-label="Разделы"] [data-nav="${nav}"]`);
+    await expect(focused).toBeFocused();
+    expect(await focused.locator('span').evaluate((el) => { const c = getComputedStyle(el); return `${c.outlineStyle} ${c.outlineWidth} ${c.outlineOffset} ${c.outlineColor}`; })).toBe(
+      'solid 3px 3px rgb(36, 73, 199)',
+    );
+    if (nav === 'results') await shot(page, 'topbar-focus');
+  }
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.activeElement?.closest('main') !== null)).toBe(true);
+
+  // Enter and Space on an item open its section and mark it; Escape on a section does nothing.
+  await page.locator('[data-nav="results"]').focus();
+  await page.keyboard.press('Enter');
+  await screenIs(page, 'results');
+  await expect(page.locator('[data-nav="results"]')).toHaveAttribute('aria-current', 'page');
+  await page.locator('[data-nav="exercises"]').focus();
+  await page.keyboard.press('Space');
+  await screenIs(page, 'exercises');
+  await expect(page.locator('[data-nav="exercises"]')).toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => new Promise<void>((r) => { setTimeout(r, 100); }));
+  await screenIs(page, 'exercises');
+
+  // A session has no bar; leaving it returns to the section it was started from.
+  await page.locator('[data-exercise="pzmr"]').click();
+  await playSession(page, { stopAt: 'instruction' });
+  await expect(bar).toHaveCount(0);
+  await endSession(page, 'exercises');
+  await expect(page.locator('[data-nav="exercises"]')).toHaveAttribute('aria-current', 'page');
+});
+
 test('screens: home, settings, free, a diagnostic with every block view, progress, restore preview', async ({ page, browser }) => {
   // A whole diagnostic of ten segments with waits for the shots, then an export and a fresh page.
   test.setTimeout(360_000);
@@ -315,7 +388,7 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
 
   await goTo(page, 'exercises');
   await expect(page.getByRole('heading', { name: 'Свободная тренировка' })).toBeVisible();
-  await shot(page, 'free');
+  await shot(page, 'exercises');
   await goTo(page, 'home');
 
   await startDiagnostic(page);
@@ -420,7 +493,8 @@ test('screens: home, settings, free, a diagnostic with every block view, progres
 
   await goTo(page, 'results');
   await expect(page.locator('.chart-point').first()).toBeVisible();
-  await shot(page, 'progress');
+  // «Результаты»: until task U8a the 0.3.0 Progress screen under the top bar.
+  await shot(page, 'results');
   await shot(page, 'progress-full', true);
   // The W2 diagnostic charts: Помехоустойчивость, Струп, Переключение правил, Память.
   const pomehChart = page.locator('.chart-card').filter({ hasText: 'Помехоустойчивость: разница, мс' });
@@ -494,7 +568,7 @@ test('screens: a training session with pause, wellbeing and done; schulte', asyn
   await shot(page, 'table-schulte');
   // The first Шульте session ends after its first summary, so exactly one 5×5 block is stored before the second (A-R4).
   await playSession(page, { stopAt: 'summary', onScreen: recordGrid });
-  await endSession(page);
+  await endSession(page, 'exercises');
 
   // The second session's first block is compared with the first one and gets the paper norm.
   await startExercise(page, 'schulte');
@@ -701,7 +775,7 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await expect(lines).toContainText(/Форма дня: медиана \d+\sмс \(обычно \d+\) · разброс \d+\sмс \(обычно \d+\) — /);
   await expect(lines).toContainText(/Окно ответа: \d+\sмс — твой минимум для этой нагрузки \(по уровню — 219\sмс\)\./);
   await shot(page, 'summary-warmup');
-  await endSession(page);
+  await endSession(page, 'home');
 
   // Free ПЗМР at L 13: far distractors and the jittered circle; one false start («рано»), then hits on the floor. At this
   // scale it plays 3 parts (5 minutes × 0.3 at 15 signals, §6.4): the summary comes after the last one only.
@@ -730,7 +804,7 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   await expect(page.getByText(/^Блок прерван на \d+\s% — засчитан как 0, уровень [\d,]+\s→\s[\d,]+\.$/)).toBeVisible();
   await shot(page, 'pause-counted');
   await action(page, 'exit');
-  await screenIs(page, 'home');
+  await screenIs(page, 'exercises');
 
   // Free Струп at L 0, with the key legend: every press 40 ms after the word is early, and «рано» clears the legend.
   await startExercise(page, 'stroop');
@@ -748,7 +822,7 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
   expect(markBottom, 'the mark ends above the key legend').toBeLessThan(legendTop);
   await cancelPendingPresses(page);
   await setPressDelay(page, 280);
-  await endSession(page);
+  await endSession(page, 'exercises');
 
   // «Прогресс»: each new section on its own, then the page; nothing sticks out sideways.
   await goTo(page, 'results');
@@ -837,7 +911,7 @@ test('stimulus screens keep their computed styles', async ({ page }) => {
   });
   await cancelPendingPresses(page);
   await setPressDelay(page, 280);
-  await endSession(page);
+  await endSession(page, 'exercises');
 
   // Both tables: the red-black one and Шульте.
   // The grid is min(92vh, 92vw) = 736 px square at 1280×800; the digits are 0.42 of a cell (7×7 and 5×5).
@@ -864,7 +938,7 @@ test('stimulus screens keep their computed styles', async ({ page }) => {
         background: 'rgb(232, 232, 232)',
       });
     }
-    await endSession(page);
+    await endSession(page, 'exercises');
   }
 
   // The number series.
@@ -888,7 +962,7 @@ test('stimulus screens keep their computed styles', async ({ page }) => {
     outline: 'rgb(214, 69, 69) solid 2px',
     background: 'rgb(42, 42, 42)',
   });
-  await endSession(page);
+  await endSession(page, 'exercises');
 
   // Memory: the typed answer of digits, the grid of cells, the 3×3 card.
   await startExercise(page, 'memory');
@@ -938,7 +1012,7 @@ test('stimulus screens keep their computed styles', async ({ page }) => {
   await expect(page.locator('.memory-response[data-mode="card3x3"]')).toBeVisible({ timeout: 30_000 });
   expect(await computedStyles(page, '[data-screen="memory"]', ROOT_PROPS)).toEqual(root('rgb(43, 43, 43)'));
   expect(await computedStyles(page, '.memory-typed', ['font-family', 'font-size'])).toMatchObject({ 'font-family': STIMULUS_FONT, 'font-size': '41.6px' });
-  await endSession(page);
+  await endSession(page, 'exercises');
 });
 
 test('screens: the overload phase on Home; memory grid, card and grid answer', async ({ page }) => {
@@ -977,7 +1051,7 @@ test('screens: the overload phase on Home; memory grid, card and grid answer', a
   await shot(page, 'instruction-memory-card');
   await begin(page);
   await shootMemoryTrial(page, { row: 'memory-card' });
-  await endSession(page);
+  await endSession(page, 'exercises');
 });
 
 test('screens: the rest between two parts, 1280×800 and 1280×720', async ({ page }) => {
@@ -1014,5 +1088,5 @@ test('screens: the rest between two parts, 1280×800 and 1280×720', async ({ pa
   // The second part is the last: no rest after it, the summary.
   const screens = await playSession(page, { stopAt: 'summary' });
   expect(screens.filter((k) => k === 'rest')).toEqual(['rest']);
-  await endSession(page);
+  await endSession(page, 'exercises');
 });
