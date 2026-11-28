@@ -126,11 +126,12 @@ const MOTION_WHO: Readonly<Record<string, readonly Who[]>> = {
   speed: [BUS, TRAIN, CAR],
   time: [TRUCK, TRAIN, MOTO],
   clock: [BUS, CYCLIST, TRAIN],
-  minutes: [TRAIN, CYCLIST, BUS],
+  minutes: [TRAIN, CAR, BUS],
 };
 /** The times of stage 1 as the spec writes them, in minutes. */
 const CLOCK: Readonly<Record<string, number>> = { '20 минут': 20, '45 минут': 45, '1 ч 15 мин': 75, '1,5 часа': 90, '2 ч 30 мин': 150 };
-const MINUTES_V = [20, 30, 40, 45, 50, 60, 75, 80, 90, 100, 120];
+/** The spec's list without 20: no wording of stage 2 fits it (L-R50). */
+const MINUTES_V = [30, 40, 45, 50, 60, 75, 80, 90, 100, 120];
 const MINUTES_K = [10, 15, 20, 24, 36, 40, 45, 48, 75, 90, 100];
 
 function clockMinutes(p: Params): number {
@@ -208,11 +209,15 @@ const MOTION: PatternChecks = {
   wraps: 3,
   mustSee: {
     ...Object.fromEntries(Object.keys(CLOCK).map((time) => [`stage 1 for ${time}`, (item: TaskItem) => item.params['time'] === time])),
+    'stage 0 at 30 km/h': (item) => item.params['stage'] === 0 && fEq(trip(item.params).v, frac(30)),
     'stage 0 at 120 km/h': (item) => item.params['stage'] === 0 && fEq(trip(item.params).v, frac(120)),
     'stage 0 for 8 hours': (item) => item.params['stage'] === 0 && fEq(trip(item.params).t, frac(8)),
     'stage 2: 100 minutes (1 2/3 hours)': (item) => item.params['kind'] === 'minutes' && item.answer.kind === 'number' && item.answer.value.n === 100,
     'stage 2: 10 minutes (1/6 hour)': (item) => item.params['kind'] === 'minutes' && item.answer.kind === 'number' && item.answer.value.n === 10,
-    'stage 2: a cyclist at 20 km/h': (item) => item.params['kind'] === 'minutes' && item.params['v'] === 20,
+    'stage 1 at 12 km/h (the cyclist)': (item) => item.params['kind'] === 'clock' && item.params['v'] === 12,
+    'stage 1 at 120 km/h (the train)': (item) => item.params['kind'] === 'clock' && item.params['v'] === 120,
+    'stage 2: a car at 40 km/h': (item) => item.params['kind'] === 'minutes' && item.params['wrap'] === 1 && item.params['v'] === 40,
+    'stage 2: a bus at 30 km/h': (item) => item.params['kind'] === 'minutes' && item.params['v'] === 30,
   },
 };
 
@@ -272,7 +277,8 @@ const TOWARDS: PatternChecks = {
     fits(second, frac(v2), text);
     need(v1 !== v2, () => 'the two speeds differ');
     if (kind === 'apart') {
-      need(inRange(num(p, 't'), 2, 5), () => 'stage 0: t in 2…5');
+      // A pedestrian walks 2–3 hours (L-R50), the others go 2–5.
+      need(inRange(num(p, 't'), 2, num(p, 'wrap') === 4 ? 3 : 5), () => `stage 0: t ${String(p['t'])} (2…5, a pedestrian 2…3)`);
       need((BY_ONES.has(first) || v1 % 5 === 0) && (BY_ONES.has(second) || v2 % 5 === 0), () => 'stage 0: motor transport at a multiple of 5');
       return;
     }
@@ -298,6 +304,8 @@ const TOWARDS: PatternChecks = {
     'a gap of 100 km': (item) => item.params['kind'] === 'gap' && item.answer.kind === 'number' && item.answer.value.n === 100,
     'a gap after 1,5 h': (item) => item.params['kind'] === 'gap' && item.params['t'] === 1.5,
     'a pedestrian at 4 km/h': (item) => item.params['wrap'] === 4 && item.params['v1'] === 4,
+    'a pedestrian at 6 km/h': (item) => item.params['wrap'] === 4 && item.params['v1'] === 6,
+    'a pedestrian for 3 hours': (item) => item.params['wrap'] === 4 && item.params['t'] === 3,
   },
 };
 
@@ -324,6 +332,8 @@ const CHASE_WHO: Readonly<Record<string, readonly (readonly [Who, Who])[]>> = {
 };
 /** «К выезду мотоциклиста …»: the one who sets off later, by wrap of stage 1. */
 const LATER_CHASER = ['мотоциклиста', 'машины', 'грузовика'];
+/** Where the chaser of stage 1 starts, by wrap: wording 0 is the spec's «вслед за ним» (L-R50). */
+const LATER_FROM: readonly RegExp[] = [/вслед за ним/u, /из того же посёлка/u, /из той же деревни/u];
 
 const CHASE: PatternChecks = {
   stages: [
@@ -350,9 +360,12 @@ const CHASE: PatternChecks = {
     if (kind === 'ahead') {
       need(v1 % 5 === 0 && inRange(v1, 30, 70), () => 'stage 0: v₁ a multiple of 5 in 30…70');
       need(AHEAD_DIFF.includes(v2 - v1), () => `stage 0: v₂ − v₁ = ${String(v2 - v1)} is not of the table`);
+      need(/в ту же сторону|в одну сторону/u.test(text), () => `stage 0: the direction of the chaser is not said: «${text}»`);
       need(fOneOf(fDiv(dec(p, 'S'), diff), AHEAD_T), () => 'stage 0: S = (v₂ − v₁)·t, t of the table');
     } else {
       need(LATER_V1.includes(v1) && LATER_D.includes(num(p, 'd')), () => 'stage 1: v₁ and d of the table');
+      need(/после своего выезда/u.test(text), () => `stage 1: the question does not count from the chaser's start: «${text}»`);
+      need((LATER_FROM[num(p, 'wrap')] as RegExp).test(text), () => `stage 1: where the chaser starts is not said: «${text}»`);
       need(fOneOf(fDiv(fMul(frac(v1), frac(num(p, 'd'))), diff), LATER_T), () => 'stage 1: v₂ = v₁ + v₁·d/t, t of the table');
     }
   },
@@ -425,13 +438,14 @@ const RIVER: PatternChecks = {
         const [down, up] = [fDiv(S, frac(num(p, 't1'))), fDiv(S, frac(num(p, 't2')))];
         const [v, c] = [fDiv(fAdd(down, up), frac(2)), fDiv(fSub(down, up), frac(2))];
         need(boatOk(v, c), () => `stage 1: v ${fShow(v)}, c ${fShow(c)} — v in 8…30, c in 1…5, v at least 3c`);
-        need(inRange(num(p, 't1'), 2, 6) && inRange(num(p, 't2'), 1, 12), () => 'stage 1: t₁ in 2…6, t₂ whole and not above 12');
+        need(inRange(num(p, 't1'), 2, 6) && inRange(num(p, 't2'), 1, 12 - num(p, 't1')), () => 'stage 1: t₁ in 2…6, t₂ whole, t₁ + t₂ not above 12');
         break;
       }
       default: {
         const [v, c, S] = [frac(num(p, 'v')), frac(num(p, 'c')), frac(num(p, 'S'))];
         need(boatOk(v, c), () => 'stage 2: v in 8…30, c in 1…5, v at least 3c');
-        need(fIn(fDiv(S, fAdd(v, c)), 2, 6) && fIn(fDiv(S, fSub(v, c)), 1, 12), () => 'stage 2: S = (v + c)·t₁, t₁ in 2…6; t₂ = S/(v − c) whole, not above 12');
+        const [there, back] = [fDiv(S, fAdd(v, c)), fDiv(S, fSub(v, c))];
+        need(fIn(there, 2, 6) && fIn(back, 1, 12) && fIn(fAdd(there, back), 3, 12), () => 'stage 2: S = (v + c)·t₁, t₁ in 2…6; t₂ = S/(v − c) whole; t₁ + t₂ not above 12');
       }
     }
   },
@@ -440,9 +454,10 @@ const RIVER: PatternChecks = {
   wraps: 3,
   mustSee: {
     'stage 0: the current a third of the boat (v = 15, c = 5)': (item) => item.params['stage'] === 0 && item.params['v'] === 15 && item.params['c'] === 5,
-    'stage 1: back in 12 h': (item) => item.params['kind'] === 'current' && item.params['t2'] === 12,
+    'stage 0: a current of 1 km/h': (item) => item.params['stage'] === 0 && item.params['c'] === 1,
+    'stage 1: t₁ + t₂ = 12': (item) => item.params['kind'] === 'current' && num(item.params, 't1') + num(item.params, 't2') === 12,
     'stage 1: a current of 5 km/h': (item) => item.params['kind'] === 'current' && item.answer.kind === 'number' && item.answer.value.n === 5,
-    'stage 2: the longest trip (6 + 12 h)': (item) => item.params['kind'] === 'roundTrip' && item.answer.kind === 'number' && item.answer.value.n === 18,
+    'stage 2: t₁ + t₂ = 12': (item) => item.params['kind'] === 'roundTrip' && item.answer.kind === 'number' && item.answer.value.n === 12,
   },
 };
 
@@ -485,6 +500,8 @@ function pinned(id: TaskPatternId, seed: number, target: number): Pinned {
 }
 
 type Pin = [TaskPatternId, number, number, Pinned];
+/** The wordings of a kind: five pairs at t_towards stage 0, four at its stages 1–2, three everywhere else. */
+const wrapsOf = (id: string, kind: string): number => (id === 't_towards' ? (kind === 'apart' ? 5 : 4) : 3);
 const pin = (
   id: TaskPatternId,
   seed: number,
@@ -518,14 +535,14 @@ const PINS: readonly Pin[] = [
   pin('t_motion', 1, 1050, 1, 'clock', 0, 1050, 45, 'Автобус едет со скоростью 48 км/ч. Сколько километров он проедет за 20 минут?', '16⍽км', ['20 минут — это 1/3 часа.', '48 × 1/3 = 16 км.', 'Ответ: 16⍽км.']),
   pin('t_motion', 10, 1050, 1, 'clock', 1, 1050, 45, 'Велосипедист ехал 45 минут со скоростью 24 км/ч. Сколько километров он проехал?', '18⍽км', ['45 минут — это 0,75 часа.', '24 × 0,75 = 18 км.', 'Ответ: 18⍽км.']),
   pin('t_motion', 2, 1050, 1, 'clock', 2, 1050, 45, 'Скорость поезда 72 км/ч. Какое расстояние он пройдёт за 1,5 часа?', '108⍽км', ['72 × 1,5 = 108 км.', 'Ответ: 108⍽км.']),
-  pin('t_motion', 1, 1100, 2, 'minutes', 0, 1100, 45, 'Поезд идёт со скоростью 60 км/ч. Сколько минут у него займёт путь 75 км?', '75⍽мин', ['75 : 60 = 1,25 часа.', '1,25 часа — это 75 мин.', 'Ответ: 75⍽мин.']),
-  pin('t_motion', 23, 1100, 2, 'minutes', 1, 1100, 45, 'Велосипедист едет со скоростью 20 км/ч. За сколько минут он проедет 16 км?', '48⍽мин', ['16 : 20 = 0,8 часа.', '0,8 часа — это 48 мин.', 'Ответ: 48⍽мин.']),
-  pin('t_motion', 2, 1100, 2, 'minutes', 2, 1100, 45, 'Сколько минут займёт путь 48 км на автобусе, который едет со скоростью 60 км/ч?', '48⍽мин', ['48 : 60 = 0,8 часа.', '0,8 часа — это 48 мин.', 'Ответ: 48⍽мин.']),
+  pin('t_motion', 7, 1100, 2, 'minutes', 0, 1100, 45, 'Поезд идёт со скоростью 60 км/ч. Сколько минут у него займёт путь 15 км?', '15⍽мин', ['15 : 60 = 0,25 часа.', '0,25 часа — это 15 мин.', 'Ответ: 15⍽мин.']),
+  pin('t_motion', 2, 1100, 2, 'minutes', 1, 1100, 45, 'Легковая машина едет со скоростью 100 км/ч. За сколько минут она проедет 60 км?', '36⍽мин', ['60 : 100 = 0,6 часа.', '0,6 часа — это 36 мин.', 'Ответ: 36⍽мин.']),
+  pin('t_motion', 1, 1100, 2, 'minutes', 2, 1100, 45, 'Сколько минут займёт путь 25 км на автобусе, который едет со скоростью 75 км/ч?', '20⍽мин', ['25 : 75 = 1/3 часа.', '1/3 часа — это 20 мин.', 'Ответ: 20⍽мин.']),
   pin('t_towards', 5, 1100, 0, 'apart', 0, 1100, 45, 'Из одного посёлка в противоположные стороны одновременно выехали автобус и мотоциклист со скоростями 85 и 75 км/ч. Какое расстояние будет между ними через 4 ч?', '640⍽км', ['За час они удаляются на 85 + 75 = 160 км.', '160 × 4 = 640 км.', 'Ответ: 640⍽км.']),
   pin('t_towards', 1, 1100, 0, 'apart', 1, 1100, 45, 'От станции в противоположные стороны одновременно отправились два поезда: один идёт со скоростью 50 км/ч, другой — 60 км/ч. Сколько километров будет между ними через 4 ч?', '440⍽км', ['За час они удаляются на 50 + 60 = 110 км.', '110 × 4 = 440 км.', 'Ответ: 440⍽км.']),
   pin('t_towards', 4, 1100, 0, 'apart', 2, 1100, 45, 'С одной заправки в противоположные стороны одновременно выехали грузовик со скоростью 70 км/ч и легковая машина со скоростью 85 км/ч. Какое расстояние будет между ними через 2 ч?', '310⍽км', ['За час они удаляются на 70 + 85 = 155 км.', '155 × 2 = 310 км.', 'Ответ: 310⍽км.']),
   pin('t_towards', 3, 1100, 0, 'apart', 3, 1100, 45, 'Два велосипедиста одновременно выехали от одного перекрёстка в противоположные стороны. Скорость одного 12 км/ч, другого — 10 км/ч. Сколько километров будет между ними через 3 ч?', '66⍽км', ['За час они удаляются на 12 + 10 = 22 км.', '22 × 3 = 66 км.', 'Ответ: 66⍽км.']),
-  pin('t_towards', 2, 1100, 0, 'apart', 4, 1100, 45, 'Из деревни в противоположные стороны одновременно вышел пешеход и выехал велосипедист. Пешеход идёт со скоростью 5 км/ч, велосипедист едет со скоростью 13 км/ч. Какое расстояние будет между ними через 5 ч?', '90⍽км', ['За час они удаляются на 5 + 13 = 18 км.', '18 × 5 = 90 км.', 'Ответ: 90⍽км.']),
+  pin('t_towards', 2, 1100, 0, 'apart', 4, 1100, 45, 'Из деревни в противоположные стороны одновременно вышел пешеход и выехал велосипедист. Пешеход идёт со скоростью 5 км/ч, велосипедист едет со скоростью 13 км/ч. Какое расстояние будет между ними через 3 ч?', '54⍽км', ['За час они удаляются на 5 + 13 = 18 км.', '18 × 3 = 54 км.', 'Ответ: 54⍽км.']),
   pin('t_towards', 2, 1150, 1, 'meet', 0, 1150, 60, 'Из двух посёлков, между которыми 420 км, одновременно навстречу друг другу выехали автобус (55 км/ч) и мотоциклист (85 км/ч). Через сколько часов они встретятся?', '3⍽ч', ['За час они сближаются на 55 + 85 = 140 км.', '420 : 140 = 3 ч.', 'Ответ: 3⍽ч.']),
   pin('t_towards', 1, 1150, 1, 'meet', 1, 1150, 60, 'Между двумя станциями 440 км. С них одновременно навстречу друг другу вышли два поезда: один со скоростью 50 км/ч, другой — 60 км/ч. Через сколько часов поезда встретятся?', '4⍽ч', ['За час они сближаются на 50 + 60 = 110 км.', '440 : 110 = 4 ч.', 'Ответ: 4⍽ч.']),
   pin('t_towards', 6, 1150, 1, 'meet', 2, 1150, 60, 'Грузовик и легковая машина выехали одновременно навстречу друг другу из двух городов, между которыми 345 км. Грузовик едет со скоростью 60 км/ч, машина — 55 км/ч. Через сколько часов они встретятся?', '3⍽ч', ['За час они сближаются на 60 + 55 = 115 км.', '345 : 115 = 3 ч.', 'Ответ: 3⍽ч.']),
@@ -534,12 +551,12 @@ const PINS: readonly Pin[] = [
   pin('t_towards', 1, 1200, 2, 'gap', 1, 1200, 60, 'Между двумя станциями 445 км. С них одновременно навстречу друг другу вышли два поезда: один со скоростью 50 км/ч, другой — 60 км/ч. Сколько километров будет между поездами через 4 ч?', '5⍽км', ['За час они сближаются на 50 + 60 = 110 км.', 'За 4 ч они сблизятся на 110 × 4 = 440 км.', '445 − 440 = 5 км.', 'Ответ: 5⍽км.']),
   pin('t_towards', 6, 1200, 2, 'gap', 2, 1200, 60, 'Грузовик и легковая машина выехали одновременно навстречу друг другу из двух городов, между которыми 405 км. Грузовик едет со скоростью 60 км/ч, машина — 55 км/ч. Какое расстояние будет между ними через 3 ч?', '60⍽км', ['За час они сближаются на 60 + 55 = 115 км.', 'За 3 ч они сблизятся на 115 × 3 = 345 км.', '405 − 345 = 60 км.', 'Ответ: 60⍽км.']),
   pin('t_towards', 8, 1200, 2, 'gap', 3, 1200, 60, 'Расстояние между двумя деревнями 110 км. Из них одновременно навстречу друг другу выехали два велосипедиста со скоростями 15 и 20 км/ч. Сколько километров будет между велосипедистами через 2 ч?', '40⍽км', ['За час они сближаются на 15 + 20 = 35 км.', 'За 2 ч они сблизятся на 35 × 2 = 70 км.', '110 − 70 = 40 км.', 'Ответ: 40⍽км.']),
-  pin('t_chase', 4, 1200, 0, 'ahead', 0, 1200, 60, 'Грузовик едет со скоростью 55 км/ч. В 120 км позади него едет легковая машина со скоростью 85 км/ч. Через сколько часов она догонит грузовик?', '4⍽ч', ['За час разрыв сокращается на 85 − 55 = 30 км.', '120 : 30 = 4 ч.', 'Ответ: 4⍽ч.']),
+  pin('t_chase', 4, 1200, 0, 'ahead', 0, 1200, 60, 'Грузовик едет со скоростью 55 км/ч. В 120 км позади него в ту же сторону едет легковая машина со скоростью 85 км/ч. Через сколько часов она догонит грузовик?', '4⍽ч', ['За час разрыв сокращается на 85 − 55 = 30 км.', '120 : 30 = 4 ч.', 'Ответ: 4⍽ч.']),
   pin('t_chase', 3, 1200, 0, 'ahead', 1, 1200, 60, 'Автобус идёт со скоростью 55 км/ч, а в 7,5 км позади него в ту же сторону едет мотоциклист со скоростью 70 км/ч. Через сколько часов мотоциклист догонит автобус?', '0,5⍽ч', ['За час разрыв сокращается на 70 − 55 = 15 км.', '7,5 : 15 = 0,5 ч.', 'Ответ: 0,5⍽ч.']),
   pin('t_chase', 1, 1200, 0, 'ahead', 2, 1200, 60, 'По соседним путям в одну сторону идут два поезда. Товарный идёт со скоростью 65 км/ч, а пассажирский отстаёт от него на 45 км и идёт со скоростью 80 км/ч. Через сколько часов пассажирский поезд догонит товарный?', '3⍽ч', ['За час разрыв сокращается на 80 − 65 = 15 км.', '45 : 15 = 3 ч.', 'Ответ: 3⍽ч.']),
   pin('t_chase', 8, 1280, 1, 'later', 0, 1280, 75, 'Велосипедист выехал со скоростью 20 км/ч. Через 1 ч вслед за ним выехал мотоциклист со скоростью 60 км/ч. Через сколько часов после своего выезда он догонит велосипедиста?', '0,5⍽ч', ['К выезду мотоциклиста между ними 20 × 1 = 20 км.', 'За час разрыв сокращается на 60 − 20 = 40 км.', '20 : 40 = 0,5 ч.', 'Ответ: 0,5⍽ч.']),
-  pin('t_chase', 3, 1280, 1, 'later', 1, 1280, 75, 'Из посёлка выехал велосипедист со скоростью 18 км/ч. Через 1 ч по той же дороге за ним выехала легковая машина со скоростью 54 км/ч. Через сколько часов после выезда машина догонит велосипедиста?', '0,5⍽ч', ['К выезду машины между ними 18 × 1 = 18 км.', 'За час разрыв сокращается на 54 − 18 = 36 км.', '18 : 36 = 0,5 ч.', 'Ответ: 0,5⍽ч.']),
-  pin('t_chase', 1, 1280, 1, 'later', 2, 1280, 75, 'Трактор выехал из деревни со скоростью 20 км/ч. Через 1 ч по той же дороге за ним выехал грузовик со скоростью 30 км/ч. Через сколько часов после своего выезда грузовик догонит трактор?', '2⍽ч', ['К выезду грузовика между ними 20 × 1 = 20 км.', 'За час разрыв сокращается на 30 − 20 = 10 км.', '20 : 10 = 2 ч.', 'Ответ: 2⍽ч.']),
+  pin('t_chase', 3, 1280, 1, 'later', 1, 1280, 75, 'Из посёлка выехал велосипедист со скоростью 18 км/ч. Через 1 ч из того же посёлка по той же дороге за ним выехала легковая машина со скоростью 54 км/ч. Через сколько часов после своего выезда машина догонит велосипедиста?', '0,5⍽ч', ['К выезду машины между ними 18 × 1 = 18 км.', 'За час разрыв сокращается на 54 − 18 = 36 км.', '18 : 36 = 0,5 ч.', 'Ответ: 0,5⍽ч.']),
+  pin('t_chase', 1, 1280, 1, 'later', 2, 1280, 75, 'Трактор выехал из деревни со скоростью 20 км/ч. Через 1 ч из той же деревни вслед за ним выехал грузовик со скоростью 30 км/ч. Через сколько часов после своего выезда грузовик догонит трактор?', '2⍽ч', ['К выезду грузовика между ними 20 × 1 = 20 км.', 'За час разрыв сокращается на 30 − 20 = 10 км.', '20 : 10 = 2 ч.', 'Ответ: 2⍽ч.']),
   pin('t_river', 4, 1150, 0, 'downstream', 0, 1150, 45, 'Скорость катера в стоячей воде 21 км/ч, скорость течения 4 км/ч. Сколько километров катер пройдёт за 6 ч по течению?', '150⍽км', ['По течению скорость 21 + 4 = 25 км/ч.', '25 × 6 = 150 км.', 'Ответ: 150⍽км.']),
   pin('t_river', 3, 1150, 0, 'downstream', 1, 1150, 45, 'Моторная лодка идёт в стоячей воде со скоростью 21 км/ч. Скорость течения реки 2 км/ч. Какое расстояние лодка пройдёт по течению за 2 ч?', '46⍽км', ['По течению скорость 21 + 2 = 23 км/ч.', '23 × 2 = 46 км.', 'Ответ: 46⍽км.']),
   pin('t_river', 1, 1150, 0, 'downstream', 2, 1150, 45, 'Собственная скорость теплохода 17 км/ч, а река течёт со скоростью 1 км/ч. Сколько километров теплоход пройдёт по течению за 3 ч?', '54⍽км', ['По течению скорость 17 + 1 = 18 км/ч.', '18 × 3 = 54 км.', 'Ответ: 54⍽км.']),
@@ -560,7 +577,6 @@ describe('pinned examples: the prompt, the answer and every solution line', () =
   });
 
   it('pins every kind of every pattern in each of its wordings', () => {
-    const wrapsOf = (id: string, kind: string): number => (id === 't_towards' ? (kind === 'apart' ? 5 : 4) : 3);
     const kinds = { t_motion: MOTION, t_towards: TOWARDS, t_chase: CHASE, t_river: RIVER };
     const want = Object.entries(kinds).flatMap(([id, checks]) =>
       Object.keys(checks.reference).flatMap((kind) => Array.from({ length: wrapsOf(id, kind) }, (_, w) => `${id}:${kind}:${String(w)}`)),
@@ -681,14 +697,28 @@ describe('the variants come in comparable shares (Р3)', () => {
     expect(share).toBeLessThan(0.6);
   });
 
-  it('t_towards: every pair in at least a tenth of the tasks of its stage', () => {
-    for (const [target, pairs] of [
-      [1100, 5],
-      [1150, 4],
-      [1200, 4],
-    ] as const) {
-      const items = tasksAt('t_towards', target);
-      for (let w = 0; w < pairs; w++) expect(shareOf(items, (t) => t.params['wrap'] === w), `wrap ${String(w)} at ${String(target)}`).toBeGreaterThan(0.1);
+  // L-R50: no wording is rare or dominant, also where a rejection skews the shares (t_motion stages 1–2, t_chase stage 1).
+  it.each([
+    ['t_motion', 900],
+    ['t_motion', 1050],
+    ['t_motion', 1100],
+    ['t_towards', 1100],
+    ['t_towards', 1150],
+    ['t_towards', 1200],
+    ['t_chase', 1200],
+    ['t_chase', 1280],
+    ['t_river', 1150],
+    ['t_river', 1320],
+    ['t_river', 1350],
+  ] as const)('%s at %i: every wording is 10–50 %% of the tasks of its kind at that stage', (id, target) => {
+    const items = tasksAt(id, target);
+    for (const kind of new Set(items.map((t) => str(t.params, 'kind')))) {
+      const ofKind = items.filter((t) => t.params['kind'] === kind);
+      for (let w = 0; w < wrapsOf(id, kind); w++) {
+        const share = shareOf(ofKind, (t) => t.params['wrap'] === w);
+        expect(share, `${kind}, wrap ${String(w)}`).toBeGreaterThanOrEqual(0.1);
+        expect(share, `${kind}, wrap ${String(w)}`).toBeLessThanOrEqual(0.5);
+      }
     }
   });
 });

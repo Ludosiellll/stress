@@ -141,7 +141,7 @@ const CLOCK_SAY: readonly Say2[] = [
 /** Stage 2, from S and v. */
 const MINUTES_SAY: readonly Say2[] = [
   { who: SPEEDS.train, say: (S, v) => `Поезд идёт со скоростью ${v}. Сколько минут у него займёт путь ${S}?` },
-  { who: SPEEDS.cyclist, say: (S, v) => `Велосипедист едет со скоростью ${v}. За сколько минут он проедет ${S}?` },
+  { who: SPEEDS.car, say: (S, v) => `Легковая машина едет со скоростью ${v}. За сколько минут она проедет ${S}?` },
   { who: SPEEDS.bus, say: (S, v) => `Сколько минут займёт путь ${S} на автобусе, который едет со скоростью ${v}?` },
 ];
 
@@ -154,7 +154,8 @@ const CLOCK: readonly { say: string; minutes: number }[] = [
   { say: '2 ч 30 мин', minutes: 150 },
 ];
 
-const MINUTES_V: readonly number[] = [20, 30, 40, 45, 50, 60, 75, 80, 90, 100, 120];
+/** No wording fits 20 km/h (a cyclist would make 6 % of the stage): the list of the spec starts at 30. */
+const MINUTES_V: readonly number[] = [30, 40, 45, 50, 60, 75, 80, 90, 100, 120];
 const MINUTES_K: readonly number[] = [10, 15, 20, 24, 36, 40, 45, 48, 75, 90, 100];
 
 /** Stage 0: v a multiple of 5 in 30…120, t in 2…8, S = v·t; the kind asks for one of them. */
@@ -223,24 +224,25 @@ const TOWARDS_ROWS: readonly Row<TowardsKind>[] = [
   { stage: 2, d: 1200, t: 60, kind: 'gap' },
 ];
 
-/**
- * The speeds of the kind (spec: пешеход 4–6, велосипедист 10–20, остальные 30–90 км/ч) within SPEEDS; at stage 0 a
- * walker or a cyclist goes at any whole speed of the range (step 1), motor transport at a multiple of 5.
- */
-interface Mover {
-  lo: number;
-  hi: number;
+/** A participant of t_towards: its speeds, and at stage 0 the step of its speed. */
+interface Mover extends Speeds {
   step: 1 | 5;
 }
 
+/** The speeds of the kind by the spec: пешеход 4–6, велосипедист 10–20, остальные 30–90 км/ч. */
+const TOWARDS_SPEEDS = { pedestrian: { lo: 4, hi: 6 }, cyclist: { lo: 10, hi: 20 }, other: { lo: 30, hi: 90 } } as const satisfies Record<string, Speeds>;
+
+/** The believable speeds of SPEEDS within the spec's speeds of the kind; a walker or a cyclist by 1 km/h, motor transport by 5. */
+const within = (believable: Speeds, kind: Speeds, step: 1 | 5): Mover => ({ lo: Math.max(believable.lo, kind.lo), hi: Math.min(believable.hi, kind.hi), step });
+
 const MOVER = {
-  pedestrian: { lo: 4, hi: 6, step: 1 },
-  cyclist: { lo: 10, hi: 20, step: 1 },
-  bus: { lo: 30, hi: 90, step: 5 },
-  truck: { lo: 30, hi: 90, step: 5 },
-  moto: { lo: 40, hi: 90, step: 5 },
-  car: { lo: 40, hi: 90, step: 5 },
-  train: { lo: 50, hi: 90, step: 5 },
+  pedestrian: within(SPEEDS.pedestrian, TOWARDS_SPEEDS.pedestrian, 1),
+  cyclist: within(SPEEDS.cyclist, TOWARDS_SPEEDS.cyclist, 1),
+  bus: within(SPEEDS.bus, TOWARDS_SPEEDS.other, 5),
+  truck: within(SPEEDS.truck, TOWARDS_SPEEDS.other, 5),
+  moto: within(SPEEDS.moto, TOWARDS_SPEEDS.other, 5),
+  car: within(SPEEDS.car, TOWARDS_SPEEDS.other, 5),
+  train: within(SPEEDS.train, TOWARDS_SPEEDS.other, 5),
 } as const satisfies Record<string, Mover>;
 
 /** The speed of a participant: at stage 0 by its step; at stages 1–2 a multiple of 5 from 10…90 (spec) in its range. */
@@ -250,10 +252,11 @@ function speedOf(rng: Rng, m: Mover, stage: number): number {
   return step * rng.int(Math.ceil(lo / step), Math.floor(hi / step));
 }
 
-/** Stage 0: the pair, and the text from v₁, v₂ (with «км/ч» where the wording puts it) and t. */
+/** Stage 0: the pair, the most hours of the trip, and the text from v₁, v₂ (with «км/ч» where the wording puts it) and t. */
 interface ApartSay {
   first: Mover;
   second: Mover;
+  longest: number;
   say: (v1: number, v2: number, t: string) => string;
 }
 
@@ -261,30 +264,36 @@ const APART_SAY: readonly ApartSay[] = [
   {
     first: MOVER.bus,
     second: MOVER.moto,
+    longest: 5,
     say: (v1, v2, t) =>
       `Из одного посёлка в противоположные стороны одновременно выехали автобус и мотоциклист со скоростями ${show(v1)} и ${kmh(v2)}. Какое расстояние будет между ними через ${t}?`,
   },
   {
     first: MOVER.train,
     second: MOVER.train,
+    longest: 5,
     say: (v1, v2, t) =>
       `От станции в противоположные стороны одновременно отправились два поезда: один идёт со скоростью ${kmh(v1)}, другой — ${kmh(v2)}. Сколько километров будет между ними через ${t}?`,
   },
   {
     first: MOVER.truck,
     second: MOVER.car,
+    longest: 5,
     say: (v1, v2, t) =>
       `С одной заправки в противоположные стороны одновременно выехали грузовик со скоростью ${kmh(v1)} и легковая машина со скоростью ${kmh(v2)}. Какое расстояние будет между ними через ${t}?`,
   },
   {
     first: MOVER.cyclist,
     second: MOVER.cyclist,
+    longest: 5,
     say: (v1, v2, t) =>
       `Два велосипедиста одновременно выехали от одного перекрёстка в противоположные стороны. Скорость одного ${kmh(v1)}, другого — ${kmh(v2)}. Сколько километров будет между ними через ${t}?`,
   },
   {
     first: MOVER.pedestrian,
     second: MOVER.cyclist,
+    // A pedestrian walks 2–3 hours, not 20–30 km without a stop (drawn so, the pair keeps its share).
+    longest: 3,
     say: (v1, v2, t) =>
       `Из деревни в противоположные стороны одновременно вышел пешеход и выехал велосипедист. Пешеход идёт со скоростью ${kmh(v1)}, велосипедист едет со скоростью ${kmh(v2)}. Какое расстояние будет между ними через ${t}?`,
   },
@@ -335,7 +344,7 @@ const MEET_T: readonly Rational[] = [rat(3, 2), rat(2), rat(5, 2), rat(3), rat(4
 
 function apart(rng: Rng): Built | null {
   const { wrap, say } = wording(rng, APART_SAY);
-  const [v1, v2, t] = [speedOf(rng, say.first, 0), speedOf(rng, say.second, 0), rng.int(2, 5)];
+  const [v1, v2, t] = [speedOf(rng, say.first, 0), speedOf(rng, say.second, 0), rng.int(2, say.longest)];
   if (v1 === v2) return null;
   const x = v1 + v2;
   const steps = [`За час они удаляются на ${show(v1)} + ${show(v2)} = ${km(x)}.`, `${show(x)} × ${show(t)} = ${km(x * t)}.`];
@@ -391,7 +400,7 @@ const AHEAD_SAY: readonly ChaseSay[] = [
   {
     lead: SPEEDS.truck,
     chaser: SPEEDS.car,
-    say: (v1, S, v2) => `Грузовик едет со скоростью ${kmh(v1)}. В ${S} позади него едет легковая машина со скоростью ${kmh(v2)}. Через сколько часов она догонит грузовик?`,
+    say: (v1, S, v2) => `Грузовик едет со скоростью ${kmh(v1)}. В ${S} позади него в ту же сторону едет легковая машина со скоростью ${kmh(v2)}. Через сколько часов она догонит грузовик?`,
   },
   {
     lead: SPEEDS.bus,
@@ -421,14 +430,14 @@ const LATER_SAY: readonly (ChaseSay & { who: string })[] = [
     chaser: SPEEDS.car,
     who: 'машины',
     say: (v1, d, v2) =>
-      `Из посёлка выехал велосипедист со скоростью ${kmh(v1)}. Через ${d} по той же дороге за ним выехала легковая машина со скоростью ${kmh(v2)}. Через сколько часов после выезда машина догонит велосипедиста?`,
+      `Из посёлка выехал велосипедист со скоростью ${kmh(v1)}. Через ${d} из того же посёлка по той же дороге за ним выехала легковая машина со скоростью ${kmh(v2)}. Через сколько часов после своего выезда машина догонит велосипедиста?`,
   },
   {
     lead: SPEEDS.tractor,
     chaser: SPEEDS.truck,
     who: 'грузовика',
     say: (v1, d, v2) =>
-      `Трактор выехал из деревни со скоростью ${kmh(v1)}. Через ${d} по той же дороге за ним выехал грузовик со скоростью ${kmh(v2)}. Через сколько часов после своего выезда грузовик догонит трактор?`,
+      `Трактор выехал из деревни со скоростью ${kmh(v1)}. Через ${d} из той же деревни вслед за ним выехал грузовик со скоростью ${kmh(v2)}. Через сколько часов после своего выезда грузовик догонит трактор?`,
   },
 ];
 
@@ -484,7 +493,8 @@ const RIVER_ROWS: readonly Row<RiverKind>[] = [
 
 /** A boat's own speed well above the current's: at least three times it. */
 const CURRENT_SHARE = 3;
-const MAX_BACK = 12;
+/** A trip there and back within a day: at most 12 hours. */
+const LONGEST_TRIP = 12;
 
 /** Stage 0: the text from v, c, t and the direction («по течению», «против течения»). */
 const TRIP_SAY: readonly ((v: number, c: number, t: number, dir: string) => string)[] = [
@@ -526,7 +536,7 @@ function trip(rng: Rng, kind: 'downstream' | 'upstream'): Built | null {
   return { wrap, text: say(v, c, t, down ? 'по течению' : 'против течения'), answer: numberAnswer(rat(x * t), { unitLabel: 'км' }), steps, params: { v, c, t } };
 }
 
-/** Stages 1–2: t₁ in 2…6, S = (v + c)·t₁, t₂ = S/(v − c) whole and not above 12. */
+/** Stages 1–2: t₁ in 2…6, S = (v + c)·t₁, t₂ = S/(v − c) whole, t₁ + t₂ not above 12. */
 function thereAndBack(rng: Rng, kind: 'current' | 'roundTrip'): Built | null {
   const b = boat(rng);
   const t1 = rng.int(2, 6);
@@ -534,7 +544,7 @@ function thereAndBack(rng: Rng, kind: 'current' | 'roundTrip'): Built | null {
   const { v, c } = b;
   const [down, up] = [v + c, v - c];
   const S = down * t1;
-  if (S % up !== 0 || S / up > MAX_BACK) return null;
+  if (S % up !== 0 || t1 + S / up > LONGEST_TRIP) return null;
   const t2 = S / up;
   if (kind === 'current') {
     const { wrap, say } = wording(rng, CURRENT_SAY);
