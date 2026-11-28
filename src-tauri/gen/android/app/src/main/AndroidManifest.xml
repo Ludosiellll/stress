@@ -5,7 +5,12 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- No system backup or device-to-device copy of the app's data: the training history moves only through the
+         app's own copy file. allowBackup="false" alone leaves device-to-device transfers on with some vendors
+         (Android 12+), so the extraction rules exclude every domain as well. -->
     <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.stress_trainer"

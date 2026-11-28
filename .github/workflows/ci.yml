@@ -73,15 +73,48 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: gradle
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      # Gradle's downloads, keyed by the Android build files. Saved further down only after a successful build, so a run
+      # cut short by a download error never stores a half-filled cache under a key that is then never saved again.
+      - id: gradle-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ runner.os }}-${{ hashFiles('src-tauri/gen/android/**/*.gradle*', 'src-tauri/gen/android/**/gradle-wrapper.properties', 'src-tauri/gen/android/gradle.properties') }}
+          restore-keys: gradle-android-${{ runner.os }}-
       # The SDK platform, build-tools, NDK and Rust targets of docs/ANDROID_BUILD.md; exports ANDROID_HOME and NDK_HOME.
       - run: bash scripts/android-setup.sh
       - run: npm ci
-      - run: npx tauri android build --apk --target aarch64 --target armv7 --ci
+      # Maven Central answers 429 to busy runners. A failed attempt is retried only when its log shows a download error,
+      # up to three attempts, 60 s and then 180 s apart; a compile error fails at once.
+      - name: Build the APK (unsigned)
+        shell: bash
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/android-build.log"
+          for attempt in 1 2 3; do
+            if npx tauri android build --apk --target aarch64 --target armv7 --ci 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -qE '(status|response) code:? 429|Too Many Requests|Could not (GET|HEAD) |Connection reset|timed out' "$log"; then
+              exit 1
+            fi
+            pause=$(( attempt == 1 ? 60 : 180 ))
+            echo "::warning::Android build attempt $attempt failed on a download; trying again in ${pause} s"
+            sleep "$pause"
+          done
+      - if: steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: StressTrainer-android-unsigned
