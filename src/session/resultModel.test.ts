@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { block as contractBlock, session } from '../data/repository.contract';
 import type { BlockRow, SessionRow } from '../data/rows';
 import { NORMS } from '../engine/norms';
-import type { BlockFlag, BlockModuleId, ModuleId, SessionKind } from '../engine/types';
+import type { BlockFlag, BlockModuleId, LogicExerciseId, ModuleId, PatternId, SessionKind } from '../engine/types';
+import type { TaskItem } from '../modules/tasks/types';
+import type { SetItemResult } from './steps';
 import { displayedCost } from './steps';
 import { usualOf } from '../engine/verdict';
 import { recordHistory } from '../testing/history';
@@ -32,7 +34,7 @@ type Counts = typeof COUNTS;
 
 let nextId = 0;
 /** A block of session `S1` on day 20 unless `over` says otherwise; minutes follow the order blocks are made in. */
-function row(module: ModuleId, params: object, summary: object, over: Partial<BlockRow> = {}): BlockRow {
+function row(module: BlockModuleId, params: object, summary: object, over: Partial<BlockRow> = {}): BlockRow {
   nextId++;
   return contractBlock(`b${String(nextId)}`, 'S1', t(20, nextId), {
     module,
@@ -870,15 +872,20 @@ describe('buildResultHistory', () => {
     expect(history.get('numseries|set|all')).toEqual([{ at: t(2, 3), sessionId: 'A', value: 8, of: 10 }]);
   });
 
-  it('a «Счёт и логика» session counts: its number-series set enters, the sets of the other exercises and «Как на тесте» stay out (spec §10.1)', () => {
+  it('a «Счёт и логика» session counts: the set of every exercise enters, «Как на тесте» stays out (spec §10.1, §7.2)', () => {
     const other = (module: BlockModuleId): BlockRow => ({ ...series(rightItems(4), 3), module });
     const blocks = onDay([other('mental'), series(rightItems(10), 7), other('details'), other('mock')], 2, 'L');
     const sessions = [session('L', t(2), { kind: 'logic' })];
     const history = buildResultHistory(blocks, sessions);
-    expect([...history.keys()]).toEqual(['numseries|set|all']);
+    expect([...history.keys()]).toEqual(['mental|set|all', 'numseries|set|all', 'details|set|all']);
     expect(history.get('numseries|set|all')).toEqual([{ at: t(2, 1), sessionId: 'L', value: 7, of: 10 }]);
-    expect(sessionOutcomes(blocks, sessions, ['L']).map((o) => [o.exercise, o.identity, o.key?.value])).toEqual([['numseries', 'set', 7]]);
-    expect(() => outcome([other('mental')])).toThrow('no result of a block of mental');
+    expect(history.get('details|set|all')).toEqual([{ at: t(2, 2), sessionId: 'L', value: 3, of: 4 }]);
+    expect(sessionOutcomes(blocks, sessions, ['L']).map((o) => [o.exercise, o.identity, o.key?.value])).toEqual([
+      ['mental', 'set', 3],
+      ['numseries', 'set', 7],
+      ['details', 'set', 3],
+    ]);
+    expect(() => outcome([other('mock')])).toThrow('no result of a block of mock');
   });
 
   it('a result without a number is kept with value null; an unreadable date sorts first', () => {
@@ -1233,5 +1240,229 @@ describe('the pinned export files of 0.2.0 and 0.3.0 (Review Focus 1, U-R13)', (
       now: new Date(later),
     });
     expect(banded).toMatchObject({ variant: 'band0', usual: null, verdict: 'first' });
+  });
+});
+
+// ---------- the sets of «Счёт и логика» (0.4.0) ----------
+
+interface SetTask {
+  pattern: PatternId;
+  /** Right unless `wrong` or a reason. */
+  wrong?: true;
+  reason?: 'timeout' | 'skipped';
+  timeMs?: number;
+  limitMs?: number;
+}
+
+/** A set block of 0.4.0 (spec §10.3): `tasks` in order; the rating and the pace before and after it. */
+function logicSet(
+  exercise: LogicExerciseId,
+  tasks: readonly SetTask[],
+  state: { ratingBefore?: number; ratingAfter?: number; paceBefore?: number; paceAfter?: number } = {},
+  over: Partial<BlockRow> = {},
+): BlockRow {
+  const right = (x: SetTask): boolean => x.wrong !== true && x.reason === undefined;
+  const items = tasks.map((x, i) => ({
+    pattern: x.pattern,
+    seed: i,
+    targetD: 900,
+    d: 905,
+    dEff: 905,
+    limitMs: x.limitMs ?? 20_000,
+    correct: right(x),
+    given: right(x) ? '12' : x.reason === undefined ? '11' : null,
+    timeMs: x.timeMs ?? 8000,
+    ...(x.reason === undefined ? {} : { reason: x.reason }),
+  }));
+  const summary = {
+    correct: items.filter((it) => it.correct).length,
+    total: items.length,
+    timeouts: tasks.filter((x) => x.reason === 'timeout').length,
+    skipped: tasks.filter((x) => x.reason === 'skipped').length,
+    ratingBefore: state.ratingBefore ?? 1000,
+    ratingAfter: state.ratingAfter ?? 1000,
+    paceBefore: state.paceBefore ?? 0,
+    paceAfter: state.paceAfter ?? 0,
+    items,
+  };
+  const params = { exercise, items: items.length, structTarget: 900, pace: 0, limits: items.map((it) => it.limitMs) };
+  return row(exercise, params, summary, { lBefore: 0, lAfter: 0, ...over });
+}
+
+const many = (n: number, task: SetTask): SetTask[] => Array.from({ length: n }, () => task);
+const ALL_RIGHT = (n: number, pattern: PatternId = 'm_addsub'): SetTask[] => many(n, { pattern });
+
+/** A scored task of a set, as the controller holds it after scoreSet. */
+function scored(pattern: PatternId, seed: number, given: string | null, correct: boolean, reason?: 'timeout' | 'skipped'): SetItemResult {
+  const task: TaskItem = {
+    id: `${pattern}:${String(seed)}`,
+    exercise: 'mental',
+    pattern,
+    seed,
+    targetD: 900,
+    difficulty: 905,
+    prompt: { kind: 'text', text: '', lines: ['6 × 7'] },
+    answer: { kind: 'number', value: { n: 42, d: 1 }, forms: ['integer'], reduced: false, display: 'integer', places: null, unitLabel: null },
+    solution: ['6 × 7 = 42.', 'Ответ: 42.'],
+    column: null,
+    baseLimitMs: 20_000,
+    params: {},
+  };
+  return { item: { task, timeLimitMs: 20_000, review: null }, answer: { itemId: task.id, given, timeMs: 5000, ...(reason === undefined ? {} : { reason }) }, correct, success: correct, dEff: 905 };
+}
+
+describe('«Счёт и логика» sets: the result (spec §7.2)', () => {
+  it('a set of any exercise: identity set, paper, one variant, «верно» of its tasks', () => {
+    const o = outcome([logicSet('mental', [...ALL_RIGHT(8), { pattern: 'm_mul', wrong: true }, { pattern: 'm_div', reason: 'timeout' }])]);
+    expect(o).toMatchObject({ exercise: 'mental', identity: 'set', variant: 'all', world: 'paper', key: { value: 8, unit: 'count', of: 10 }, parts: 1, mistakes: [] });
+  });
+
+  it('«обычно» is round(median share · n); the tolerance is max(1, round(0,1 · n))', () => {
+    const shares = historyOf([
+      [1, logicSet('words', [...ALL_RIGHT(5, 'v_odd'), ...many(5, { pattern: 'v_odd', wrong: true })])],
+      [2, logicSet('words', [...ALL_RIGHT(7, 'v_odd'), ...many(3, { pattern: 'v_odd', wrong: true })])],
+      [3, logicSet('words', [...ALL_RIGHT(16, 'v_odd'), ...many(4, { pattern: 'v_odd', wrong: true })])],
+    ]);
+    const ofTen = (right: number): ExerciseOutcome => outcome([logicSet('words', [...ALL_RIGHT(right, 'v_odd'), ...many(10 - right, { pattern: 'v_odd', wrong: true })])], shares);
+    expect(ofTen(8)).toMatchObject({ usual: 7, verdict: 'usual' });
+    expect(ofTen(9).verdict).toBe('better');
+    expect(ofTen(6).verdict).toBe('usual');
+    expect(ofTen(5).verdict).toBe('worse');
+    const ofTwenty = (right: number): ExerciseOutcome => outcome([logicSet('words', [...ALL_RIGHT(right, 'v_odd'), ...many(20 - right, { pattern: 'v_odd', wrong: true })])], shares);
+    expect(ofTwenty(16)).toMatchObject({ usual: 14, verdict: 'usual' });
+    expect(ofTwenty(17).verdict).toBe('better');
+    expect(ofTwenty(11).verdict).toBe('worse');
+  });
+
+  it('the sets of one exercise compare with each other only; an Esc that stored two blocks gives one result', () => {
+    const other = historyOf([[1, logicSet('mental', ALL_RIGHT(10))]]);
+    expect(outcome([logicSet('percent', ALL_RIGHT(10, 'p_of'))], other).verdict).toBe('first');
+    const split = outcome([logicSet('mental', [...ALL_RIGHT(3), { pattern: 'm_mul', wrong: true }]), logicSet('mental', ALL_RIGHT(6))]);
+    expect(split.key).toEqual({ value: 9, unit: 'count', of: 10 });
+    expect(split.parts).toBe(2);
+  });
+});
+
+describe('«Счёт и логика» sets: the tip (spec §7.4)', () => {
+  const tip = (blocks: BlockRow[]): ExerciseOutcome['tip'] => outcome(blocks).tip;
+
+  it('rule 1: 30 % of the tasks or more ran out of time, before any kind', () => {
+    expect(tip([logicSet('mental', [...ALL_RIGHT(5), ...many(2, { pattern: 'm_mul', wrong: true }), ...many(3, { pattern: 'm_div', reason: 'timeout' })])])).toEqual({ id: 's_timeouts', n: 3 });
+    expect(tip([logicSet('mental', [...ALL_RIGHT(8), ...many(2, { pattern: 'm_div', reason: 'timeout' })])])).toEqual({ id: 's_pattern', pattern: 'm_div' });
+  });
+
+  it('rule 2: the kind with the most errors, two or more; on a tie the one met first in the set', () => {
+    expect(tip([logicSet('mental', [{ pattern: 'm_mul', wrong: true }, { pattern: 'm_div', wrong: true }, ...ALL_RIGHT(6), { pattern: 'm_mul', reason: 'skipped' }])])).toEqual({
+      id: 's_pattern',
+      pattern: 'm_mul',
+    });
+    const tie = [{ pattern: 'm_div' }, { pattern: 'm_mul', wrong: true }, { pattern: 'm_div', wrong: true }, { pattern: 'm_div', wrong: true }, { pattern: 'm_mul', wrong: true }] as const;
+    expect(tip([logicSet('mental', tie)])).toEqual({ id: 's_pattern', pattern: 'm_div' });
+    const most = [{ pattern: 'm_div', wrong: true }, { pattern: 'm_div', wrong: true }, ...many(3, { pattern: 'm_chain', wrong: true }), ...ALL_RIGHT(5)] as const;
+    expect(tip([logicSet('mental', most)])).toEqual({ id: 's_pattern', pattern: 'm_chain' });
+  });
+
+  it('the errors of both blocks of a set after an Esc count together', () => {
+    expect(tip([logicSet('mental', [{ pattern: 'm_mul', wrong: true }, ...ALL_RIGHT(3)]), logicSet('mental', [...ALL_RIGHT(3), { pattern: 'm_mul', wrong: true }])])).toEqual({
+      id: 's_pattern',
+      pattern: 'm_mul',
+    });
+  });
+
+  it('rule 3: errors in different kinds; rule 4: none', () => {
+    expect(tip([logicSet('mental', [{ pattern: 'm_mul', wrong: true }, { pattern: 'm_div', reason: 'skipped' }, ...ALL_RIGHT(8)])])).toEqual({ id: 's_scattered' });
+    expect(tip([logicSet('mental', ALL_RIGHT(10))])).toEqual({ id: 's_all_correct' });
+  });
+
+  it('a kind of another exercise or a family that is never trained is no kind of rule 2', () => {
+    expect(tip([logicSet('mental', [...many(2, { pattern: 'p_of', wrong: true }), ...ALL_RIGHT(8)])])).toEqual({ id: 's_scattered' });
+    expect(tip([logicSet('numseries', [...many(2, { pattern: 'digitsum', wrong: true }), ...ALL_RIGHT(8, 'arith')])])).toEqual({ id: 's_scattered' });
+    expect(tip([logicSet('numseries', [...many(2, { pattern: 'letters', wrong: true }), ...ALL_RIGHT(8, 's_replace')])])).toEqual({ id: 's_pattern', pattern: 'letters' });
+  });
+});
+
+describe('«Счёт и логика» sets: the difficulty in words (spec §7.5)', () => {
+  const change = (state: Parameters<typeof logicSet>[2], history: ResultHistory = new Map()): ExerciseOutcome['difficulty'] => outcome([logicSet('mental', ALL_RIGHT(10), state)], history).difficulty;
+
+  it('harder: the rating rose by 15 or more or the pace rose, and neither fell; easier the mirror; otherwise the same', () => {
+    expect(change({ ratingBefore: 1000, ratingAfter: 1015 })).toEqual({ change: 'harder', reason: null });
+    expect(change({ ratingBefore: 1000, ratingAfter: 1014.9 })).toEqual({ change: 'same', reason: null });
+    expect(change({ paceBefore: 1, paceAfter: 2 })).toEqual({ change: 'harder', reason: null });
+    expect(change({ paceBefore: 1, paceAfter: 2, ratingBefore: 1000, ratingAfter: 985 })).toEqual({ change: 'same', reason: null });
+    expect(change({ ratingBefore: 1000, ratingAfter: 985 })?.change).toBe('easier');
+    expect(change({ paceBefore: 2, paceAfter: 1 })?.change).toBe('easier');
+    expect(change({ paceBefore: 2, paceAfter: 1, ratingBefore: 1000, ratingAfter: 1020 })).toEqual({ change: 'same', reason: null });
+  });
+
+  it('before the first block of the result, after its last', () => {
+    const o = outcome([logicSet('mental', ALL_RIGHT(4), { ratingBefore: 1000, ratingAfter: 1008 }), logicSet('mental', ALL_RIGHT(6), { ratingBefore: 1008, ratingAfter: 1016 })]);
+    expect(o.difficulty).toEqual({ change: 'harder', reason: null });
+  });
+
+  it('the reason where the words part from the verdict; none for a set of 0.3.0', () => {
+    const usualAll = historyOf([[1, logicSet('mental', ALL_RIGHT(10))]]);
+    expect(change({ ratingBefore: 1000, ratingAfter: 980 }, usualAll)).toEqual({ change: 'easier', reason: 'errors' });
+    const usualNone = historyOf([[1, logicSet('mental', many(10, { pattern: 'm_mul', wrong: true }))]]);
+    expect(outcome([logicSet('mental', [...ALL_RIGHT(5), ...many(5, { pattern: 'm_div', wrong: true })], { ratingBefore: 1000, ratingAfter: 1015 })], usualAll).difficulty).toEqual({
+      change: 'harder',
+      reason: 'accurate',
+    });
+    expect(change({ ratingBefore: 1000, ratingAfter: 980 }, usualNone)).toEqual({ change: 'easier', reason: 'errors' });
+    expect(outcome([logicSet('mental', many(10, { pattern: 'm_mul', wrong: true }), { ratingBefore: 1000, ratingAfter: 980 })], usualAll).difficulty).toEqual({ change: 'easier', reason: null });
+    expect(outcome([series(rightItems(10), 10)]).difficulty).toBeNull();
+  });
+});
+
+describe('«Счёт и логика» sets: «Подробнее» (spec §7.6)', () => {
+  it('«Верно», «Не успел», «Пропустил», the mean time, the longest limit, a row per kind in the order met, the best set', () => {
+    const tasks: SetTask[] = [
+      { pattern: 'm_mul', timeMs: 10_000, limitMs: 18_000 },
+      { pattern: 'm_div', reason: 'timeout', timeMs: 24_000, limitMs: 24_000 },
+      { pattern: 'm_mul', wrong: true, timeMs: 6000, limitMs: 18_000 },
+      { pattern: 'm_addsub', reason: 'skipped', timeMs: 2000, limitMs: 12_000 },
+      { pattern: 'm_mul', timeMs: 8000, limitMs: 18_000 },
+    ];
+    const o = outcome([logicSet('mental', tasks)]);
+    expect(o.details).toEqual([
+      { id: 'set_correct', nums: [2, 5], text: null, at: null },
+      { id: 'set_timeouts', nums: [1], text: null, at: null },
+      { id: 'set_skipped', nums: [1], text: null, at: null },
+      { id: 'set_mean_time', nums: [10], text: null, at: null },
+      { id: 'set_limit', nums: [24], text: null, at: null },
+      { id: 'set_kind', nums: [2, 3], text: 'm_mul', at: null },
+      { id: 'set_kind', nums: [0, 1], text: 'm_div', at: null },
+      { id: 'set_kind', nums: [0, 1], text: 'm_addsub', at: null },
+      { id: 'best', nums: [2, 5], text: null, at: t(20, nextId) },
+    ]);
+  });
+
+  it('«Как решать» right after the best set: only for the kind of a tip by rule 2 that has a lesson', () => {
+    const chain = outcome([logicSet('mental', [...many(2, { pattern: 'm_chain', wrong: true }), ...ALL_RIGHT(8)])]);
+    expect(chain.tip).toEqual({ id: 's_pattern', pattern: 'm_chain' });
+    expect(detailIds(chain).slice(-2)).toEqual(['best', 'set_lesson']);
+    expect(detail(chain, 'set_lesson')).toEqual({ id: 'set_lesson', nums: [], text: 'chain', at: null });
+    expect(detail(outcome([logicSet('mental', [...many(2, { pattern: 'm_mul', wrong: true }), ...ALL_RIGHT(8)])]), 'set_lesson')).toBeUndefined();
+    expect(detail(outcome([logicSet('mental', [{ pattern: 'm_chain', wrong: true }, { pattern: 'm_mul', wrong: true }, ...ALL_RIGHT(8)])]), 'set_lesson')).toBeUndefined();
+  });
+
+  it('the kind rows add up to «Верно» when every task is of the exercise; others have no row', () => {
+    const o = outcome([logicSet('mental', [...ALL_RIGHT(3), { pattern: 'm_div', wrong: true }, { pattern: 'p_of' }])]);
+    expect(o.details.filter((d) => d.id === 'set_kind').map((d) => [d.text, ...d.nums])).toEqual([
+      ['m_addsub', 3, 3],
+      ['m_div', 0, 1],
+    ]);
+  });
+});
+
+describe('«Счёт и логика» sets: the mistakes (spec §7.3)', () => {
+  it('the wrong tasks of the items in order, with the given answer and the reason; none without items or for another result', () => {
+    const items = [scored('m_mul', 1, '42', true), scored('m_mul', 2, '41', false), scored('m_div', 3, null, false, 'timeout'), scored('m_div', 4, null, false, 'skipped')];
+    const o = exerciseOutcome({ blocks: [logicSet('mental', [{ pattern: 'm_mul' }, { pattern: 'm_mul', wrong: true }, { pattern: 'm_div', reason: 'timeout' }, { pattern: 'm_div', reason: 'skipped' }])], items, history: new Map(), now: NOW });
+    expect(o.mistakes).toEqual([
+      { task: items[1]?.item.task, given: '41', reason: 'wrong' },
+      { task: items[2]?.item.task, given: null, reason: 'timeout' },
+      { task: items[3]?.item.task, given: null, reason: 'skipped' },
+    ]);
+    expect(outcome([reaction('szmr')]).mistakes).toEqual([]);
   });
 });

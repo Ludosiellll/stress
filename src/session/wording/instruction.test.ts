@@ -12,6 +12,7 @@ import {
   partLabel,
   partsLine,
   shownRule,
+  tasksLine,
 } from './instruction';
 
 describe('shownRule (spec §8.4: one replacement when shown)', () => {
@@ -89,5 +90,11 @@ describe('the other lines of the instruction screen', () => {
     expect(colourMeaning(['красный', 'жёлтый'], false)).toBe('красный и жёлтый');
     expect(featureMeaning(['красная', 'круг'])).toBe('красная · круг');
     expect(featureMeaning(['синяя', 'квадрат', 'маленькая'])).toBe('синяя · квадрат · маленькая');
+  });
+});
+
+describe('tasksLine (spec §8.4: the number of tasks of a set)', () => {
+  it('«{N} {заданий}»', () => {
+    expect([1, 2, 5, 12, 21, 22].map(tasksLine)).toEqual(['1 задание', '2 задания', '5 заданий', '12 заданий', '21 задание', '22 задания']);
   });
 });

@@ -18,6 +18,11 @@ import {
 } from './instruction';
 import { resultCard, shownBandLabel, timeText, verdictWord, warmupLine, type ResultCardView } from './result';
 import { restLine } from './rest';
+import { LOGIC_EXERCISE_IDS, PATTERN_IDS, type PatternId } from '../../engine/types';
+import { patternNames } from '../../modules/tasks/names';
+import { TRAINING_SERIES_PATTERNS } from '../../modules/numseries/tasks';
+import { LOGIC_KEYS, LOGIC_RULES } from '../instructionView';
+import { tasksLine } from './instruction';
 
 describe('findForbidden (spec §12.4, the list of the glossary lint)', () => {
   it.each(FORBIDDEN.map((w) => [w]))('finds «%s»', (word) => {
@@ -234,6 +239,8 @@ const DETAIL_TEXT: Readonly<Record<DetailId, string | null>> = {
   set_skipped: null,
   set_mean_time: null,
   set_limit: null,
+  set_kind: 'm_chain',
+  set_lesson: 'chain',
   run_signals: null,
   run_errors: null,
   run_early: null,
@@ -268,6 +275,7 @@ function sweepCards(): ResultCardView[] {
     difficulty: null,
     flags: [],
     details: [],
+    mistakes: [],
     parts: 5,
   };
   const rows: DetailRef[] = (Object.keys(DETAIL_TEXT) as DetailId[]).flatMap((id) => [
@@ -393,5 +401,41 @@ describe('the glossary lint on the strings of src/session/wording (spec §12.4)'
     const strings = instructionStrings();
     expect(strings).toHaveLength(28);
     expect(strings.filter((s) => findForbidden(s).length > 0)).toEqual([]);
+  });
+});
+
+describe('the glossary lint on the words of the sets (spec §12.4, §8.4, §7.4)', () => {
+  /** Every kind a set can show: the kinds of the nine exercises with names (not a stub yet), the trained series families. */
+  const kinds = (): PatternId[] =>
+    LOGIC_EXERCISE_IDS.flatMap((e): readonly PatternId[] => (e === 'numseries' ? TRAINING_SERIES_PATTERNS : PATTERN_IDS[e])).filter((p) => patternNames(p).title !== '');
+
+  it('the rule and the keys of every set, the number of its tasks', () => {
+    const strings = [...LOGIC_EXERCISE_IDS.flatMap((e) => [...LOGIC_RULES[e], ...LOGIC_KEYS[e].flatMap((k) => [k.key, k.meaning ?? ''])]), ...[1, 3, 12].map(tasksLine)];
+    expect(strings.filter((x) => findForbidden(x).length > 0)).toEqual([]);
+  });
+
+  it('rule 2 and the kind rows of «Подробнее» for every kind of every set', () => {
+    const list = kinds();
+    expect(list.length).toBeGreaterThan(20);
+    const strings = list.flatMap((pattern) => {
+      const c = card({
+        exercise: 'mental',
+        identity: 'set',
+        variant: 'all',
+        world: 'paper',
+        key: { value: 2, unit: 'count', of: 4 },
+        unfinished: false,
+        usual: null,
+        verdict: 'first',
+        tip: { id: 's_pattern', pattern },
+        difficulty: null,
+        flags: [],
+        details: [{ id: 'set_kind', nums: [2, 4], text: pattern, at: null }],
+        mistakes: [],
+        parts: 1,
+      });
+      return cardStrings(c);
+    });
+    expect(strings.filter((x) => findForbidden(x).length > 0)).toEqual([]);
   });
 });

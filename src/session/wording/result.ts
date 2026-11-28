@@ -1,11 +1,14 @@
-import type { PatternId } from '../../engine/types';
+import { isPatternId, LESSON_IDS, type LessonId, type PatternId } from '../../engine/types';
 import { MINUS, noBreakUnits, plural, ruInt } from '../../engine/text';
 import { shownValue } from '../../engine/verdict';
 import type { ColumnLayout } from '../../modules/arith/column';
+import { LESSONS } from '../../modules/lessons';
 import type { StoredMemoryMode } from '../../modules/memory/params';
 import { EXERCISES } from '../../modules/registry';
+import { patternNames, type PatternNames } from '../../modules/tasks/names';
 import type { Prompt } from '../../modules/tasks/types';
-import type { DetailId, DetailRef, ExerciseOutcome, FlagId, KeyUnit, ResultFlag, ResultIdentity, TipId, TipRef, Verdict, WarmupToday } from '../resultModel';
+import type { DetailId, DetailRef, ExerciseOutcome, FlagId, KeyUnit, Mistake, ResultFlag, ResultIdentity, TipId, TipRef, Verdict, WarmupToday } from '../resultModel';
+import { givenText, rightText, solutionSteps } from './task';
 
 /**
  * The result card in plain words (spec §7.1–§7.7): the strings of an ExerciseOutcome. Every number comes from the
@@ -166,6 +169,25 @@ export function warmupLine(w: Pick<WarmupToday, 'ms' | 'usualMs' | 'days'>): str
 const count = (t: TipRef): number => t.n ?? 0;
 const cost = (t: TipRef): number => t.ms ?? 0;
 
+/** The names of a kind (§2.13); null for a text that is no kind and for a family that is never trained (it has none). */
+function namesOf(p: string | null | undefined): PatternNames | null {
+  if (p === null || p === undefined || !isPatternId(p)) return null;
+  try {
+    return patternNames(p);
+  } catch {
+    return null;
+  }
+}
+
+/** Rule 3 of the sets; also the text of rule 2 whose kind has no names. */
+const SCATTERED = 'Ошибки в разных заданиях — посмотри разбор.';
+
+/** Rule 2 of the sets (§7.4): «Чаще всего ошибался в заданиях {tipName}. {advice}». */
+function weakestKind(t: TipRef): string {
+  const names = namesOf(t.pattern);
+  return names === null ? SCATTERED : `Чаще всего ошибался в заданиях ${names.tipName}. ${names.advice}`;
+}
+
 /** The tip tables of §7.4, one text per row. */
 const TIPS: Readonly<Record<TipId, (t: TipRef) => string>> = {
   r_nogo: (t) => `${times(count(t))} нажал, когда было нельзя. Сначала узнай сигнал — потом нажимай.`,
@@ -199,10 +221,8 @@ const TIPS: Readonly<Record<TipId, (t: TipRef) => string>> = {
   m_better: () => 'Запоминаешь лучше обычного.',
   m_good: () => 'Хорошо держишь ряд в памяти.',
   s_timeouts: (t) => `${int(count(t))} ${plural(count(t), 'задание', 'задания', 'заданий')} не успел. Сначала точность — скорость придёт сама.`,
-  // TODO(I2a1): rule 2 names the kind of task by patternNames (tipName, advice), which comes with the sets; resultModel
-  // does not produce s_pattern before then. Until then the text of rule 3, which never contradicts a card with errors.
-  s_pattern: () => 'Ошибки в разных заданиях — посмотри разбор.',
-  s_scattered: () => 'Ошибки в разных заданиях — посмотри разбор.',
+  s_pattern: weakestKind,
+  s_scattered: () => SCATTERED,
   s_all_correct: () => 'Все ответы верные.',
 };
 
@@ -302,6 +322,8 @@ const MEMORY_MODES: Readonly<Record<StoredMemoryMode, string>> = {
 };
 const MEMORY_MODE_LABELS: ReadonlyMap<string, string> = new Map(Object.entries(MEMORY_MODES));
 
+const isLessonId = (x: string | null): x is LessonId => x !== null && (LESSON_IDS as readonly string[]).includes(x);
+
 const BEST_LABELS: Readonly<Record<ResultIdentity, string>> = {
   main: 'Лучший результат',
   warmup: 'Лучший результат',
@@ -360,6 +382,14 @@ const DETAILS: Readonly<Record<DetailId, DetailText>> = {
   set_skipped: one('Пропустил', int),
   set_mean_time: one('Среднее время на задание', timeText),
   set_limit: one('Времени на задание', (a) => `до ${limit(a)}`),
+  /** «{title вида}: 3 из 3» — the title of the kind as patternNames gives it. */
+  set_kind: (d) => {
+    const names = namesOf(d.text);
+    const [a, b] = d.nums;
+    return names === null || a === undefined || b === undefined ? null : [names.title, outOf(a, b)];
+  },
+  /** «Как решать: {заголовок урока}», the lesson of the kind the tip names. */
+  set_lesson: (d) => (isLessonId(d.text) ? ['Как решать', LESSONS[d.text].title] : null),
   run_signals: one('Сигналов подряд', int),
   run_errors: one('Ошибок', int),
   run_early: one('Раньше сигнала', int),
@@ -394,13 +424,31 @@ function detailRows(o: ExerciseOutcome, today: Date): Array<{ label: string; val
   return [...rows, ...flags];
 }
 
+// ---------- the mistakes ----------
+
+/**
+ * A wrong task of a set for the mistakes screen (§8.8): the task as shown, the given answer as text, the right one with
+ * its unit, the steps without «Ответ: …», the column layout and what «Задание с ошибкой?» stores.
+ */
+function mistakeView(m: Mistake): MistakeView {
+  const { task } = m;
+  return {
+    prompt: task.prompt,
+    given: givenText(task, m.given),
+    right: rightText(task),
+    solution: solutionSteps(task),
+    column: task.column,
+    flagRef: { pattern: task.pattern, seed: task.seed, targetD: task.targetD, given: m.given },
+  };
+}
+
 // ---------- the card ----------
 
 const text = (s: string | null): string | null => (s === null ? null : noBreakUnits(s));
 
 /**
- * The result card (§7.1): title, verdict, key line, tip, difficulty, one flag, «Подробнее»; mistakes come with the sets
- * (I2a1). `today` dates «Лучший результат» («(сегодня)», the year of another year): the day the card is shown.
+ * The result card (§7.1): title, verdict, key line, tip, difficulty, one flag, «Подробнее» and, for a set, its mistakes.
+ * `today` dates «Лучший результат» («(сегодня)», the year of another year): the day the card is shown.
  */
 export function resultCard(o: ExerciseOutcome, today: Date): ResultCardView {
   const [flag] = o.flags;
@@ -414,6 +462,6 @@ export function resultCard(o: ExerciseOutcome, today: Date): ResultCardView {
     difficulty: o.difficulty === null ? null : difficultyText(o.difficulty),
     flag: flag === undefined ? null : FLAGS[flag.id](flag),
     details: detailRows(o, today),
-    mistakes: [],
+    mistakes: o.mistakes.map(mistakeView),
   };
 }

@@ -3,3 +3,4 @@ export * from './glossary';
 export * from './instruction';
 export * from './rest';
 export * from './result';
+export * from './task';

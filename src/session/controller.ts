@@ -1204,7 +1204,7 @@ export class SessionController {
     const seg = this.segment();
     const active = this.block();
     const discarded = b.discardedAt !== undefined;
-    const overload = active.plan.kind !== 'numseries' && active.plan.overload;
+    const overload = active.plan.kind !== 'numseries' && active.plan.kind !== 'taskset' && active.plan.overload;
     // A training warm-up block (F5) and a test-format run (F4): lAfter = lBefore, no stability rule, no calibration and
     // no g = 2 (T-R11).
     const warmup = this.counted && seg.segment.purpose === 'warmup';

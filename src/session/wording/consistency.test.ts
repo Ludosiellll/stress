@@ -7,7 +7,15 @@ import { bandModules } from '../../modules/registry';
 import type { BlockFlag, ExerciseId, ModuleId } from '../../engine/types';
 import { MINUS, NBSP } from '../../engine/text';
 import { verdictOf, type KeyKind } from '../../engine/verdict';
+import { defaultExerciseState } from '../../engine/deriveLogic';
+import type { PatternId } from '../../engine/types';
+import { encodeAnswer } from '../../modules/tasks/answer';
+import { definitionOf } from '../../modules/tasks/registry';
+import { patternNames } from '../../modules/tasks/names';
+import type { AnswerSpec, TaskItem } from '../../modules/tasks/types';
 import { buildResultHistory, exerciseOutcome, type ExerciseOutcome, type KeyUnit, type TipId } from '../resultModel';
+import type { SetItemResult } from '../steps';
+import { scoreSet, setSummary } from '../taskSet';
 import { findForbidden } from './glossary';
 import { resultCard, type ResultCardView } from './result';
 
@@ -23,13 +31,14 @@ const at = (day: number, minute: number): string => new Date(T0 + day * DAY_MS +
 
 // ---------- the blocks ----------
 
-/** A block before it gets its session and time. */
+/** A block before it gets its session and time; a set of 0.4.0 also keeps its scored tasks (for its mistakes). */
 interface Spec {
   params: object;
   summary: object;
   flags: BlockFlag[];
   lBefore: number;
   lAfter: number;
+  results?: SetItemResult[];
 }
 
 type Shape = 'main' | 'mix' | 'boosted' | 'long_run';
@@ -182,7 +191,49 @@ const seriesArb: fc.Arbitrary<Spec> = fc
     return marked({ params: { items: items.length, itemLimitsMs: items.map(() => 30_000), totalLimitMs: null }, summary, flags: [], lBefore: 0, lAfter: 0 }, r.mark);
   });
 
-type Exercise = ReactionModule | 'rdo' | 'gorbov' | 'schulte' | 'memory' | 'numseries';
+/** The kinds of the sets of 0.4.0 in the cases: of «Устный счёт» (m_chain has a lesson), «Слова» and number series. */
+const SET_KINDS = {
+  mental: ['m_addsub', 'm_mul', 'm_div', 'm_chain', 'm_fact', 'm_fracof'],
+  words: ['v_antonym', 'v_pair', 'v_odd', 'v_analogy'],
+  series: ['arith', 'geom', 'letters', 's_replace'],
+} as const satisfies Record<string, readonly PatternId[]>;
+type SetExercise = keyof typeof SET_KINDS;
+const SET_MODULE = { mental: 'mental', words: 'words', series: 'numseries' } as const;
+
+/** A task of a set: the answer 5 (a letter series: «Д»). */
+function setTask(pattern: PatternId, seed: number): TaskItem {
+  const answer: AnswerSpec =
+    pattern === 'letters' ? { kind: 'letter', position: 5 } : { kind: 'number', value: { n: 5, d: 1 }, forms: ['integer', 'decimal', 'fraction', 'mixed'], reduced: false, display: 'integer', places: null, unitLabel: null };
+  return { id: `${pattern}:${String(seed)}`, exercise: 'mental', pattern, seed, targetD: 900, difficulty: 910, prompt: { kind: 'text', text: '', lines: ['2 + 3'] }, answer, solution: ['2 + 3 = 5.', 'Ответ: 5.'], column: null, baseLimitMs: 20_000, params: {} };
+}
+
+/** A set block of 0.4.0, its summary written by setSummary over the tasks scored by scoreSet. */
+function logicSetArb(exercise: SetExercise): fc.Arbitrary<Spec> {
+  const kinds: readonly PatternId[] = SET_KINDS[exercise];
+  return fc
+    .record({
+      tasks: fc.array(fc.record({ kind: fc.nat(kinds.length - 1), how: fc.constantFrom('right', 'right', 'right', 'wrong', 'timeout', 'skipped'), timeMs: fc.integer({ min: 1000, max: 20_000 }) }), { minLength: 1, maxLength: 12 }),
+      rating: fc.integer({ min: 900, max: 1300 }),
+      dRating: fc.integer({ min: -40, max: 40 }),
+      pace: fc.integer({ min: 0, max: 5 }),
+      dPace: fc.integer({ min: -1, max: 1 }),
+    })
+    .map((r) => {
+      const items = r.tasks.map((x, i) => ({ task: setTask(kinds[x.kind] as PatternId, i), timeLimitMs: 20_000, review: null }));
+      const answers = r.tasks.map((x, i) => {
+        const item = items[i] as (typeof items)[number];
+        const given = x.how === 'right' ? encodeAnswer(item.task.answer) : x.how === 'wrong' ? (item.task.pattern === 'letters' ? 'Г' : '4') : null;
+        return { itemId: item.task.id, given, timeMs: x.timeMs, ...(x.how === 'timeout' || x.how === 'skipped' ? { reason: x.how } : {}) };
+      });
+      const results = scoreSet(items, answers);
+      const before = { ...defaultExerciseState(SET_MODULE[exercise]), rating: r.rating, pace: r.pace };
+      const after = { ...before, rating: r.rating + r.dRating, pace: Math.max(0, r.pace + r.dPace) };
+      const params = { exercise: SET_MODULE[exercise], items: items.length, structTarget: 900, pace: r.pace, limits: items.map((it) => it.timeLimitMs) };
+      return { params, summary: setSummary(results, before, after), flags: [], lBefore: 0, lAfter: 0, results };
+    });
+}
+
+type Exercise = ReactionModule | 'rdo' | 'gorbov' | 'schulte' | 'memory' | 'numseries' | 'set_mental' | 'set_words' | 'set_series';
 const LONG_RUN: ReadonlySet<Exercise> = new Set<Exercise>(['pzmr', 'szmr', 'gonogo', 'rdo']);
 const BOOSTABLE: ReadonlySet<Exercise> = new Set<Exercise>(['pzmr', 'szmr', 'gonogo', 'pomeh', 'stroop', 'taskswitch']);
 
@@ -197,14 +248,26 @@ function specArb(exercise: Exercise, shape: Shape): fc.Arbitrary<Spec> {
       return memoryArb;
     case 'numseries':
       return seriesArb;
+    case 'set_mental':
+      return logicSetArb('mental');
+    case 'set_words':
+      return logicSetArb('words');
+    case 'set_series':
+      return logicSetArb('series');
     default:
       return reactionArb(exercise, shape);
   }
 }
 
+/** The module of the blocks of a case. */
+const moduleOf = (exercise: Exercise): ExerciseId =>
+  exercise === 'set_mental' ? 'mental' : exercise === 'set_words' ? 'words' : exercise === 'set_series' ? 'numseries' : exercise;
+
 interface Case {
   exercise: Exercise;
   blocks: BlockRow[];
+  /** The scored tasks of the blocks of a set of 0.4.0. */
+  items: SetItemResult[];
   history: { blocks: BlockRow[]; sessions: SessionRow[] } | null;
 }
 
@@ -212,7 +275,7 @@ const toRow =
   (exercise: Exercise, sessionId: string, day: number) =>
   (spec: Spec, i: number): BlockRow =>
     contractBlock(`${sessionId}-${String(i)}`, sessionId, at(day, i), {
-      module: exercise,
+      module: moduleOf(exercise),
       lBefore: spec.lBefore,
       lAfter: spec.lAfter,
       flags: spec.flags,
@@ -221,7 +284,7 @@ const toRow =
     });
 
 const caseArb: fc.Arbitrary<Case> = fc
-  .constantFrom<Exercise>('pzmr', 'szmr', 'gonogo', 'pomeh', 'stroop', 'taskswitch', 'rdo', 'gorbov', 'schulte', 'memory', 'numseries')
+  .constantFrom<Exercise>('pzmr', 'szmr', 'gonogo', 'pomeh', 'stroop', 'taskswitch', 'rdo', 'gorbov', 'schulte', 'memory', 'numseries', 'set_mental', 'set_words', 'set_series')
   .chain((exercise) =>
     fc
       .constantFrom<Shape>('main', 'main', 'mix', 'boosted', 'long_run')
@@ -239,7 +302,8 @@ const caseArb: fc.Arbitrary<Case> = fc
   .map((r): Case => {
     const past = r.past.map((specs, s) => specs.map(toRow(r.exercise, `H${String(s)}`, 1 + 4 * s)));
     const sessions = past.map((_, s) => session(`H${String(s)}`, at(1 + 4 * s, 0)));
-    return { exercise: r.exercise, blocks: r.current.map(toRow(r.exercise, 'S', 30)), history: r.readable ? { blocks: past.flat(), sessions } : null };
+    const items = r.current.flatMap((spec) => spec.results ?? []);
+    return { exercise: r.exercise, blocks: r.current.map(toRow(r.exercise, 'S', 30)), items, history: r.readable ? { blocks: past.flat(), sessions } : null };
   });
 
 interface Seen {
@@ -249,7 +313,7 @@ interface Seen {
 
 const seenArb: fc.Arbitrary<Seen> = caseArb.map((c) => {
   const history = c.history === null ? null : buildResultHistory(c.history.blocks, c.history.sessions);
-  const o = exerciseOutcome({ blocks: c.blocks, history, now: new Date(at(30, 59)) });
+  const o = exerciseOutcome({ blocks: c.blocks, items: c.items, history, now: new Date(at(30, 59)) });
   return { o, card: resultCard(o, new Date(at(30, 59))) };
 });
 
@@ -329,7 +393,11 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     const verdicts = new Set(sample.map((s) => s.o.verdict));
     const tips = new Set(sample.map((s) => s.o.tip?.id));
     expect([...verdicts].sort()).toEqual(['better', 'first', 'usual', 'worse', null].sort());
-    for (const id of ['r_clean', 't_no_extra', 'd_even', 'r_stroop_cost', 'r_switch_cost', 'r_noise_cost', 'd_early', 'r_faster', 'r_slower', 'r_nogo', 'r_wrong_key', 'r_early', 'r_missed', 't_extra', 's_timeouts', 's_all_correct'] as const) expect(tips).toContain(id);
+    for (const id of ['r_clean', 't_no_extra', 'd_even', 'r_stroop_cost', 'r_switch_cost', 'r_noise_cost', 'd_early', 'r_faster', 'r_slower', 'r_nogo', 'r_wrong_key', 'r_early', 'r_missed', 't_extra', 's_timeouts', 's_pattern', 's_scattered', 's_all_correct'] as const) expect(tips).toContain(id);
+    expect(sample.some((s) => s.o.tip?.pattern === 'm_chain' && s.card.details.some((p) => p.label === 'Как решать'))).toBe(true);
+    expect(sample.some((s) => s.o.identity === 'set' && s.o.difficulty?.change === 'harder')).toBe(true);
+    expect(sample.some((s) => s.o.identity === 'set' && s.o.difficulty?.change === 'easier')).toBe(true);
+    expect(sample.some((s) => s.card.mistakes.length > 0)).toBe(true);
     expect(sample.some((s) => s.o.unfinished)).toBe(true);
     expect(sample.some((s) => s.o.exercise === 'rdo' && s.o.identity === 'long_run' && s.o.tip?.id === 'd_early')).toBe(true);
     expect(sample.some((s) => s.card.details.some((p) => p.value === 'нет' && p.label === 'Несовпадение замедляет'))).toBe(true);
@@ -498,10 +566,50 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     );
   });
 
+  it('sets: rule 2 names the kind whose row in «Подробнее» has the most errors, at least two; the kind rows add up to «Верно»', () => {
+    fc.assert(
+      fc.property(seenArb, ({ o, card }) => {
+        if (o.identity !== 'set' || o.key === null || o.key.of === null) return;
+        const kindRows = o.details.filter((d) => d.id === 'set_kind');
+        if (kindRows.length === 0) {
+          expect(o.tip?.id).not.toBe('s_pattern');
+          return;
+        }
+        const rows = kindRows.map((d) => ({ label: patternNames(d.text as PatternId).title, errors: (d.nums[1] ?? 0) - (d.nums[0] ?? 0) }));
+        for (const r of rows) expect(row(card, r.label)).toBeDefined();
+        expect(kindRows.reduce((a, d) => a + (d.nums[0] ?? 0), 0)).toBe(o.key.value);
+        expect(kindRows.reduce((a, d) => a + (d.nums[1] ?? 0), 0)).toBe(o.key.of);
+        const most = Math.max(...rows.map((r) => r.errors));
+        if (o.tip?.id === 's_pattern') {
+          const named = rows.find((r) => r.label === patternNames(o.tip?.pattern ?? 'arith').title);
+          expect(named?.errors).toBeGreaterThanOrEqual(2);
+          expect(named?.errors).toBe(most);
+          expect(card.tip).toContain(patternNames(o.tip.pattern ?? 'arith').tipName);
+        } else if (o.tip?.id !== 's_timeouts') {
+          expect(most).toBeLessThan(2);
+        }
+      }),
+      RUNS,
+    );
+  });
+
+  it('sets: one mistake per task counted wrong; «Как решать» only with rule 2 of a kind that has a lesson', () => {
+    fc.assert(
+      fc.property(seenArb, ({ o, card }) => {
+        if (o.identity !== 'set' || o.key === null || o.key.of === null) return;
+        if (o.details.some((d) => d.id === 'set_kind')) expect(card.mistakes).toHaveLength(o.key.of - o.key.value);
+        const lesson = row(card, 'Как решать');
+        const kind = o.tip?.id === 's_pattern' ? o.tip.pattern : undefined;
+        expect(lesson !== undefined).toBe(kind !== undefined && definitionOf(kind)?.lesson != null);
+      }),
+      RUNS,
+    );
+  });
+
   it('no string of the card has a word of the glossary’s left column', () => {
     fc.assert(
       fc.property(seenArb, ({ card }) => {
-        const strings = [card.title, card.verdictText, card.keyLine, card.tip, card.difficulty, card.flag, ...card.details.flatMap((p) => [p.label, p.value])];
+        const strings = [card.title, card.verdictText, card.keyLine, card.tip, card.difficulty, card.flag, ...card.details.flatMap((p) => [p.label, p.value]), ...card.mistakes.flatMap((m) => [m.given, m.right, ...m.solution])];
         for (const s of strings) if (s !== null) expect(findForbidden(s)).toEqual([]);
       }),
       RUNS,

@@ -3,13 +3,13 @@ import { keyLabel, layoutKeys } from '../engine/layouts';
 import { DIAGNOSTIC_VOLUME } from '../engine/diagnostic';
 import type { Segment } from '../engine/planner';
 import { createRng } from '../engine/rng';
-import type { LayoutId, ReactionModuleId } from '../engine/types';
+import { LOGIC_EXERCISE_IDS, type LayoutId, type LogicExerciseId, type ReactionModuleId } from '../engine/types';
 import { memoryKeysHint, memoryParams, type MemoryMode } from '../modules/memory/params';
 import { COLOR_NAMES } from '../modules/reaction/common';
 import type { SzmrParams } from '../modules/reaction/szmr';
 import { EXERCISES, reactionModules } from '../modules/registry';
 import { blockInstruction, buildBlock, plainInstruction, planBlock, type BlockPlan, type PlanContext } from './blocks';
-import { instructionView, keyMeanings } from './instructionView';
+import { LOGIC_KEYS, LOGIC_RULES, instructionView, keyMeanings } from './instructionView';
 import { SERIES_KEYS_HINT, TABLE_KEYS_HINT } from './steps';
 
 type ReactionPlan = Extract<BlockPlan, { kind: 'reaction' }>;
@@ -345,5 +345,76 @@ describe('instructionView (spec §8.4)', () => {
         'Усиленное',
       ]);
     });
+  });
+});
+
+describe('the rule screen of a «Счёт и логика» set (spec §8.4, LOGIC_RULES, LOGIC_KEYS)', () => {
+  const DIGITS = { key: '0–9', meaning: 'цифры' };
+  const COMMA = { key: ',', meaning: 'запятая' };
+  const SLASH = { key: '/', meaning: 'дробь' };
+  const ENTER = { key: 'Enter', meaning: 'ответить' };
+  const SPACE = { key: 'Пробел', meaning: 'пропустить (засчитается как ошибка)' };
+  const PICK = { key: '1–5', meaning: 'выбрать' };
+  const MENTAL_KEYS = [DIGITS, COMMA, ENTER, SPACE];
+  const PERCENT_KEYS = [DIGITS, COMMA, SLASH, ENTER, SPACE];
+  const WORD_KEYS = [PICK, ENTER, SPACE];
+
+  /** The table of §8.4: the rule lines (« · » in the table) and the keys of each exercise. */
+  const TABLE: ReadonlyArray<readonly [LogicExerciseId, readonly string[], readonly { key: string; meaning: string }[]]> = [
+    ['mental', ['Реши пример в уме и введи ответ.'], MENTAL_KEYS],
+    ['written', ['Вычисли на бумаге, в столбик, и введи ответ.', 'Приготовь бумагу и ручку.'], MENTAL_KEYS],
+    [
+      'percent',
+      ['Реши задание и введи число.', 'Дробь пиши через косую черту: 2/5. Смешанное число — через пробел: 1 3/4.', 'Если ответ не делится нацело, пиши дробью: 33 1/3.'],
+      PERCENT_KEYS,
+    ],
+    ['problems', ['Реши задачу и введи число.', 'Единица ответа уже стоит рядом с полем — её вводить не нужно.', 'Считать можно на бумаге.'], PERCENT_KEYS],
+    ['numseries', ['Найди правило и введи следующее число.', 'Если в ряду ошибка — введи число, которое должно стоять на её месте.'], PERCENT_KEYS],
+    ['words', ['Выбери ответ.'], WORD_KEYS],
+    ['proverbs', ['Сравни смысл фраз и выбери ответ.', 'Если нужно найти две фразы — отметь обе.'], WORD_KEYS],
+    [
+      'inference',
+      [
+        'Считай утверждения верными, даже если в жизни бывает иначе.',
+        'Верно — вывод точно следует; неверно — точно ошибочен; неопределённо — нельзя сказать наверняка. „Некоторые“ — хотя бы один, а может, и все.',
+        'Если даны слова вразброс — реши, можно ли собрать из всех них предложение.',
+      ],
+      WORD_KEYS,
+    ],
+    ['details', ['Сравни строки в каждой паре знак за знаком.', 'Введи, в скольких парах они совпадают полностью.'], [DIGITS, ENTER, SPACE]],
+  ];
+
+  it('the nine exercises: the rule and the keys of the table word for word', () => {
+    expect(TABLE.map(([e]) => e)).toEqual([...LOGIC_EXERCISE_IDS]);
+    for (const [exercise, rule, keys] of TABLE) {
+      expect(LOGIC_RULES[exercise]).toEqual(rule);
+      expect(LOGIC_KEYS[exercise]).toEqual(keys);
+    }
+  });
+
+  it('the view: title, paper, the rule a line per sentence group, the keys, the alias; «12 заданий» in partsLine', () => {
+    const view = instructionView({ kind: 'taskset', exercise: 'inference', size: 12 }, 'keyboard', NO_PARTS);
+    expect(view).toEqual({
+      exercise: 'inference',
+      title: 'Логические выводы',
+      world: 'paper',
+      partLabel: null,
+      partsLine: '12 заданий',
+      rule: LOGIC_RULES.inference.join('\n'),
+      keys: WORD_KEYS,
+      keysNote: null,
+      badges: [],
+      alias: `На отборе это называют: ${EXERCISES.inference.alias}.`,
+    });
+    expect(instructionView({ kind: 'taskset', exercise: 'mental', size: 21 }, 'pult', { ...NO_PARTS, parts: 3, minutes: 2 }).partsLine).toBe('21 задание');
+    expect(instructionView({ kind: 'taskset', exercise: 'written', size: 3 }, 'keyboard', NO_PARTS).partsLine).toBe('3 задания');
+    expect(instructionView({ kind: 'taskset', exercise: 'words', size: 16 }, 'keyboard', { ...NO_PARTS, part: { k: 2, n: 2 } }).partLabel).toBe('Часть 2 из 2');
+  });
+
+  it('a set has no module text and no block step: plainInstruction is empty, buildBlock refuses it', () => {
+    const plan: BlockPlan = { kind: 'taskset', exercise: 'mental', size: 20 };
+    expect(plainInstruction(plan, 'keyboard')).toEqual({ text: '', keysHint: '' });
+    expect(blockInstruction(plan, 'keyboard')).toEqual({ text: '', keysHint: '' });
+    expect(() => buildBlock(plan, 1, 'keyboard', new Map())).toThrow(RangeError);
   });
 });

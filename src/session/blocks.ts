@@ -19,6 +19,7 @@ import {
   type FamilyId,
   type InputKey,
   type LayoutId,
+  type LogicExerciseId,
   type ModuleId,
   type ReactionModuleId,
   type SeriesRatingKey,
@@ -240,7 +241,12 @@ export type BlockPlan =
    */
   | { kind: 'memory'; protocol: 'fixed' | 'span'; L: number; mode: MemoryMode; params: MemoryParams; count: number; overload: boolean }
   /** Training items carry their own limits (R36); `totalLimitMs` is the diagnostic's block limit. */
-  | { kind: 'numseries'; diagnostic: boolean; count: number; totalLimitMs: number | null };
+  | { kind: 'numseries'; diagnostic: boolean; count: number; totalLimitMs: number | null }
+  /**
+   * A «Счёт и логика» set of `size` tasks (spec §4.4): buildSet (taskSet.ts) builds it, the controller plays it (task
+   * I2a2). It has no module instruction — its rule is LOGIC_RULES (instructionView) — and no step of buildBlock.
+   */
+  | { kind: 'taskset'; exercise: LogicExerciseId; size: number };
 
 export type BlockStep = StepOf<'reaction_block'> | StepOf<'table_block'> | StepOf<'numseries_block'> | StepOf<'memory_block'>;
 
@@ -541,7 +547,7 @@ export function blockInstruction(plan: BlockPlan, layout: LayoutId): { text: str
     const prefix = plan.overload ? overloadBandPrefix(played) : '';
     return { text: `${prefix}${text} Нагрузка: ${played}.`, keysHint };
   }
-  if (plan.kind === 'numseries' || !plan.overload) return { text, keysHint };
+  if (plan.kind === 'numseries' || plan.kind === 'taskset' || !plan.overload) return { text, keysHint };
   return { text: (plan.kind === 'reaction' ? OVERLOAD_SOUND_PREFIX : OVERLOAD_PREFIX) + text, keysHint };
 }
 
@@ -569,6 +575,9 @@ export function plainInstruction(plan: BlockPlan, layout: LayoutId): { text: str
         text: plan.diagnostic ? seriesDiagnosticInstruction(plan.count, plan.totalLimitMs) : SERIES_INSTRUCTION_TRAINING,
         keysHint: SERIES_KEYS_HINT,
       };
+    case 'taskset':
+      // A set has no module text: instructionView shows LOGIC_RULES. Every set of a segment has one rule (partRule).
+      return { text: '', keysHint: '' };
   }
 }
 
@@ -736,6 +745,8 @@ export function buildBlock(
         paramsJson: JSON.stringify({ items: items.length, itemLimitsMs: items.map((it) => it.timeLimitMs), totalLimitMs }),
       };
     }
+    case 'taskset':
+      throw new RangeError(`buildBlock: a set of ${plan.exercise} is built by buildSet (taskSet.ts), not as a block step`);
   }
 }
 

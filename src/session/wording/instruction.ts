@@ -27,6 +27,11 @@ export function partsLine(parts: number | null, minutes: number | null): string 
   return `${count}, около ${String(m)} ${plural(m, 'минуты', 'минут', 'минут')}`;
 }
 
+/** The number of tasks of a set (spec §8.4: in partsLine, not in a badge): «12 заданий», «1 задание», «3 задания». */
+export function tasksLine(n: number): string {
+  return `${String(n)} ${plural(n, 'задание', 'задания', 'заданий')}`;
+}
+
 /** «Часть 3 из 5». */
 export function partLabel(k: number, n: number): string {
   return `Часть ${String(k)} из ${String(n)}`;

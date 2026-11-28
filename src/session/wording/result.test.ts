@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { NBSP } from '../../engine/text';
-import type { DetailId, DetailRef, ExerciseOutcome, FlagId, ResultFlag, TipId, TipRef } from '../resultModel';
+import type { PatternId } from '../../engine/types';
+import { patternNames } from '../../modules/tasks/names';
+import type { DetailId, DetailRef, ExerciseOutcome, FlagId, Mistake, ResultFlag, TipId, TipRef } from '../resultModel';
 import { resultCard, shownBandLabel, timeText, verdictWord, warmupLine } from './result';
 
 /** Expected strings: «~» stands for the no-break space between a number and its unit. */
@@ -20,6 +22,7 @@ function outcome(over: Partial<ExerciseOutcome> = {}): ExerciseOutcome {
     difficulty: null,
     flags: [],
     details: [],
+    mistakes: [],
     parts: 5,
     ...over,
   };
@@ -69,9 +72,10 @@ describe('the title (spec §7.2, the table of identities)', () => {
     expect(view(outcome({ exercise: 'pzmr', identity: 'warmup' })).title).toBe('Разминка');
   });
 
-  it('the world comes from the outcome; mistakes stay empty until the sets come (I2a1)', () => {
+  it('the world comes from the outcome; a result without mistakes has none', () => {
     expect(view(outcome()).world).toBe('device');
     expect(view(outcome({ exercise: 'numseries', identity: 'set', world: 'paper' })).world).toBe('paper');
+    expect(view(outcome({ exercise: 'mental', identity: 'set', world: 'paper' })).title).toBe('Устный счёт');
     expect(view(outcome()).mistakes).toEqual([]);
   });
 });
@@ -190,8 +194,7 @@ const TIPS: Readonly<Record<TipId, readonly [TipRef, string]>> = {
   m_better: [{ id: 'm_better' }, 'Запоминаешь лучше обычного.'],
   m_good: [{ id: 'm_good' }, 'Хорошо держишь ряд в памяти.'],
   s_timeouts: [{ id: 's_timeouts', n: 4 }, '4 задания не успел. Сначала точность — скорость придёт сама.'],
-  // Rule 2 needs the names of the kind of task (patternNames, I2a1): until then the text of rule 3.
-  s_pattern: [{ id: 's_pattern', pattern: 'arith' }, 'Ошибки в разных заданиях — посмотри разбор.'],
+  s_pattern: [{ id: 's_pattern', pattern: 'arith' }, 'Чаще всего ошибался в заданиях на ряды с постоянным шагом. Найди разность соседних чисел: она одна и та же.'],
   s_scattered: [{ id: 's_scattered' }, 'Ошибки в разных заданиях — посмотри разбор.'],
   s_all_correct: [{ id: 's_all_correct' }, 'Все ответы верные.'],
 };
@@ -211,6 +214,20 @@ describe('the tip (spec §7.4)', () => {
 
   it('no tip without a counted block', () => {
     expect(view(outcome({ tip: null })).tip).toBeNull();
+  });
+
+  it('rule 2 of the sets names the kind by patternNames: its tipName and its advice, a family of number series too', () => {
+    const tip = (pattern: PatternId): string | null => view(outcome({ exercise: 'mental', identity: 'set', tip: { id: 's_pattern', pattern } })).tip;
+    const names = patternNames('m_chain');
+    expect(tip('m_chain')).toBe(`Чаще всего ошибался в заданиях ${names.tipName}. ${names.advice}`);
+    expect(tip('m_chain')).toBe('Чаще всего ошибался в заданиях на счёт цепочкой. Считай строго слева направо и держи в уме только последний результат.');
+    expect(tip('letters')).toBe(`Чаще всего ошибался в заданиях ${patternNames('letters').tipName}. ${patternNames('letters').advice}`);
+  });
+
+  it('rule 2 without a kind, or of a kind without names, says what rule 3 says', () => {
+    const scattered = 'Ошибки в разных заданиях — посмотри разбор.';
+    expect(view(outcome({ tip: { id: 's_pattern' } })).tip).toBe(scattered);
+    expect(view(outcome({ tip: { id: 's_pattern', pattern: 'digitsum' } })).tip).toBe(scattered);
   });
 });
 
@@ -320,6 +337,8 @@ const DETAILS: Readonly<Record<DetailId, readonly [DetailRef, Partial<ExerciseOu
   set_skipped: [d('set_skipped', [0]), { exercise: 'numseries', identity: 'set' }, 'Пропустил', '0'],
   set_mean_time: [d('set_mean_time', [16.3]), { exercise: 'numseries', identity: 'set' }, 'Среднее время на задание', '16,3~с'],
   set_limit: [d('set_limit', [30]), { exercise: 'numseries', identity: 'set' }, 'Времени на задание', 'до 30~с'],
+  set_kind: [d('set_kind', [3, 3], 'm_fracof'), { exercise: 'mental', identity: 'set' }, 'дробь от числа', '3 из 3'],
+  set_lesson: [d('set_lesson', [], 'chain'), { exercise: 'mental', identity: 'set' }, 'Как решать', 'Счёт цепочкой'],
   run_signals: [d('run_signals', [70]), { identity: 'long_run' }, 'Сигналов подряд', '70'],
   run_errors: [d('run_errors', [2]), { identity: 'long_run' }, 'Ошибок', '2'],
   run_early: [d('run_early', [0]), { identity: 'long_run' }, 'Раньше сигнала', '0'],
@@ -707,5 +726,60 @@ describe('fix round 1: band labels, cost, the key number in «Подробнее
       pair('В начале, середине и конце', '29 / 31 / 33~мс'),
       pair('Перекос', 'нет'),
     ]);
+  });
+});
+
+describe('the mistakes of a set (spec §7.3, §8.8)', () => {
+  const unit: Mistake['task'] = {
+    id: 't_x:5',
+    exercise: 'problems',
+    pattern: 'm_mul',
+    seed: 5,
+    targetD: 1010,
+    difficulty: 1020,
+    prompt: { kind: 'text', text: 'Цену 800 руб. снизили на 20 %, потом подняли на 20 %. Сколько стоит товар теперь?', lines: [] },
+    answer: { kind: 'number', value: { n: 768, d: 1 }, forms: ['integer', 'decimal', 'fraction', 'mixed'], reduced: false, display: 'integer', places: null, unitLabel: 'руб.' },
+    solution: ['После скидки: 800 × 0,8 = 640.', 'После наценки: 640 × 1,2 = 768.', 'Ответ: 768 руб.'],
+    column: null,
+    baseLimitMs: 60_000,
+    params: {},
+  };
+  const choice: Mistake['task'] = {
+    ...unit,
+    id: 'v_antonym:3',
+    exercise: 'words',
+    pattern: 'v_antonym',
+    seed: 3,
+    prompt: { kind: 'choice', stem: 'Какое слово противоположно по смыслу слову «смелый»?', context: [], options: ['весёлый', 'храбрый', 'трусливый', 'честный', 'сильный'], order: [4, 1, 0, 3, 2] },
+    answer: { kind: 'choice', key: 0, options: 5 },
+    solution: ['Смелый идёт навстречу опасности, трусливый от неё убегает.'],
+  };
+
+  it('a MistakeView per mistake in order: the task, the given answer, the right one with its unit, the steps without «Ответ: …»', () => {
+    const card = view(outcome({ exercise: 'problems', identity: 'set', world: 'paper', mistakes: [{ task: unit, given: '800', reason: 'wrong' }, { task: choice, given: '#5', reason: 'wrong' }] }));
+    expect(card.mistakes).toEqual([
+      {
+        prompt: unit.prompt,
+        given: '800',
+        right: nb('768~руб.'),
+        solution: ['После скидки: 800 × 0,8 = 640.', 'После наценки: 640 × 1,2 = 768.'],
+        column: null,
+        flagRef: { pattern: 'm_mul', seed: 5, targetD: 1010, given: '800' },
+      },
+      {
+        prompt: choice.prompt,
+        given: 'весёлый',
+        right: 'трусливый',
+        solution: ['Смелый идёт навстречу опасности, трусливый от неё убегает.'],
+        column: null,
+        flagRef: { pattern: 'v_antonym', seed: 3, targetD: 1010, given: '#5' },
+      },
+    ]);
+  });
+
+  it('no answer reads «—»; the flag keeps null', () => {
+    const [m] = view(outcome({ identity: 'set', mistakes: [{ task: unit, given: null, reason: 'timeout' }] })).mistakes;
+    expect(m?.given).toBe('—');
+    expect(m?.flagRef.given).toBeNull();
   });
 });

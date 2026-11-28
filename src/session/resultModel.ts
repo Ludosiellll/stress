@@ -3,10 +3,24 @@ import { isCountedSession, movesLevel, storedBand } from '../engine/derive';
 import { NORMS } from '../engine/norms';
 import { COND_PAIRS } from '../engine/reaction/conditions';
 import { mean, median } from '../engine/stats';
-import { isBandModule, isModuleId, isReactionModule, type BlockFlag, type ExerciseId, type ModuleId, type PatternId } from '../engine/types';
+import {
+  isBandModule,
+  isLogicExerciseId,
+  isModuleId,
+  isPatternId,
+  isReactionModule,
+  patternOwner,
+  type BlockFlag,
+  type BlockModuleId,
+  type ExerciseId,
+  type PatternId,
+} from '../engine/types';
 import { EPS, higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf, whole, type KeyKind, type VerdictId } from '../engine/verdict';
+import { TRAINING_SERIES_PATTERNS } from '../modules/numseries/tasks';
+import { definitionOf } from '../modules/tasks/registry';
+import type { TaskItem } from '../modules/tasks/types';
 import { normSamples, parseObject } from './blockHistory';
-import { displayedCost, ERROR_KINDS } from './steps';
+import { displayedCost, ERROR_KINDS, type SetItemResult } from './steps';
 import { readTestFormat } from './testFormat';
 
 /**
@@ -133,6 +147,8 @@ export type DetailId =
   | 'set_skipped'
   | 'set_mean_time'
   | 'set_limit'
+  | 'set_kind'
+  | 'set_lesson'
   | 'run_signals'
   | 'run_errors'
   | 'run_early'
@@ -145,7 +161,7 @@ export type DetailId =
 export interface DetailRef {
   id: DetailId;
   nums: readonly number[];
-  /** Data, not words: the stored label of a band, a memory mode. */
+  /** Data, not words: the stored label of a band, a memory mode, the kind of a set_kind row, the lesson of set_lesson. */
   text: string | null;
   /** The date of the best result. */
   at: string | null;
@@ -180,7 +196,16 @@ export interface ExerciseOutcome {
   /** По убыванию важности (§7.7). */
   flags: ResultFlag[];
   details: DetailRef[];
+  /** Наборы: неверные задания по порядку. */
+  mistakes: Mistake[];
   parts: number;
+}
+
+/** A wrong task of a set (spec §7.3): the task as it was shown, the given answer (null — none) and why it is wrong. */
+export interface Mistake {
+  task: TaskItem;
+  given: string | null;
+  reason: 'wrong' | 'timeout' | 'skipped';
 }
 
 /** Числа прошлых результатов по ключу `${exercise}|${identity}|${variant}`: что нужно для «обычно», «лучшего» и графиков. */
@@ -290,7 +315,7 @@ function memoryShare(r: Read): number | null {
 const memoryMode = (r: Read): string | null => text(r.summary, 'mode') ?? text(r.params, 'mode');
 
 type CondModule = keyof typeof COND_PAIRS;
-const isCondModule = (m: ModuleId): m is CondModule => m in COND_PAIRS;
+const isCondModule = (m: ExerciseId): m is CondModule => m in COND_PAIRS;
 
 /**
  * The two condition rows of «Подробнее» and their cost (ruling U-R9): each row is the median over the counted blocks of
@@ -318,11 +343,17 @@ const BIAS_MS = 15;
 
 // ---------- one selection of a result's blocks ----------
 
-/** A segment's kind of play: a set (number series), a warm-up, a long run, or an exercise played (main, a mix, boosted). */
+/**
+ * A segment's kind of play: a set (of «Счёт и логика»; number series of 0.3.0 too), a warm-up, a long run, or an
+ * exercise played (main, a mix, boosted).
+ */
 type SegmentClass = 'set' | 'warmup' | 'long_run' | 'play';
 
+/** A block of an exercise with a result: of the 11 modules or of the nine «Счёт и логика» exercises (not «Как на тесте»). */
+const isExercise = (m: BlockModuleId): m is ExerciseId => isModuleId(m) || isLogicExerciseId(m);
+
 function classOf(row: BlockRow): SegmentClass {
-  if (row.module === 'numseries') return 'set';
+  if (isLogicExerciseId(row.module)) return 'set';
   if (row.flags.includes('warmup')) return 'warmup';
   if (row.flags.includes('test_format')) return 'long_run';
   return 'play';
@@ -348,7 +379,7 @@ function segmentsOf(rows: readonly BlockRow[]): BlockRow[][] {
 }
 
 interface Selection {
-  exercise: ModuleId;
+  exercise: ExerciseId;
   identity: ResultIdentity;
   variant: string;
   kind: KeyKind;
@@ -380,10 +411,9 @@ const UNITS: Readonly<Record<KeyKind, KeyUnit>> = {
   set_correct: 'count',
 };
 
-function kindOf(exercise: ModuleId): KeyKind {
+function kindOf(exercise: ExerciseId): KeyKind {
+  if (isLogicExerciseId(exercise)) return 'set_correct';
   switch (exercise) {
-    case 'numseries':
-      return 'set_correct';
     case 'rdo':
       return 'miss_ms';
     case 'gorbov':
@@ -430,7 +460,7 @@ const schulteSize = (r: Read): number | null => {
  * block without a band, before 0.3.0, is a variant of its own); «Поиск чисел» — the size of the most blocks (the larger
  * one on a tie); one otherwise. Without a counted block the variant is named by every block of the result.
  */
-function variantOf(exercise: ModuleId, identity: ResultIdentity, result: Read[], counted: Read[]): { variant: string; blocks: Read[] } {
+function variantOf(exercise: ExerciseId, identity: ResultIdentity, result: Read[], counted: Read[]): { variant: string; blocks: Read[] } {
   const pool = counted.length > 0 ? counted : result;
   let chosen: { variant: string; blocks: Read[] } | null = null;
   if (identity === 'main' && isBandModule(exercise)) chosen = largestGroup(pool, (r) => storedBand(r.row.paramsJson), 'band');
@@ -452,7 +482,7 @@ function meanShown(kind: KeyKind, xs: readonly (number | null)[]): number | null
 }
 
 /** The key number (§7.2, «Число результата») of the counted blocks of the variant. */
-function measure(exercise: ModuleId, identity: ResultIdentity, kind: KeyKind, blocks: readonly Read[]): Pick<Selection, 'value' | 'of' | 'unfinished'> {
+function measure(exercise: ExerciseId, identity: ResultIdentity, kind: KeyKind, blocks: readonly Read[]): Pick<Selection, 'value' | 'of' | 'unfinished'> {
   const plain = (value: number | null): Pick<Selection, 'value' | 'of' | 'unfinished'> => ({ value, of: null, unfinished: false });
   if (identity === 'long_run') return plain(medianShown(kind, blocks.map((r) => readTestFormat(r.row.summaryJson)?.mean ?? null)));
   switch (kind) {
@@ -476,12 +506,12 @@ function measure(exercise: ModuleId, identity: ResultIdentity, kind: KeyKind, bl
   }
 }
 
-/** A segment of one of the 11 modules; any other has no result here (a set of «Счёт и логика», «Как на тесте»). */
+/** A segment of an exercise (isExercise); «Как на тесте» has no result here (its result is mockResult). */
 function select(segment: readonly BlockRow[]): Selection {
   const parts = segment.map(readBlock);
   const first = parts[0] as Read;
   const exercise = first.row.module;
-  if (!isModuleId(exercise)) throw new RangeError(`no result of a block of ${exercise}`);
+  if (!isExercise(exercise)) throw new RangeError(`no result of a block of ${exercise}`);
   const cls = classOf(first.row);
   const played = parts.filter((r) => !has(r, 'overload'));
   const identity: ResultIdentity =
@@ -541,7 +571,7 @@ function inTimeOrder(rows: readonly BlockRow[]): BlockRow[] {
 /**
  * Числа прошлых результатов: one entry per result of the counted sessions (diagnostics never), keyed by exercise,
  * identity and variant, `at` its first block's start, in time order. A result without a number is kept with value null;
- * a block of an unknown session and a segment that is no ModuleId (spec §10.1) are left out.
+ * a block of an unknown session and a segment of «Как на тесте» (spec §10.1) are left out.
  */
 export function buildResultHistory(blocks: readonly BlockRow[], sessions: readonly SessionRow[]): ResultHistory {
   const kinds = new Map(sessions.map((s) => [s.id, s.kind]));
@@ -556,7 +586,7 @@ export function buildResultHistory(blocks: readonly BlockRow[], sessions: readon
   const history = new Map<string, HistoryEntry[]>();
   for (const [sessionId, rows] of bySession) {
     for (const segment of segmentsOf(inTimeOrder(rows))) {
-      if (!isModuleId((segment[0] as BlockRow).module)) continue;
+      if (!isExercise((segment[0] as BlockRow).module)) continue;
       const s = select(segment);
       const entry: HistoryEntry = { at: s.at, sessionId, value: s.value, of: s.of };
       const key = historyKey(s);
@@ -597,7 +627,7 @@ const COST_TIPS: Readonly<Record<CondModule, TipId>> = { stroop: 'r_stroop_cost'
 /** Rule 7 of §7.4 holds from this cost on. */
 const COST_TIP_MS = 120;
 
-function costTip(module: ModuleId, blocks: readonly Read[]): TipRef | null {
+function costTip(module: ExerciseId, blocks: readonly Read[]): TipRef | null {
   if (!isCondModule(module)) return null;
   const { cost } = conditionNumbers(module, blocks);
   return cost !== null && cost >= COST_TIP_MS ? { id: COST_TIPS[module], ms: cost } : null;
@@ -645,23 +675,80 @@ function memoryTip(s: Selection, verdict: Verdict | null): TipRef | null {
   return { id: 'm_good' };
 }
 
-/** The items of the stored series blocks: whether each ran out of time and whether it was skipped. */
-function seriesItems(blocks: readonly Read[]): Array<{ timeout: boolean; skipped: boolean; timeMs: number | null }> {
+/** A stored task of a set: of 0.4.0 (§10.3: pattern, correct, reason) or of a number-series block of 0.3.0 (given, skipped). */
+interface SetTask {
+  timeout: boolean;
+  skipped: boolean;
+  timeMs: number | null;
+  /** The kind; null in a block of 0.3.0 or when it cannot be read. */
+  pattern: PatternId | null;
+  correct: boolean | null;
+}
+
+/** The tasks of the stored set blocks: a task without an answer that was not skipped ran out of time. */
+function setTasks(blocks: readonly Read[]): SetTask[] {
   return blocks.flatMap((r) =>
-    (list(r.summary, 'items') ?? []).flatMap((it) => {
+    (list(r.summary, 'items') ?? []).flatMap((it): SetTask[] => {
       if (typeof it !== 'object' || it === null) return [];
       const item = it as Json;
-      const skipped = item['skipped'] === true;
-      return [{ timeout: !skipped && item['given'] === null, skipped, timeMs: num(item, 'timeMs') }];
+      const skipped = item['skipped'] === true || item['reason'] === 'skipped';
+      const pattern = text(item, 'pattern');
+      const correct = item['correct'];
+      return [
+        {
+          timeout: item['reason'] === 'timeout' || (!skipped && item['given'] === null),
+          skipped,
+          timeMs: num(item, 'timeMs'),
+          pattern: pattern !== null && isPatternId(pattern) ? pattern : null,
+          correct: typeof correct === 'boolean' ? correct : null,
+        },
+      ];
     }),
   );
 }
 
-/** Sets (§7.4); the rule on the weakest kind of task needs the tasks of a set of 0.4.0 (they come with the set items). */
+/** A kind of a set and its tasks: `correct` of `n`. */
+interface SetKind {
+  pattern: PatternId;
+  n: number;
+  correct: number;
+}
+
+/**
+ * A kind the card can name: one of the exercise's own, of number series only the trained ones (TRAINING_SERIES_PATTERNS:
+ * the held-out families have no names, §2.13).
+ */
+function namedKind(exercise: ExerciseId, p: PatternId): boolean {
+  if (patternOwner(p) !== exercise) return false;
+  return exercise !== 'numseries' || (TRAINING_SERIES_PATTERNS as readonly PatternId[]).includes(p);
+}
+
+/** The kinds of the tasks of a set (0.4.0), in the order they were first met, with their counts. */
+function setKinds(exercise: ExerciseId, tasks: readonly SetTask[]): SetKind[] {
+  const kinds = new Map<PatternId, SetKind>();
+  for (const task of tasks) {
+    if (task.pattern === null || task.correct === null || !namedKind(exercise, task.pattern)) continue;
+    const kind = kinds.get(task.pattern) ?? { pattern: task.pattern, n: 0, correct: 0 };
+    kinds.set(task.pattern, { ...kind, n: kind.n + 1, correct: kind.correct + (task.correct ? 1 : 0) });
+  }
+  return [...kinds.values()];
+}
+
+/** Rule 2 of the sets: a kind with two errors or more. */
+const KIND_ERRORS = 2;
+
+/**
+ * Sets (§7.4): (1) 30 % of the tasks or more ran out of time; (2) the kind with the most errors, at least two — the one
+ * met first on a tie (a set of 0.4.0: its tasks name their kinds); (3) an error; (4) none.
+ */
 function setTip(s: Selection): TipRef | null {
   if (s.value === null || s.of === null) return null;
-  const timeouts = seriesItems(s.counted).filter((it) => it.timeout).length;
+  const tasks = setTasks(s.counted);
+  const timeouts = tasks.filter((it) => it.timeout).length;
   if (s.of > 0 && timeouts / s.of >= 0.3) return { id: 's_timeouts', n: timeouts };
+  const errors = (k: SetKind): number => k.n - k.correct;
+  const weakest = setKinds(s.exercise, tasks).reduce<SetKind | null>((a, k) => (errors(k) >= KIND_ERRORS && (a === null || errors(k) > errors(a)) ? k : a), null);
+  if (weakest !== null) return { id: 's_pattern', pattern: weakest.pattern };
   return { id: s.of - s.value >= 1 ? 's_scattered' : 's_all_correct' };
 }
 
@@ -683,13 +770,44 @@ function tipOf(s: Selection, verdict: Verdict | null): TipRef | null {
 }
 
 const LEVEL_STEP = 0.5;
+/** §7.5, sets: the rating moves the words from 15 on. */
+const RATING_STEP = 15;
+
+type Difficulty = NonNullable<ExerciseOutcome['difficulty']>;
+
+/** §7.5: the reason, only where the words and the verdict part; `evenness` — the evenness rule held the last block. */
+function reasonOf(s: Selection, change: Difficulty['change'], verdict: Verdict | null, evenness: boolean): Difficulty['reason'] {
+  if (change === 'easier' && (verdict === 'better' || verdict === 'usual' || verdict === 'first')) {
+    return s.parts.some((r) => has(r, 'discarded')) ? 'interrupted' : 'errors';
+  }
+  if (change === 'harder' && verdict === 'worse') return 'accurate';
+  if (change === 'same' && verdict === 'better' && evenness) return 'uneven';
+  return null;
+}
+
+/**
+ * §7.5, sets: the rating and the pace before the first block of the result and after its last (summaryJson). Harder: the
+ * rating rose by 15 or more or the pace rose, and neither the rating fell by 15 nor the pace; easier the mirror; else the
+ * same. None for a block without them (number series of 0.3.0).
+ */
+function setDifficulty(s: Selection, verdict: Verdict | null): ExerciseOutcome['difficulty'] {
+  const first = s.result[0]?.summary ?? null;
+  const last = s.result.at(-1)?.summary ?? null;
+  const [rb, ra, pb, pa] = [num(first, 'ratingBefore'), num(last, 'ratingAfter'), num(first, 'paceBefore'), num(last, 'paceAfter')];
+  if (rb === null || ra === null || pb === null || pa === null) return null;
+  const up = ra - rb >= RATING_STEP - EPS || pa > pb;
+  const down = ra - rb <= -RATING_STEP + EPS || pa < pb;
+  const change = up && !down ? 'harder' : down && !up ? 'easier' : 'same';
+  return { change, reason: reasonOf(s, change, verdict, false) };
+}
 
 /**
  * §7.5: a main result's level change, lAfter of its last level-moving block minus lBefore of its first; the reason only
- * where the words and the verdict part. Long runs, boosted exercises and the warm-up have none; a set's comes with the
- * set's rating and pace.
+ * where the words and the verdict part. Long runs, boosted exercises and the warm-up have none; a set's comes from its
+ * rating and pace (setDifficulty).
  */
 function difficultyOf(s: Selection, verdict: Verdict | null): ExerciseOutcome['difficulty'] {
+  if (s.identity === 'set') return setDifficulty(s, verdict);
   if (s.identity !== 'main') return null;
   const moving = s.result.filter((r) => movesLevel(r.row.flags));
   const first = moving[0];
@@ -697,15 +815,7 @@ function difficultyOf(s: Selection, verdict: Verdict | null): ExerciseOutcome['d
   if (first === undefined || last === undefined) return null;
   const delta = last.row.lAfter - first.row.lBefore;
   const change = delta >= LEVEL_STEP - EPS ? 'harder' : delta <= -LEVEL_STEP + EPS ? 'easier' : 'same';
-  let reason: NonNullable<ExerciseOutcome['difficulty']>['reason'] = null;
-  if (change === 'easier' && (verdict === 'better' || verdict === 'usual' || verdict === 'first')) {
-    reason = s.parts.some((r) => has(r, 'discarded')) ? 'interrupted' : 'errors';
-  } else if (change === 'harder' && verdict === 'worse') {
-    reason = 'accurate';
-  } else if (change === 'same' && verdict === 'better' && heldByEvenness(last)) {
-    reason = 'uneven';
-  }
-  return { change, reason };
+  return { change, reason: reasonOf(s, change, verdict, heldByEvenness(last)) };
 }
 
 /** A sound that should have played and did not: a reaction block's audioPlayed, a memory card stored without its sound. */
@@ -758,7 +868,7 @@ const CONDITION_ROWS: Readonly<Record<keyof typeof COND_PAIRS, readonly [DetailI
 };
 
 /** «Цвет и слово совпадают: 520 мс» · «Не совпадают: 610 мс» · «Несовпадение замедляет на 90 мс» (conditionNumbers, U-R9). */
-function conditionDetails(exercise: ModuleId, blocks: readonly Read[]): DetailRef[] {
+function conditionDetails(exercise: ExerciseId, blocks: readonly Read[]): DetailRef[] {
   if (!isCondModule(exercise)) return [];
   const [fastId, slowId, costId] = CONDITION_ROWS[exercise];
   const out: DetailRef[] = [];
@@ -770,7 +880,7 @@ function conditionDetails(exercise: ModuleId, blocks: readonly Read[]): DetailRe
 }
 
 /** «Для сравнения: у большинства людей …» (§7.6): when the old norm rule applies to a counted block. */
-function normDetail(exercise: ModuleId, blocks: readonly Read[]): DetailRef[] {
+function normDetail(exercise: ExerciseId, blocks: readonly Read[]): DetailRef[] {
   if (exercise !== 'pzmr' && exercise !== 'szmr') return [];
   const id = exercise === 'pzmr' ? 'pzmrMean' : 'szmrMean';
   if (!blocks.some((r) => normSamples(r.row, 'training').some((n) => n.id === id))) return [];
@@ -880,19 +990,36 @@ function memoryDetails(s: Selection): DetailRef[] {
   return out;
 }
 
+/** The limits of a set block: `limits` of 0.4.0, `itemLimitsMs` of a number-series block of 0.3.0 (§10.3). */
+const limitsOf = (r: Read): readonly unknown[] => list(r.params, 'limits') ?? list(r.params, 'itemLimitsMs') ?? [];
+
+/** «Верно», «Не успел», «Пропустил», the mean time, the longest limit, then «{вид}: c из n» per kind in the order met (§7.6). */
 function setDetails(s: Selection): DetailRef[] {
   if (s.value === null || s.of === null) return [];
-  const items = seriesItems(s.counted);
+  const tasks = setTasks(s.counted);
   const out = [
     row('set_correct', [s.value, s.of]),
-    row('set_timeouts', [items.filter((it) => it.timeout).length]),
-    row('set_skipped', [items.filter((it) => it.skipped).length]),
+    row('set_timeouts', [tasks.filter((it) => it.timeout).length]),
+    row('set_skipped', [tasks.filter((it) => it.skipped).length]),
   ];
-  const meanMs = values(items.map((it) => it.timeMs));
+  const meanMs = values(tasks.map((it) => it.timeMs));
   if (meanMs.length > 0) out.push(row('set_mean_time', [seconds(mean(meanMs))]));
-  const limits = values(s.counted.flatMap((r) => (list(r.params, 'itemLimitsMs') ?? []).map((x) => (typeof x === 'number' ? x : null))));
+  const limits = values(s.counted.flatMap((r) => limitsOf(r).map((x) => (typeof x === 'number' ? x : null))));
   if (limits.length > 0) out.push(row('set_limit', [seconds(Math.max(...limits))]));
+  for (const k of setKinds(s.exercise, tasks)) out.push(row('set_kind', [k.correct, k.n], k.pattern));
   return out;
+}
+
+/** «Как решать» (§7.6): the lesson of the kind a tip by rule 2 names, when the kind has one. */
+function lessonDetail(tip: TipRef | null): DetailRef[] {
+  if (tip?.id !== 's_pattern' || tip.pattern === undefined) return [];
+  const lesson = definitionOf(tip.pattern)?.lesson ?? null;
+  return lesson === null ? [] : [row('set_lesson', [], lesson)];
+}
+
+/** The wrong tasks of a set in their order (§7.3): the given answer and the reason («wrong» without one). */
+function mistakesOf(items: readonly SetItemResult[]): Mistake[] {
+  return items.filter((r) => !r.correct).map((r) => ({ task: r.item.task, given: r.answer.given, reason: r.answer.reason ?? 'wrong' }));
 }
 
 /**
@@ -973,11 +1100,13 @@ function warmupDetails(warmup: WarmupToday | null): DetailRef[] {
 /**
  * The result of one segment (its blocks, just stored) against the history (null: it could not be read — no «обычно», no
  * verdict). «Обычно» takes the results that began before this one, so the history may already hold the segment's own
- * blocks; the reference is the segment's first block (`now` when its date cannot be read). `planned`: the parts the
- * segment was to play («Сыграно частей»); `warmup`: today's warm-up, for the first exercise after it.
+ * blocks; the reference is the segment's first block (`now` when its date cannot be read). `items`: the scored tasks of a
+ * set, for its mistakes (every number comes from the stored blocks, as on Home and in «Результаты»); `planned`: the parts
+ * the segment was to play («Сыграно частей»); `warmup`: today's warm-up, for the first exercise after it.
  */
 export function exerciseOutcome(i: {
   blocks: readonly BlockRow[];
+  items?: readonly SetItemResult[];
   history: ResultHistory | null;
   now: Date;
   planned?: number | null;
@@ -1015,6 +1144,7 @@ export function exerciseOutcome(i: {
   const planned = i.planned ?? null;
   const warmup = i.warmup ?? null;
   const parts = s.parts.length;
+  const tip = tipOf(s, verdict);
   return {
     exercise: s.exercise,
     identity: s.identity,
@@ -1024,15 +1154,17 @@ export function exerciseOutcome(i: {
     unfinished: s.unfinished,
     usual,
     verdict,
-    tip: tipOf(s, verdict),
+    tip,
     difficulty: difficultyOf(s, verdict),
     flags: flagsOf(s, verdict, history, ref, warmup),
     details: [
       ...ownDetails(s),
       ...bestDetail(s, history, ref, refIso),
+      ...lessonDetail(tip),
       ...warmupDetails(warmup),
       ...(planned !== null && parts < planned ? [row('parts_played', [parts, planned])] : []),
     ],
+    mistakes: s.identity === 'set' ? mistakesOf(i.items ?? []) : [],
     parts,
   };
 }
@@ -1040,9 +1172,10 @@ export function exerciseOutcome(i: {
 /**
  * The results of the given sessions by the same function as the card (for Home and «Результаты»): one per segment, in
  * the order asked and then of the blocks (sorted by time here), against the history of every block before it. The
- * warm-up has no card, and a session that is not a training or a free one has no results. Without `planned` and the
- * warm-up the detail rows on them are left out; the numbers and verdicts are those the card showed. `now`: the
- * reference for a block whose date cannot be read (default: the session's own start).
+ * warm-up has no card, and a session that does not count (isCountedSession: training, free, logic) has no results.
+ * Without `planned` and the warm-up the detail rows on them are left out; the numbers and verdicts are those the card
+ * showed; a set has no mistakes here (they need the scored tasks). `now`: the reference for a block whose date cannot
+ * be read (default: the session's own start).
  */
 export function sessionOutcomes(
   blocks: readonly BlockRow[],
@@ -1059,7 +1192,7 @@ export function sessionOutcomes(
     const reference = now ?? new Date(session.startedAt);
     for (const segment of segmentsOf(inTimeOrder(blocks.filter((b) => b.sessionId === id)))) {
       const first = segment[0] as BlockRow;
-      if (!isModuleId(first.module) || classOf(first) === 'warmup') continue;
+      if (!isExercise(first.module) || classOf(first) === 'warmup') continue;
       out.push(exerciseOutcome({ blocks: segment, history, now: reference }));
     }
   }

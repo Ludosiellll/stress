@@ -1,5 +1,5 @@
 import type { SwitchRule } from '../engine/reaction/types';
-import type { ExerciseId, LayoutId } from '../engine/types';
+import type { ExerciseId, LayoutId, LogicExerciseId } from '../engine/types';
 import { COLORS, COLOR_NAMES, stressorsOf } from '../modules/reaction/common';
 import type { PomehParams } from '../modules/reaction/pomeh';
 import { STROOP_COLORS, type StroopParams } from '../modules/reaction/stroop';
@@ -20,6 +20,7 @@ import {
   partLabel,
   partsLine,
   shownRule,
+  tasksLine,
 } from './wording/instruction';
 
 /** The model of the instruction screen (spec §8.4): what the screen shows before an exercise or one of its parts. */
@@ -62,6 +63,53 @@ export interface InstructionOptions {
 }
 
 type ReactionPlan = Extract<BlockPlan, { kind: 'reaction' }>;
+
+/**
+ * The rules of the «Счёт и логика» sets (spec §8.4, the table «Правила упражнений»): one string per line of the rule
+ * (« · » in the table); the screen shows each on a line of its own.
+ */
+export const LOGIC_RULES: Readonly<Record<LogicExerciseId, readonly string[]>> = {
+  mental: ['Реши пример в уме и введи ответ.'],
+  written: ['Вычисли на бумаге, в столбик, и введи ответ.', 'Приготовь бумагу и ручку.'],
+  percent: [
+    'Реши задание и введи число.',
+    'Дробь пиши через косую черту: 2/5. Смешанное число — через пробел: 1 3/4.',
+    'Если ответ не делится нацело, пиши дробью: 33 1/3.',
+  ],
+  problems: ['Реши задачу и введи число.', 'Единица ответа уже стоит рядом с полем — её вводить не нужно.', 'Считать можно на бумаге.'],
+  numseries: ['Найди правило и введи следующее число.', 'Если в ряду ошибка — введи число, которое должно стоять на её месте.'],
+  words: ['Выбери ответ.'],
+  proverbs: ['Сравни смысл фраз и выбери ответ.', 'Если нужно найти две фразы — отметь обе.'],
+  inference: [
+    'Считай утверждения верными, даже если в жизни бывает иначе.',
+    'Верно — вывод точно следует; неверно — точно ошибочен; неопределённо — нельзя сказать наверняка. „Некоторые“ — хотя бы один, а может, и все.',
+    'Если даны слова вразброс — реши, можно ли собрать из всех них предложение.',
+  ],
+  details: ['Сравни строки в каждой паре знак за знаком.', 'Введи, в скольких парах они совпадают полностью.'],
+};
+
+const DIGITS: KeyLine = { key: '0–9', meaning: 'цифры' };
+const COMMA: KeyLine = { key: ',', meaning: 'запятая' };
+const SLASH: KeyLine = { key: '/', meaning: 'дробь' };
+const ENTER: KeyLine = { key: 'Enter', meaning: 'ответить' };
+const SKIP: KeyLine = { key: 'Пробел', meaning: 'пропустить (засчитается как ошибка)' };
+const PICK: KeyLine = { key: '1–5', meaning: 'выбрать' };
+const NUMBER_KEYS: readonly KeyLine[] = [DIGITS, COMMA, ENTER, SKIP];
+const FRACTION_KEYS: readonly KeyLine[] = [DIGITS, COMMA, SLASH, ENTER, SKIP];
+const OPTION_KEYS: readonly KeyLine[] = [PICK, ENTER, SKIP];
+
+/** The keys of the sets (spec §8.4, the column «Клавиши»), a line per key with its meaning. */
+export const LOGIC_KEYS: Readonly<Record<LogicExerciseId, readonly KeyLine[]>> = {
+  mental: NUMBER_KEYS,
+  written: NUMBER_KEYS,
+  percent: FRACTION_KEYS,
+  problems: FRACTION_KEYS,
+  numseries: FRACTION_KEYS,
+  words: OPTION_KEYS,
+  proverbs: OPTION_KEYS,
+  inference: OPTION_KEYS,
+  details: [DIGITS, ENTER, SKIP],
+};
 
 /**
  * The features of each rule of Смена правил on key 0 and key 1, as its instruction names them: a copy of the module's
@@ -121,6 +169,8 @@ function exerciseOf(plan: BlockPlan): ExerciseId {
       return 'memory';
     case 'numseries':
       return 'numseries';
+    case 'taskset':
+      return plan.exercise;
   }
 }
 
@@ -134,7 +184,7 @@ function playsSound(plan: BlockPlan): boolean {
 function badgesOf(plan: BlockPlan, rule: string, o: InstructionOptions): string[] {
   const badges: string[] = [];
   if (plan.kind === 'reaction' && plan.testFormat) badges.push(longSeriesBadge(plan.size));
-  if (plan.kind !== 'numseries' && plan.overload) badges.push(BOOSTED_BADGE);
+  if (plan.kind !== 'numseries' && plan.kind !== 'taskset' && plan.overload) badges.push(BOOSTED_BADGE);
   if (playsSound(plan) && !rule.includes('наушник')) badges.push(SOUND_BADGE);
   if (plan.kind === 'reaction' && o.dayLayout !== null) badges.push(dayKeysBadge(o.dayLayout));
   if (o.warmup === true) badges.push(WARMUP_BADGE);
@@ -148,6 +198,22 @@ function badgesOf(plan: BlockPlan, rule: string, o: InstructionOptions): string[
 export function instructionView(plan: BlockPlan, layout: LayoutId, o: InstructionOptions): InstructionView {
   const exercise = exerciseOf(plan);
   const info = EXERCISES[exercise];
+  const part = o.part === null ? null : partLabel(o.part.k, o.part.n);
+  // A set: the rule and the keys of §8.4, its number of tasks in partsLine; no badges (a set has none of them).
+  if (plan.kind === 'taskset') {
+    return {
+      exercise,
+      title: info.title,
+      world: info.world,
+      partLabel: part,
+      partsLine: tasksLine(plan.size),
+      rule: LOGIC_RULES[plan.exercise].join('\n'),
+      keys: LOGIC_KEYS[plan.exercise],
+      keysNote: null,
+      badges: [],
+      alias: aliasLine(info.alias),
+    };
+  }
   const { text, keysHint } = plainInstruction(plan, layout);
   const rule = shownRule(text);
   const reaction = plan.kind === 'reaction';
@@ -158,7 +224,7 @@ export function instructionView(plan: BlockPlan, layout: LayoutId, o: Instructio
     // Every block plan plays on the device, number series too (Проверка, old-style sessions; §9.1); the catalogue's
     // paper is for the logic sets.
     world: 'device',
-    partLabel: o.part === null ? null : partLabel(o.part.k, o.part.n),
+    partLabel: part,
     partsLine: partsLine(o.parts, o.minutes),
     rule,
     keys: reaction ? plan.keys.map((key, k) => ({ key: keycapLabel(key), meaning: meanings[k] ?? null })) : [],

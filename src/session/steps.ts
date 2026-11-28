@@ -17,6 +17,7 @@ import type { BlockStressors } from '../modules/reaction/common';
 import type { TimedSeriesItem } from '../modules/numseries/generate';
 import type { TableCell, TableParams, TableTaskId } from '../modules/tables/gorbov';
 import type { TableRunResult } from '../modules/tables/score';
+import type { TaskItem } from '../modules/tasks/types';
 import type { BlockAssessment } from './assessment';
 import type { InstructionView } from './instructionView';
 
@@ -173,6 +174,32 @@ export interface SeriesAnswer {
   timeMs: number;
   /** Skipped (F12: Space; F11: not reached before a counted Esc): a wrong answer, whatever `given` says. */
   skipped?: true;
+}
+
+/** A task of a «Счёт и логика» set (spec §11.4): the task, its own time limit and, for «работа над ошибками», its number. */
+export interface SetItem {
+  task: TaskItem;
+  timeLimitMs: number;
+  review: 1 | 2 | 3 | null;
+}
+
+/** One answer of a set (spec §11.4). */
+export interface TaskAnswer {
+  itemId: string;
+  /** Нормализованный ввод или номера вариантов; null — ответа нет. */
+  given: string | null;
+  timeMs: number;
+  reason?: 'timeout' | 'skipped';
+}
+
+/** Оценённое задание набора (src/session/taskSet.ts): из него строятся строки logic_items, рейтинг, темп и разбор ошибок. */
+export interface SetItemResult {
+  item: SetItem;
+  answer: TaskAnswer;
+  correct: boolean;
+  /** Верно и в пределах времени. */
+  success: boolean;
+  dEff: number;
 }
 
 /**
