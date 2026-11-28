@@ -801,12 +801,23 @@ const RATING_STEP = 15;
 
 type Difficulty = NonNullable<ExerciseOutcome['difficulty']>;
 
-/** §7.5: the reason, only where the words and the verdict part; `evenness` — the evenness rule held the last block. */
-function reasonOf(s: Selection, change: Difficulty['change'], verdict: Verdict | null, evenness: boolean): Difficulty['reason'] {
+/**
+ * The tips of a result with a level that name a count of today's errors or misses (§7.4): «7 раз нажал не ту клавишу…»,
+ * «Много лишних нажатий: 9…», «ошибка в одной-двух позициях». «Одна ошибка — почти чисто.» counts one, but never comes
+ * with «Слабее обычного»; a set's tip «{N} заданий не успел» has the set's own reason (U-R35).
+ */
+const COUNT_TIPS: ReadonlySet<TipId> = new Set<TipId>(['r_nogo', 'r_wrong_key', 'r_early', 'r_missed', 'r_one_error', 'd_early', 't_extra', 'm_positions']);
+
+/**
+ * §7.5: the reason, only where the words and the verdict part; `evenness` — the evenness rule held the last block;
+ * `tip` — the card's tip. Harder while worse beside a tip that counts today's errors: no reason, «ошибок почти нет»
+ * would deny the count two lines above (U-R51).
+ */
+function reasonOf(s: Selection, change: Difficulty['change'], verdict: Verdict | null, evenness: boolean, tip: TipRef | null): Difficulty['reason'] {
   if (change === 'easier' && (verdict === 'better' || verdict === 'usual' || verdict === 'first')) {
     return s.parts.some((r) => has(r, 'discarded')) ? 'interrupted' : 'errors';
   }
-  if (change === 'harder' && verdict === 'worse') return 'accurate';
+  if (change === 'harder' && verdict === 'worse') return tip !== null && COUNT_TIPS.has(tip.id) ? null : 'accurate';
   if (change === 'same' && verdict === 'better' && evenness) return 'uneven';
   return null;
 }
@@ -824,15 +835,16 @@ function setDifficulty(s: Selection, verdict: Verdict | null): ExerciseOutcome['
   const up = ra - rb >= RATING_STEP - EPS || pa > pb;
   const down = ra - rb <= -RATING_STEP + EPS || pa < pb;
   const change = up && !down ? 'harder' : down && !up ? 'easier' : 'same';
-  return { change, reason: reasonOf(s, change, verdict, false) };
+  // A set's «сложнее» while worse speaks of the recent sets, never of today's count (U-R35): no tip is passed.
+  return { change, reason: reasonOf(s, change, verdict, false, null) };
 }
 
 /**
  * §7.5: a main result's level change, lAfter of its last level-moving block minus lBefore of its first; the reason only
- * where the words and the verdict part. Long runs, boosted exercises and the warm-up have none; a set's comes from its
- * rating and pace (setDifficulty).
+ * where the words and the verdict part and do not argue with the card's tip (U-R51). Long runs, boosted exercises and the
+ * warm-up have none; a set's comes from its rating and pace (setDifficulty).
  */
-function difficultyOf(s: Selection, verdict: Verdict | null): ExerciseOutcome['difficulty'] {
+function difficultyOf(s: Selection, verdict: Verdict | null, tip: TipRef | null): ExerciseOutcome['difficulty'] {
   if (s.identity === 'set') return setDifficulty(s, verdict);
   if (s.identity !== 'main') return null;
   const moving = s.result.filter((r) => movesLevel(r.row.flags));
@@ -841,7 +853,7 @@ function difficultyOf(s: Selection, verdict: Verdict | null): ExerciseOutcome['d
   if (first === undefined || last === undefined) return null;
   const delta = last.row.lAfter - first.row.lBefore;
   const change = delta >= LEVEL_STEP - EPS ? 'harder' : delta <= -LEVEL_STEP + EPS ? 'easier' : 'same';
-  return { change, reason: reasonOf(s, change, verdict, heldByEvenness(last)) };
+  return { change, reason: reasonOf(s, change, verdict, heldByEvenness(last), tip) };
 }
 
 /** A sound that should have played and did not: a reaction block's audioPlayed, a memory card stored without its sound. */
@@ -905,7 +917,7 @@ function conditionDetails(exercise: ExerciseId, blocks: readonly Read[]): Detail
   return out;
 }
 
-/** «Для сравнения: у большинства людей …» (§7.6): when the old norm rule applies to a counted block. */
+/** «Для сравнения: у половины людей …» (§7.6): when the old norm rule applies to a counted block. */
 function normDetail(exercise: ExerciseId, blocks: readonly Read[]): DetailRef[] {
   if (exercise !== 'pzmr' && exercise !== 'szmr') return [];
   const id = exercise === 'pzmr' ? 'pzmrMean' : 'szmrMean';
@@ -1185,7 +1197,7 @@ export function exerciseOutcome(i: {
     usual,
     verdict,
     tip,
-    difficulty: difficultyOf(s, verdict),
+    difficulty: difficultyOf(s, verdict, tip),
     flags: flagsOf(s, verdict, history, ref, warmup),
     details: [
       ...ownDetails(s),

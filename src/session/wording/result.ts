@@ -194,6 +194,8 @@ function namesOf(p: string | null | undefined): PatternNames | null {
 
 /** Rule 3 of the sets; also the text of rule 2 whose kind has no names. */
 const SCATTERED = 'Ошибки в разных заданиях — посмотри разбор.';
+/** The same on the end of the card, which has no review to open (§7.9, U-R52). */
+const SCATTERED_ON_CARD = 'Ошибки в разных заданиях.';
 
 /** Rule 2 of the sets (§7.4): «Чаще всего ошибался в заданиях {tipName}. {advice}». */
 function weakestKind(t: TipRef): string {
@@ -274,6 +276,12 @@ function difficultyText(d: Difficulty, identity: ResultIdentity): string {
 /** The text of a tip (§7.4), its numbers kept on their line. */
 export function tipText(t: TipRef): string {
   return noBreakUnits(TIPS[t.id](t));
+}
+
+/** A tip on the end of the card (§7.9): as tipText, but no «— посмотри разбор», a review that screen cannot open (U-R52). */
+export function cardTipText(t: TipRef): string {
+  const text = TIPS[t.id](t);
+  return noBreakUnits(text === SCATTERED ? SCATTERED_ON_CARD : text);
 }
 
 // ---------- the flags ----------
@@ -387,7 +395,7 @@ const DETAILS: Readonly<Record<DetailId, DetailText>> = {
   noise_off: one('Без помех', ms),
   noise_on: one('С помехами', ms),
   noise_cost: one('Помехи замедляют', (a) => slowsBy(a, `на ${ms(a)}`)),
-  norm: two('Для сравнения', (a, b) => `у большинства людей ${int(a)}–${ms(b)} (опубликованные данные для прибора плюс 30 мс на клавиатуру).`),
+  norm: two('Для сравнения', (a, b) => `у половины людей ${int(a)}–${ms(b)} (опубликованные данные для прибора плюс 30 мс на клавиатуру).`),
   rdo_hits: two('Попал точно', outOf),
   rdo_early: one('Рано', int),
   rdo_late: one('Поздно', int),

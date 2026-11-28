@@ -196,20 +196,21 @@ const STOP: readonly string[] = [
   // Spelled by the joins: «Героин», «Воин», «Бедуин», «Бабуин», «Паук», «вируский», word forms «забоин», «замоин», «водомоин».
   'героин', 'воин', 'бедуин', 'бабуин', 'паук', 'вируск', 'забоин', 'моин',
   // Spelled by one change; «затаить», «надоить», «некоим» are one change away from «Затаин», «Надоин», «Некоин».
-  'метеор', 'кириак', 'тадеуш', 'затаи', 'надои', 'неко', 'велиор', 'мовиол', 'маниок', 'мохаук', 'багауд', 'кубоид',
+  'метеор', 'кириак', 'затаи', 'надои', 'неко', 'велиор', 'мовиол', 'маниок', 'мохаук', 'багауд', 'кубоид',
   'сагуин', 'седоус', 'галиот', 'голоух', 'нотариус', 'мозаик', 'канаус', 'волоок', 'заруи', 'галиул', 'закиул',
-  'линоид', 'манаус', 'неломк', 'параскей', 'тетуан',
+  'линоид', 'неломк', 'параскей',
 ];
 const STOP_RE = new RegExp(STOP.join('|'));
 
 /**
- * Корни фамилий реальных людей — в виде хешей: имён людей в репозитории нет. Three roots the joins spell are the
- * surnames of real persons; the stop check hashes every substring of a cell of their lengths with hashString (FNV-1a,
- * 32 bits, the engine's hash of every seed) and compares it with these values.
+ * Корни фамилий реальных людей, одно имя и названия двух городов — в виде хешей: имён людей и мест в репозитории нет.
+ * Three roots the joins spell are the surnames of real persons, and one change spells a first name and two place names
+ * (L-R45, U-R52); the stop check hashes every substring of a cell of their lengths with hashString (FNV-1a, 32 bits, the
+ * engine's hash of every seed) and compares it with these values.
  */
 const PERSON_HASHES: ReadonlyMap<number, ReadonlySet<number>> = new Map([
   [5, new Set([0x5a1d3b0f, 0x42dba818])],
-  [6, new Set([0xe8c39d0b])],
+  [6, new Set([0xe8c39d0b, 0x1fab5ef0, 0x58815324, 0xfc18ba1f])],
 ]);
 
 /** Whether a cell holds a root of the stop list or a hashed root of a real person's surname: a task with it is rejected. */

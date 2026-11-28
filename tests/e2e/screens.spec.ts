@@ -1874,8 +1874,9 @@ async function openPaperGallery(page: Page, name: string): Promise<void> {
 
 test('screens: the paper screens of a set from the gallery — the rule, the result page, the end of the card (mockup frames 5а, 7)', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  // The rule of a set: its lines kept, the keys a list; five keys and the longest rule fit 1280 × 720 inside the column.
-  for (const name of ['instruction-paper', 'instruction-paper-longest']) {
+  // The rule of a set: its lines kept, the keys a list; five keys, the longest rule and the three lines of «Счёт на бумаге»
+  // fit 1280 × 720 inside the column.
+  for (const name of ['instruction-paper', 'instruction-paper-longest', 'instruction-paper-written']) {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openPaperGallery(page, name);
     const start = page.locator('[data-screen="instruction"] [data-action="primary"]');

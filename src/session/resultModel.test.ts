@@ -18,6 +18,7 @@ import {
   type DetailRef,
   type ExerciseOutcome,
   type ResultHistory,
+  type TipId,
   type WarmupToday,
 } from './resultModel';
 import { BAND_MODULES, MODULE_IDS } from '../engine/types';
@@ -566,6 +567,27 @@ describe('the difficulty in words (spec §7.5)', () => {
       reason: null,
     });
     expect(outcome([reaction('szmr', { medianRt: 300, held: true }, levels(10, 10))], usual300).difficulty).toEqual({ change: 'same', reason: null });
+  });
+
+  it('harder while worse beside a tip that counts today’s errors or misses: no reason, «ошибок почти нет» would deny the count (U-R51)', () => {
+    const harder = levels(10, 11);
+    const cases: ReadonlyArray<readonly [BlockRow, ResultHistory, TipId]> = [
+      [reaction('szmr', { medianRt: 340, counts: { hit: 17, wrong: 3 } }, harder), historyOf([[1, reaction('szmr', { medianRt: 300 })]]), 'r_wrong_key'],
+      [reaction('szmr', { medianRt: 340, counts: { hit: 17, false_start: 3 } }, harder), historyOf([[1, reaction('szmr', { medianRt: 300 })]]), 'r_early'],
+      [reaction('gonogo', { medianRt: 340, counts: { hit: 17, commission: 3 } }, harder), historyOf([[1, reaction('gonogo', { medianRt: 300 })]]), 'r_nogo'],
+      [reaction('szmr', { medianRt: 340, counts: { hit: 16, miss: 4 } }, harder), historyOf([[1, reaction('szmr', { medianRt: 300 })]]), 'r_missed'],
+      [rdo(40, 0, { hit: 17, false_start: 3 }, harder), historyOf([[1, rdo(20, 0)]]), 'd_early'],
+      [table('schulte', 'schulte', 40, 9, harder), historyOf([[1, table('schulte', 'schulte', 30)]]), 't_extra'],
+      [memory({ positions: 28, exact: 2 }, harder), historyOf([[1, memory({ positions: 36, exact: 8 })]]), 'm_positions'],
+    ];
+    for (const [block, history, tip] of cases) {
+      const o = outcome([block], history);
+      expect([o.verdict, o.tip?.id], tip).toEqual(['worse', tip]);
+      expect(o.difficulty, tip).toEqual({ change: 'harder', reason: null });
+    }
+    // Beside any other tip the reason stays: «Сегодня медленнее обычного…» counts nothing.
+    const slower = outcome([reaction('szmr', { medianRt: 340, counts: { hit: 19, wrong: 1 } }, harder)], historyOf([[1, reaction('szmr', { medianRt: 300 })]]));
+    expect([slower.tip?.id, slower.difficulty]).toEqual(['r_slower', { change: 'harder', reason: 'accurate' }]);
   });
 
   it('no line for a long run, a boosted exercise, the warm-up and a set', () => {

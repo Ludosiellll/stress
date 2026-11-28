@@ -32,10 +32,14 @@ export interface CardDoneModel {
 
 const MS_PER_MINUTE = 60_000;
 
-/** The minutes from the start to the end, rounded, never below 1 (also for a date that cannot be read). */
-function minutesBetween(startedAt: string, endedAt: string): number {
-  const minutes = Math.round((Date.parse(endedAt) - Date.parse(startedAt)) / MS_PER_MINUTE);
-  return Number.isNaN(minutes) ? 1 : Math.max(1, minutes);
+/**
+ * The minutes of the card (§7.9, U-R52): its sessions started earlier today (`earlierMs`) and this one from its start to
+ * its end, rounded together, never below 1. This session counts as 0 when its dates cannot be read or run backwards.
+ */
+function cardMinutes(earlierMs: number, startedAt: string, endedAt: string): number {
+  const own = Date.parse(endedAt) - Date.parse(startedAt);
+  const minutes = Math.round((earlierMs + (own > 0 ? own : 0)) / MS_PER_MINUTE);
+  return Math.max(1, minutes);
 }
 
 /**
@@ -81,13 +85,15 @@ export function cardDone(i: {
   warmup: CardWarmup | null;
   startedAt: string;
   endedAt: string;
+  /** The time of the card's sessions started earlier today (a card continued after a break, U-R41); none: 0. */
+  earlierMs?: number;
   otherCard: PartId | null;
 }): CardDoneModel {
   const warmup = i.warmup === null ? [] : [{ exercise: 'warmup' as const, identity: 'warmup' as const, verdict: i.warmup.verdict }];
   return {
     part: i.part,
     at: i.startedAt,
-    minutes: minutesBetween(i.startedAt, i.endedAt),
+    minutes: cardMinutes(i.earlierMs ?? 0, i.startedAt, i.endedAt),
     rows: [...warmup, ...i.outcomes.map((o) => ({ exercise: o.exercise, identity: o.identity, verdict: o.verdict }))],
     tip: cardTip(i.outcomes),
     otherCard: i.otherCard,

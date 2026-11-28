@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { NBSP } from '../../engine/text';
 import type { CardDoneModel } from '../cardDone';
+import type { ExerciseOutcome, TipRef } from '../resultModel';
 import { cardDoneView } from './cardDone';
 import { findForbidden } from './glossary';
+import { resultCard, tipText } from './result';
 
 /** Expected strings: «~» stands for the no-break space between a number and its unit. */
 const nb = (s: string): string => s.replaceAll('~', NBSP);
@@ -12,6 +14,28 @@ const AT = new Date(2026, 10, 27, 12, 0).toISOString();
 
 function model(over: Partial<CardDoneModel> = {}): CardDoneModel {
   return { part: 'reaction', at: AT, minutes: 15, rows: [], tip: null, otherCard: null, ...over };
+}
+
+const AT_DATE = new Date(AT);
+
+/** The set's own result card with `tip` («Счёт на бумаге», 4 of 6). */
+function setOutcome(tip: TipRef): ExerciseOutcome {
+  return {
+    exercise: 'written',
+    identity: 'set',
+    variant: 'all',
+    world: 'paper',
+    key: { value: 4, unit: 'count', of: 6 },
+    unfinished: false,
+    usual: 5,
+    verdict: 'worse',
+    tip,
+    difficulty: null,
+    flags: [],
+    details: [],
+    mistakes: [],
+    parts: 1,
+  };
 }
 
 describe('cardDoneView: the end of the card in words (spec §7.9)', () => {
@@ -61,6 +85,18 @@ describe('cardDoneView: the end of the card in words (spec §7.9)', () => {
       nb('Цвет и слово. Несовпадение цвета и слова замедляет тебя на 130~мс. Смотри на цвет, не читай слово.'),
     );
     expect(cardDoneView(model()).tip).toBe('Хорошая тренировка.');
+  });
+
+  it('the tip never sends to a review this screen cannot open: «Ошибки в разных заданиях.» here, «— посмотри разбор» on the set’s own result (U-R52)', () => {
+    const refs: readonly TipRef[] = [{ id: 's_scattered' }, { id: 's_pattern' }, { id: 's_pattern', pattern: 'digitsum' }];
+    for (const ref of refs) {
+      expect(cardDoneView(model({ part: 'logic', tip: { exercise: 'written', ref } })).tip).toBe('Счёт на бумаге. Ошибки в разных заданиях.');
+      expect(resultCard(setOutcome(ref), AT_DATE).tip).toBe('Ошибки в разных заданиях — посмотри разбор.');
+    }
+    // A kind with names keeps its words in both places.
+    const named: TipRef = { id: 's_pattern', pattern: 'm_chain' };
+    expect(cardDoneView(model({ part: 'logic', tip: { exercise: 'mental', ref: named } })).tip).toBe(`Устный счёт. ${resultCard(setOutcome(named), AT_DATE).tip ?? ''}`);
+    expect(tipText(named)).toContain('на счёт цепочкой');
   });
 
   it('«Ещё не сделано: „{название карточки}“ — можно в любое время.» only while the other card is not done', () => {

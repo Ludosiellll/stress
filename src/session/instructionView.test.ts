@@ -360,7 +360,7 @@ describe('the rule screen of a «Счёт и логика» set (spec §8.4, LOG
   /** The table of §8.4: the rule lines (« · » in the table) and the keys of each exercise. */
   const TABLE: ReadonlyArray<readonly [LogicExerciseId, readonly string[], readonly { key: string; meaning: string }[]]> = [
     ['mental', ['Реши пример в уме и введи ответ.'], MENTAL_KEYS],
-    ['written', ['Вычисли на бумаге, в столбик, и введи ответ.', 'Приготовь бумагу и ручку.'], MENTAL_KEYS],
+    ['written', ['Вычисли на бумаге, в столбик, и введи ответ.', 'Дробь пиши через косую черту (2/5), смешанное число — через пробел (1 3/4).', 'Приготовь бумагу и ручку.'], MENTAL_KEYS],
     [
       'percent',
       ['Реши задание и введи число.', 'Дробь пиши через косую черту: 2/5. Смешанное число — через пробел: 1 3/4.', 'Если ответ не делится нацело, пиши дробью: 33 1/3.'],

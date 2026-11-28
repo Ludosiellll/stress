@@ -16,6 +16,7 @@ import type { BlockTimeline, TrialResult } from '../engine/reaction/types';
 import { readinessOfLatest } from '../engine/readiness';
 import {
   BAND_MODULES,
+  LESSON_IDS,
   SET_SIZE,
   isBandModule,
   isLogicExerciseId,
@@ -108,7 +109,10 @@ export interface SessionStartOptions {
   plan: SessionPlan;
   /** A card of the day: the other card, not done when this one starts (the line «Ещё не сделано: …», §7.9; task U4b1). */
   otherCard?: PartId | null;
-  /** The lessons «Как решать» seen (Settings.lessonsSeen): a set takes at most two kinds with a lesson not seen (§4.4). */
+  /**
+   * The lessons «Как решать» seen (Settings.lessonsSeen): a set takes at most two kinds with a lesson not seen (§4.4).
+   * Not read in 0.4.0: no screen shows a lesson yet (U-R38), so every lesson counts as seen (U-R52).
+   */
   lessonsSeen?: readonly LessonId[];
   /** The tasks marked «Задание с ошибкой?» (Settings.flaggedItems): a set leaves them out (§3.9, U-R32). */
   flaggedItems?: readonly FlaggedItem[];
@@ -312,16 +316,46 @@ interface HistoryRead {
   dayBefore: DayBefore;
 }
 
+/** A session of a card started earlier today: its start, its end (null: left before it, §6.6) and its blocks. */
+interface EarlierSession {
+  startedAt: string;
+  endedAt: string | null;
+  blocks: ReadonlyArray<{ id: string; startedAt: string }>;
+}
+
 /**
  * What a card of the day already holds from its sessions started earlier on the same local day (a card continued after
- * a break, §6.6): their results, by sessionOutcomes as the home's line counts them, and their warm-up.
+ * a break, §6.6): their results, by sessionOutcomes as the home's line counts them, their warm-up and the sessions
+ * themselves, for the minutes of the card (U-R52).
  */
 interface DayBefore {
   outcomes: ExerciseOutcome[];
   warmup: CardWarmup | null;
+  sessions: EarlierSession[];
 }
 
-const NOTHING_BEFORE: DayBefore = Object.freeze({ outcomes: [], warmup: null });
+const NOTHING_BEFORE: DayBefore = Object.freeze({ outcomes: [], warmup: null, sessions: [] });
+
+/**
+ * The time of the card's sessions started earlier today (§7.9, U-R52): each to its end; one left before its end (the
+ * window closed after a pause) to its last record — the time the tasks of its sets were stored (`items`, as §2.1
+ * measures a set), else the start of its last block (the other blocks store no end). A time that cannot be read counts
+ * nothing.
+ */
+function earlierMs(sessions: readonly EarlierSession[], items: readonly LogicItemRow[]): number {
+  const storedAt = new Map<string, number>();
+  for (const i of items) storedAt.set(i.blockId, Math.max(storedAt.get(i.blockId) ?? Number.NEGATIVE_INFINITY, Date.parse(i.at)));
+  let total = 0;
+  for (const s of sessions) {
+    let end = s.endedAt === null ? Number.NEGATIVE_INFINITY : Date.parse(s.endedAt);
+    if (s.endedAt === null) {
+      for (const b of s.blocks) for (const t of [Date.parse(b.startedAt), storedAt.get(b.id) ?? Number.NaN]) if (t > end) end = t;
+    }
+    const ms = end - Date.parse(s.startedAt);
+    if (ms > 0) total += ms;
+  }
+  return total;
+}
 
 /** The local day of a stored date; null when it cannot be read. */
 function dayOf(iso: string): string | null {
@@ -638,7 +672,9 @@ export class SessionController {
     this.exerciseStates = logic?.states ?? null;
     this.logicItems = logic?.items ?? mock?.items ?? [];
     this.previousMock = mock?.previous ?? null;
-    this.lessonsSeen = new Set(o.lessonsSeen ?? []);
+    // No screen shows a lesson «Как решать» in 0.4.0 (U-R38), so Settings.lessonsSeen never grows, and «at most two new
+    // lessons a set» would narrow every set for good: every lesson counts as seen until the lessons are shown (U-R52).
+    this.lessonsSeen = new Set(LESSON_IDS);
     this.flagged = [...(o.flaggedItems ?? [])];
   }
 
@@ -762,18 +798,24 @@ export class SessionController {
   /**
    * The sessions of the same card started earlier on this local day (§7.9: the end of a continued card names the whole
    * day, as the home's line does): their results by sessionOutcomes, the function the home uses, in order of play, and
-   * the warm-up played in them — dayForm of today's warm-ups on the band of the first one. Nothing for a session of no
-   * card, or on a day without such sessions.
+   * the warm-up played in them — dayForm of today's warm-ups on the band of the first one — and the sessions with their
+   * blocks (their minutes, U-R52). Nothing for a session of no card, or on a day without such sessions.
    */
   private static dayBefore(blocks: readonly BlockRow[], sessions: readonly SessionRow[], past: PastBlocks, kind: SessionPlan['kind'], now: Date): DayBefore {
     const today = Number.isNaN(now.getTime()) ? null : localDayIso(now.toISOString());
     if (partOf(kind) === null || today === null) return NOTHING_BEFORE;
-    const ids = new Set(sessions.filter((x) => x.kind === kind && dayOf(x.startedAt) === today).map((x) => x.id));
-    if (ids.size === 0) return NOTHING_BEFORE;
+    const earlier = sessions.filter((x) => x.kind === kind && dayOf(x.startedAt) === today);
+    if (earlier.length === 0) return NOTHING_BEFORE;
+    const ids = new Set(earlier.map((x) => x.id));
     const warmup = blocks.find((b) => ids.has(b.sessionId) && b.flags.includes('warmup'));
     return {
       outcomes: sessionOutcomes(blocks, sessions, [...ids]),
       warmup: warmup === undefined ? null : warmupToday(warmupDays(past), today, bandIndex(reactionModules.pzmr, warmup.lBefore), true),
+      sessions: earlier.map((x) => ({
+        startedAt: x.startedAt,
+        endedAt: x.endedAt,
+        blocks: blocks.filter((b) => b.sessionId === x.id).map((b) => ({ id: b.id, startedAt: b.startedAt })),
+      })),
     };
   }
 
@@ -1492,10 +1534,12 @@ export class SessionController {
     if (part === null) return { kind: 'none' };
     const startedAt = this.session?.startedAt ?? this.now().toISOString();
     const endedAt = this.endedAt ?? this.now().toISOString();
-    // A continued card names the whole day (§7.9): the results and the warm-up of its earlier sessions first.
+    // A continued card names the whole day (§7.9): the results and the warm-up of its earlier sessions first, their
+    // minutes with this session's (U-R52).
     const outcomes = [...this.dayBefore.outcomes, ...this.outcomes];
     const warmup = this.warmup ?? this.dayBefore.warmup;
-    const model = cardDone({ part, outcomes, warmup, startedAt, endedAt, otherCard: this.otherCard });
+    const earlier = earlierMs(this.dayBefore.sessions, this.logicItems);
+    const model = cardDone({ part, outcomes, warmup, startedAt, endedAt, earlierMs: earlier, otherCard: this.otherCard });
     return { kind: 'card', view: cardDoneView(model) };
   }
 

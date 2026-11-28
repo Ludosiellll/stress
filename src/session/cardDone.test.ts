@@ -42,6 +42,16 @@ describe('cardDone: the numbers of the end of the card (spec §7.9)', () => {
     expect(card({ part: 'logic', otherCard: 'reaction' })).toMatchObject({ part: 'logic', otherCard: 'reaction' });
   });
 
+  it('a continued card: the minutes of its sessions started earlier today and of this one, rounded together (U-R52)', () => {
+    expect(card({ earlierMs: 6 * 60_000, endedAt: at(4) }).minutes).toBe(10);
+    expect(card({ earlierMs: 0.4 * 60_000, endedAt: at(4.2) }).minutes).toBe(5);
+    expect(card({ earlierMs: 0 }).minutes).toBe(15);
+    // This session's dates cannot be read or run backwards: the earlier sessions alone, never less than 1.
+    expect(card({ earlierMs: 6 * 60_000, endedAt: 'not a date' }).minutes).toBe(6);
+    expect(card({ earlierMs: 6 * 60_000, endedAt: at(-5) }).minutes).toBe(6);
+    expect(card({ earlierMs: 0, endedAt: at(-5) }).minutes).toBe(1);
+  });
+
   it('one row per result in the order played, the verdict as the outcome has it (rule 7 §7.12); the warm-up first', () => {
     const outcomes = [
       outcome({ exercise: 'szmr', verdict: 'better' }),

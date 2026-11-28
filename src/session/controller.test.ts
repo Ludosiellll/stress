@@ -30,7 +30,7 @@ import { reviewChains } from '../engine/review';
 import { createRng, deriveSeed, hashString } from '../engine/rng';
 import { sdTrimmed } from '../engine/stats';
 import { NBSP } from '../engine/text';
-import { MODULE_IDS, SET_SIZE, patternOwner, type BlockFlag, type FlaggedItem, type InputKey, type LayoutId, type LogicExerciseId, type ModuleId } from '../engine/types';
+import { LESSON_IDS, MODULE_IDS, SET_SIZE, patternOwner, type BlockFlag, type FlaggedItem, type InputKey, type LayoutId, type LessonId, type LogicExerciseId, type ModuleId } from '../engine/types';
 import { generateMemoryTrials, spanProtocolTrials, type MemoryTrial } from '../modules/memory/generate';
 import { CARD_AUDIO, CARD_LESSON, memoryInstruction, memoryParams } from '../modules/memory/params';
 import { spanProtocolStops, type MemoryAnswer } from '../modules/memory/score';
@@ -2025,6 +2025,44 @@ describe('SessionController — results (§7.1, §7.9, §11.4)', () => {
     );
     expect(resultView(szmr).tip).toBe('2 раза нажал не ту клавишу. Лучше чуть медленнее, но точно.');
     expect(detailLines(szmr)).toEqual(expect.arrayContaining(['Верных нажатий: 17 из 20', 'Раньше сигнала: 1', 'Не та клавиша: 2', 'Не успел: 0']));
+  });
+
+  it('a tired day: slower than usual, the level up by accuracy, a count of wrong keys — «сложнее» says no «ошибок почти нет» (U-R51)', async () => {
+    const repo = new MemoryRepository();
+    const clock = new Clock();
+    /** Every press at `rtMs`; no press on every 5th signal (`missEvery`), the other key on every 20th (`wrongEvery`). */
+    const play = async (seed: number, rtMs: number, o: { missEvery?: number; wrongEvery?: number }): Promise<StepOf<'result'>> => {
+      const h = await begin(planFree('szmr', seed), { repo, clock });
+      for (let i = 0; i < 500; i++) {
+        const s = h.c.step;
+        if (s.kind === 'result') return s;
+        if (s.kind === 'instruction') h.c.ackInstruction();
+        else if (s.kind === 'rest') await h.c.continueAfterRest();
+        else if (s.kind === 'fatigue_prompt') await h.c.answerFatigue(false);
+        else {
+          const block = expectStep(h.c, 'reaction_block');
+          const respond: Respond = (spec, idx) => {
+            const r = perfectPlayer(spec, idx);
+            if (r === null || (o.missEvery !== undefined && idx % o.missEvery === o.missEvery - 1)) return null;
+            const key = o.wrongEvery !== undefined && idx % o.wrongEvery === o.wrongEvery - 1 ? (block.keys.find((k) => k !== r.key) ?? r.key) : r.key;
+            return { key, rtMs: Math.min(rtMs, spec.windowMs - 1) };
+          };
+          clock.advance(45_000);
+          await h.c.submitReaction(playTimeline(block.specs, respond));
+        }
+      }
+      throw new Error('no result');
+    };
+    // Four days at 330 ms, every 5th signal missed: «обычно» 330 ms, and the level stays low.
+    for (let day = 0; day < 4; day++) {
+      await play(10 + day, 330, { missEvery: 5 });
+      clock.advance(2 * DAY);
+    }
+    // Today 420 ms with 95 % right presses: the level rises by accuracy, the verdict is «Слабее обычного».
+    const { view } = await play(99, 420, { wrongEvery: 20 });
+    expect(view.verdictText).toBe('Слабее обычного');
+    expect(view.tip).toBe('7 раз нажал не ту клавишу. Лучше чуть медленнее, но точно.');
+    expect(view.difficulty).toBe('Дальше будет чуть сложнее.');
   });
 
   it('a free set of number series: its result in the words of the sets', async () => {
@@ -4774,6 +4812,31 @@ describe('SessionController — sets of «Счёт и логика» (§11.4, ta
     expect((await h.repo.listSessions())[0]).toMatchObject({ kind: 'logic' });
   });
 
+  it('the end of a continued card counts the minutes of every session of the card today, as its rows do (§7.9, U-R41, U-R52)', async () => {
+    const repo = new MemoryRepository();
+    const clock = new Clock();
+    // Before the break: «Устный счёт» stored 6 minutes after the start, its result, the next rule — then the window is
+    // closed: the session has no end, its last record is the time its tasks were stored.
+    const first = await begin(logicPlan(['mental', 'words']), { repo, clock });
+    first.c.ackInstruction();
+    clock.advance(6 * MIN);
+    await first.c.submitTaskSet(rightAnswers(expectStep(first.c, 'task_set').items));
+    await first.c.continueAfterResult();
+    expect(label(first.c.step)).toBe('instruction:words');
+    expect((await repo.listSessions())[0]?.endedAt).toBeNull();
+    // An hour later «Продолжить»: the rest of the card, 4 minutes from its start to its end.
+    clock.advance(60 * MIN);
+    const rest = await begin(logicPlan(['words'], 12), { repo, clock });
+    rest.c.ackInstruction();
+    clock.advance(4 * MIN);
+    await rest.c.submitTaskSet(rightAnswers(expectStep(rest.c, 'task_set').items));
+    await rest.c.continueAfterResult();
+    const { view } = expectStep(rest.c, 'done');
+    if (view.kind !== 'card') throw new Error(`expected the end of a card, got ${view.kind}`);
+    expect(view.view.rows.map((r) => r.name)).toEqual(['Устный счёт', 'Слова']);
+    expect(view.view.title).toBe('Готово · 10 минут');
+  });
+
   it('a set from «Упражнения» (free): the rule, the set, its result with «Готово», then the end without a card (§4.7)', async () => {
     const h = await begin(planFreeSet('percent', 7));
     expect(label(h.c.step)).toBe('instruction:percent');
@@ -4864,6 +4927,41 @@ describe('SessionController — sets of «Счёт и логика» (§11.4, ta
     scaled.c.ackInstruction();
     expect(expectStep(scaled.c, 'task_set')).toMatchObject({ from: 1, of: 5 });
     expect(expectStep(scaled.c, 'task_set').items).toHaveLength(5);
+  });
+
+  it('no screen shows a lesson in 0.4.0, so every lesson counts as seen: a set at rating 1300 is not narrowed by «two new lessons a set» (U-R38, U-R52)', async () => {
+    const lessons = (items: readonly SetItem[]): number => new Set(items.flatMap((i) => definitionOf(i.task.pattern)?.lesson ?? [])).size;
+    let narrower = 0;
+    for (const exercise of ['written', 'percent', 'problems'] as const) {
+      for (let seed = 1; seed <= 8; seed++) {
+        const repo = new MemoryRepository();
+        const state: ExerciseState = { ...defaultExerciseState(exercise), rating: 1300 };
+        await repo.saveExerciseStates({ ...(await repo.getExerciseStates()), [exercise]: state });
+        // No lessonsSeen: the settings of 0.4.0 never hold one.
+        const h = await begin(planFreeSet(exercise, seed), { repo });
+        h.c.ackInstruction();
+        const set = expectStep(h.c, 'task_set');
+        const ctx = (seen: ReadonlySet<LessonId>): SetContext => ({
+          exercise,
+          size: SET_SIZE[exercise],
+          state,
+          ratings: new Map(),
+          history: [],
+          sessionKinds: new Map(),
+          lessonsSeen: seen,
+          flagged: [],
+          today: localDayNumber(h.clock.now().toISOString()),
+          blockSeed: setBlockSeed(seed, h.c.sessionId, 0, 0, 0),
+          shown: [],
+        });
+        expect(set.items, `${exercise}, seed ${String(seed)}`).toEqual(buildSet(ctx(new Set(LESSON_IDS))).items);
+        // With no lesson seen the rule would have held the set to two lessons.
+        const unseen = buildSet(ctx(new Set())).items;
+        expect(lessons(unseen)).toBeLessThanOrEqual(2);
+        if (lessons(set.items) > 2) narrower++;
+      }
+    }
+    expect(narrower).toBeGreaterThan(0);
   });
 
   it('two sessions with one plan seed never share a set, on one day or on two: the seed is the session\'s own (U-R36 b)', async () => {

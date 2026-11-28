@@ -4,6 +4,7 @@
  * differs in one place by the rule of its stage), the solution template, the share of 0 and N, the syllable list, the
  * rules that keep the made-up surnames off real ones, the rejections, and a pinned example per stage.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { frac } from '../../../tests/kit/bigFrac';
 import type { Rng } from '../../engine/rng';
@@ -466,6 +467,19 @@ describe('the stop list on every left surname (exhaustive)', () => {
     }
     expect(blocked('Калоин Т. Р.')).toBe(false);
     expect(blocked('Шутуенко Т. З.')).toBe(false);
+  });
+
+  it('blocks the hashed two place names and the first name the joins spell, as before; the source holds none of them (L-R45, U-R52)', () => {
+    // The same pieces-at-run-time rule as the surnames: the words stand nowhere in the repository.
+    const words = [['те', 'ту', 'ан'], ['ма', 'на', 'ус'], ['та', 'де', 'уш']].map((pieces) => pieces.join(''));
+    const source = readFileSync(new URL('./pairs.ts', import.meta.url), 'utf8');
+    for (const word of words) {
+      const cap = word.charAt(0).toUpperCase() + word.slice(1);
+      expect(blocked(`${cap} Т. Р.`), `a word of ${String(word.length)} letters`).toBe(true);
+      expect(blocked(`Ло${word}ий Т. Р.`), `a word of ${String(word.length)} letters`).toBe(true);
+      expect(blocked(`Ло${word.slice(0, -1)}ов Т. Р.`), `a word of ${String(word.length)} letters`).toBe(false);
+      expect(source.includes(word), `a word of ${String(word.length)} letters in pairs.ts`).toBe(false);
+    }
   });
 });
 

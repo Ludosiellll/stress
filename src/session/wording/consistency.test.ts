@@ -379,6 +379,14 @@ const TIP_ROWS: Partial<Record<TipId, string>> = {
   s_timeouts: 'Не успел',
 };
 
+/**
+ * The tips of §7.4 whose text names a count of today's errors or misses — the whole catalogue: «{N} раз нажал…», «{N} раз
+ * не успел…», «Одна ошибка…», «Много лишних нажатий: {N}», «ошибка в одной-двух позициях», «{N} заданий не успел».
+ */
+const COUNT_TIPS: ReadonlySet<TipId> = new Set<TipId>(['r_nogo', 'r_wrong_key', 'r_early', 'r_missed', 'r_one_error', 'd_early', 't_extra', 'm_positions', 's_timeouts']);
+/** The reason that says today's errors are few (§7.5). */
+const FEW_ERRORS = 'ошибок почти нет';
+
 const COST_ROWS: Partial<Record<ExerciseId, readonly [fast: string, slow: string, cost: string]>> = {
   stroop: ['Цвет и слово совпадают', 'Не совпадают', 'Несовпадение замедляет'],
   taskswitch: ['Правило то же', 'Правило сменилось', 'Задержка после смены'],
@@ -402,6 +410,8 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     expect(sample.some((s) => s.o.exercise === 'rdo' && s.o.identity === 'long_run' && s.o.tip?.id === 'd_early')).toBe(true);
     expect(sample.some((s) => s.card.details.some((p) => p.value === 'нет' && p.label === 'Несовпадение замедляет'))).toBe(true);
     expect(sample.some((s) => s.o.difficulty?.reason !== null && s.o.difficulty !== null)).toBe(true);
+    // A tired day (U-R51): a card with a level, «Слабее обычного», «сложнее» and a tip that counts today's errors.
+    expect(sample.some((s) => s.o.identity === 'main' && s.o.verdict === 'worse' && s.o.difficulty?.change === 'harder' && s.o.tip !== null && COUNT_TIPS.has(s.o.tip.id))).toBe(true);
   });
 
   it('the verdict is the comparison of the numbers read from the key line', () => {
@@ -528,14 +538,27 @@ describe('the result card does not argue with itself (spec §7.12, §12.4)', () 
     );
   });
 
-  it('«легче» with a verdict better, usual or first and «сложнее» with worse always come with a reason', () => {
+  it('«легче» with a verdict better, usual or first and «сложнее» with worse come with a reason — beside a count of errors on a card with a level, «сложнее» stands alone (U-R51)', () => {
     fc.assert(
-      fc.property(seenArb, ({ card }) => {
+      fc.property(seenArb, ({ o, card }) => {
         if (card.difficulty === null) return;
         const easier = card.difficulty.startsWith('Дальше будет чуть легче');
         const harder = card.difficulty.startsWith('Дальше будет чуть сложнее');
         if (easier && (card.verdict === 'better' || card.verdict === 'usual' || card.verdict === 'first')) expect(card.difficulty).toContain(': ');
-        if (harder && card.verdict === 'worse') expect(card.difficulty).toContain(': ');
+        if (harder && card.verdict === 'worse') {
+          if (o.identity === 'main' && o.tip !== null && COUNT_TIPS.has(o.tip.id)) expect(card.difficulty).toBe('Дальше будет чуть сложнее.');
+          else expect(card.difficulty).toContain(': ');
+        }
+      }),
+      RUNS,
+    );
+  });
+
+  it('no card, of any kind, carries a tip that counts today’s errors or misses together with «ошибок почти нет» (U-R51)', () => {
+    fc.assert(
+      fc.property(seenArb, ({ o, card }) => {
+        if (card.difficulty?.includes(FEW_ERRORS) !== true) return;
+        expect(o.tip === null || !COUNT_TIPS.has(o.tip.id), `${card.tip ?? ''} / ${card.difficulty}`).toBe(true);
       }),
       RUNS,
     );

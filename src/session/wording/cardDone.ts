@@ -2,7 +2,7 @@ import type { PartId } from '../../engine/dayPlan';
 import { plural } from '../../engine/text';
 import { EXERCISES } from '../../modules/registry';
 import type { CardDoneModel } from '../cardDone';
-import { dayMonth, resultTitle, tipText, verdictWord } from './result';
+import { cardTipText, dayMonth, resultTitle, verdictWord } from './result';
 
 /** The end of a card of the day in words (spec §7.9): the strings of a CardDoneModel. */
 
@@ -37,7 +37,7 @@ export function cardDoneView(m: CardDoneModel): CardDoneView {
     title: `Готово · ${String(m.minutes)} ${plural(m.minutes, 'минута', 'минуты', 'минут')}`,
     world: m.part === 'logic' ? 'paper' : 'device',
     rows: m.rows.map((r) => ({ name: r.exercise === 'warmup' ? WARMUP_NAME : resultTitle({ exercise: r.exercise, identity: r.identity }), verdict: verdictWord(r.verdict) })),
-    tip: m.tip === null ? GOOD_TRAINING : `${EXERCISES[m.tip.exercise].title}. ${tipText(m.tip.ref)}`,
+    tip: m.tip === null ? GOOD_TRAINING : `${EXERCISES[m.tip.exercise].title}. ${cardTipText(m.tip.ref)}`,
     otherCardLine: m.otherCard === null ? null : `Ещё не сделано: „${CARD_TITLES[m.otherCard]}“ — можно в любое время.`,
   };
 }

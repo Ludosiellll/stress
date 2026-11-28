@@ -134,7 +134,7 @@ describe('ScreenGallery (`?e2e=1&probe=gallery:{name}`)', () => {
     expect(details.rows).toEqual(expect.arrayContaining(['Верно: 6 из 8', 'Не успел: 1', 'Пропустил: 1']));
     cleanup();
 
-    for (const [name, keys] of [['instruction-paper', 5], ['instruction-paper-longest', 3]] as const) {
+    for (const [name, keys] of [['instruction-paper', 5], ['instruction-paper-longest', 3], ['instruction-paper-written', 4]] as const) {
       render(<ScreenGallery name={name} />);
       expect(document.querySelector('[data-screen="instruction"]')?.classList.contains('is-paper')).toBe(true);
       expect(document.querySelector('.dev-rule')?.textContent.split('\n').length).toBe(3);

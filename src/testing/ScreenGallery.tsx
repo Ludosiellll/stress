@@ -528,9 +528,11 @@ export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
   'result-paper-better': paper(() => result(PAPER_BETTER, nothing)),
   'result-paper-first': paper(() => result(PAPER_FIRST)),
   'result-paper-details': paper(() => result(PAPER_DETAILS)),
-  // The rule of a set: «Проценты и дроби» has the most keys (five) and three lines; «Логические выводы» the longest rule.
+  // The rule of a set: «Проценты и дроби» has the most keys (five) and three lines; «Логические выводы» the longest rule;
+  // «Счёт на бумаге» three lines since its line on fractions and mixed numbers (U-R52).
   'instruction-paper': paper(() => setRule('percent')),
   'instruction-paper-longest': paper(() => setRule('inference')),
+  'instruction-paper-written': paper(() => setRule('written')),
   // The end of the card «Счёт и логика» on the result page (mockup frame 7).
   'card-done-paper': paper(() => (
     <CardDone
