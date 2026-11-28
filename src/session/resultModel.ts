@@ -1101,12 +1101,13 @@ function warmupDetails(warmup: WarmupToday | null): DetailRef[] {
  * The result of one segment (its blocks, just stored) against the history (null: it could not be read — no «обычно», no
  * verdict). «Обычно» takes the results that began before this one, so the history may already hold the segment's own
  * blocks; the reference is the segment's first block (`now` when its date cannot be read). `items`: the scored tasks of a
- * set, for its mistakes (every number comes from the stored blocks, as on Home and in «Результаты»); `planned`: the parts
- * the segment was to play («Сыграно частей»); `warmup`: today's warm-up, for the first exercise after it.
+ * set, for its mistakes — [] for any other result (every number comes from the stored blocks, as on Home and in
+ * «Результаты»); `planned`: the parts the segment was to play («Сыграно частей»); `warmup`: today's warm-up, for the
+ * first exercise after it.
  */
 export function exerciseOutcome(i: {
   blocks: readonly BlockRow[];
-  items?: readonly SetItemResult[];
+  items: readonly SetItemResult[];
   history: ResultHistory | null;
   now: Date;
   planned?: number | null;
@@ -1164,7 +1165,7 @@ export function exerciseOutcome(i: {
       ...warmupDetails(warmup),
       ...(planned !== null && parts < planned ? [row('parts_played', [parts, planned])] : []),
     ],
-    mistakes: s.identity === 'set' ? mistakesOf(i.items ?? []) : [],
+    mistakes: s.identity === 'set' ? mistakesOf(i.items) : [],
     parts,
   };
 }
@@ -1193,7 +1194,7 @@ export function sessionOutcomes(
     for (const segment of segmentsOf(inTimeOrder(blocks.filter((b) => b.sessionId === id)))) {
       const first = segment[0] as BlockRow;
       if (!isExercise(first.module) || classOf(first) === 'warmup') continue;
-      out.push(exerciseOutcome({ blocks: segment, history, now: reference }));
+      out.push(exerciseOutcome({ blocks: segment, items: [], history, now: reference }));
     }
   }
   return out;

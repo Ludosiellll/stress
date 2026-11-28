@@ -151,7 +151,7 @@ function historyOf(entries: ReadonlyArray<readonly [number, BlockRow]>, kind: Se
 }
 
 const outcome = (blocks: BlockRow[], history: ResultHistory | null = new Map(), extra: { planned?: number | null; warmup?: WarmupToday | null } = {}): ExerciseOutcome =>
-  exerciseOutcome({ blocks, history, now: NOW, ...extra });
+  exerciseOutcome({ blocks, items: [], history, now: NOW, ...extra });
 
 const detail = (o: ExerciseOutcome, id: DetailId): DetailRef | undefined => o.details.find((d) => d.id === id);
 const detailIds = (o: ExerciseOutcome): DetailId[] => o.details.map((d) => d.id);
@@ -954,9 +954,9 @@ describe('sessionOutcomes', () => {
     let stored: BlockRow[] = [...before, today[0] as BlockRow];
     for (const segment of segments) {
       const withSegment = [...stored, ...segment];
-      const o = exerciseOutcome({ blocks: segment, history: buildResultHistory(stored, sessions), now: new Date(t(3, 30)) });
+      const o = exerciseOutcome({ blocks: segment, items: [], history: buildResultHistory(stored, sessions), now: new Date(t(3, 30)) });
       // The history may already hold the segment's own blocks: the result never compares with itself.
-      expect(exerciseOutcome({ blocks: segment, history: buildResultHistory(withSegment, sessions), now: new Date(t(3, 30)) })).toEqual(o);
+      expect(exerciseOutcome({ blocks: segment, items: [], history: buildResultHistory(withSegment, sessions), now: new Date(t(3, 30)) })).toEqual(o);
       atTheTime.push(o);
       stored = withSegment;
     }
@@ -1199,7 +1199,7 @@ describe('the pinned export files of 0.2.0 and 0.3.0 (Review Focus 1, U-R13)', (
     // Every kind of result in the file (main, boosted, long run, set; each variant) played again a day later.
     const checked = new Set<string>();
     for (const segment of segments.reverse()) {
-      const o = exerciseOutcome({ blocks: playedAgain(segment, later), history, now: new Date(later) });
+      const o = exerciseOutcome({ blocks: playedAgain(segment, later), items: [], history, now: new Date(later) });
       const key = `${o.exercise}|${o.identity}|${o.variant}`;
       if (checked.has(key)) continue;
       checked.add(key);
@@ -1230,12 +1230,13 @@ describe('the pinned export files of 0.2.0 and 0.3.0 (Review Focus 1, U-R13)', (
     }
     const later = Date.parse(file.blocks.at(-1)?.startedAt ?? '') + DAY_MS;
     const free = file.blocks.filter((b) => b.module === 'pzmr' && file.sessions.find((s) => s.id === b.sessionId)?.kind === 'free');
-    const again = exerciseOutcome({ blocks: playedAgain(free, later), history, now: new Date(later) });
+    const again = exerciseOutcome({ blocks: playedAgain(free, later), items: [], history, now: new Date(later) });
     expect(again).toMatchObject({ variant: 'none', verdict: expect.not.stringMatching(/^first$/) as unknown });
     expect(again.usual).not.toBeNull();
     // A block with a band (0.3.0 and later) is another variant: its first result has no «обычно».
     const banded = exerciseOutcome({
       blocks: [reaction('pzmr', { band: 0 }, { sessionId: 'today', startedAt: new Date(later).toISOString() })],
+      items: [],
       history,
       now: new Date(later),
     });

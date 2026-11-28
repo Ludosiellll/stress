@@ -300,7 +300,9 @@ function sweepCards(): ResultCardView[] {
     }
   }
   for (const change of ['harder', 'same', 'easier'] as const) {
-    for (const reason of ['errors', 'interrupted', 'accurate', 'uneven', null] as const) cards.push(card({ ...base, difficulty: { change, reason } }));
+    for (const reason of ['errors', 'interrupted', 'accurate', 'uneven', null] as const) {
+      for (const identity of ['main', 'set'] as const) cards.push(card({ ...base, identity, difficulty: { change, reason } }));
+    }
   }
   return cards;
 }

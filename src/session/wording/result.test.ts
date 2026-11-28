@@ -268,6 +268,17 @@ const FLAGS: Readonly<Record<FlagId, readonly [ResultFlag, string]>> = {
   new_keys: [{ id: 'new_keys' }, 'Сегодня другие кнопки — первые нажатия обычно медленнее.'],
 };
 
+describe('the difficulty of a set (spec §7.5, ruling U-R35)', () => {
+  it('«сложнее» with «Слабее обычного»: the recent sets were almost all right — not today’s errors', () => {
+    const set = (verdict: ExerciseOutcome['verdict']): string | null =>
+      view(outcome({ exercise: 'percent', identity: 'set', world: 'paper', key: { value: 5, unit: 'count', of: 10 }, usual: 8, verdict, difficulty: { change: 'harder', reason: 'accurate' } })).difficulty;
+    expect(set('worse')).toBe('Дальше будет чуть сложнее: в последних наборах почти все ответы верные.');
+    expect(view(outcome({ verdict: 'worse', difficulty: { change: 'harder', reason: 'accurate' } })).difficulty).toBe('Дальше будет чуть сложнее: ошибок почти нет.');
+    expect(view(outcome({ identity: 'set', difficulty: { change: 'easier', reason: 'errors' } })).difficulty).toBe('Дальше будет чуть легче: мешали ошибки.');
+    expect(view(outcome({ identity: 'set', difficulty: { change: 'harder', reason: null } })).difficulty).toBe('Дальше будет чуть сложнее.');
+  });
+});
+
 describe('the flag (spec §7.7)', () => {
   it.each(Object.entries(FLAGS))('%s', (_id, [flag, text]) => {
     expect(view(outcome({ flags: [flag] })).flag).toBe(text);
@@ -775,6 +786,12 @@ describe('the mistakes of a set (spec §7.3, §8.8)', () => {
         flagRef: { pattern: 'v_antonym', seed: 3, targetD: 1010, given: '#5' },
       },
     ]);
+  });
+
+  it('a typed answer with spaces around it never breaks the card; the flag keeps it as given', () => {
+    const [m] = view(outcome({ identity: 'set', mistakes: [{ task: unit, given: ' 2,5', reason: 'wrong' }] })).mistakes;
+    expect(m?.given).toBe('2,5');
+    expect(m?.flagRef.given).toBe(' 2,5');
   });
 
   it('no answer reads «—»; the flag keeps null', () => {

@@ -1,9 +1,10 @@
-import { isPatternId, LESSON_IDS, type LessonId, type PatternId } from '../../engine/types';
+import { isPatternId, LESSON_IDS, patternOwner, type LessonId, type PatternId } from '../../engine/types';
 import { MINUS, noBreakUnits, plural, ruInt } from '../../engine/text';
 import { shownValue } from '../../engine/verdict';
 import type { ColumnLayout } from '../../modules/arith/column';
 import { LESSONS } from '../../modules/lessons';
 import type { StoredMemoryMode } from '../../modules/memory/params';
+import { TRAINING_SERIES_PATTERNS } from '../../modules/numseries/tasks';
 import { EXERCISES } from '../../modules/registry';
 import { patternNames, type PatternNames } from '../../modules/tasks/names';
 import type { Prompt } from '../../modules/tasks/types';
@@ -169,14 +170,14 @@ export function warmupLine(w: Pick<WarmupToday, 'ms' | 'usualMs' | 'days'>): str
 const count = (t: TipRef): number => t.n ?? 0;
 const cost = (t: TipRef): number => t.ms ?? 0;
 
-/** The names of a kind (§2.13); null for a text that is no kind and for a family that is never trained (it has none). */
+/**
+ * The names of a kind (§2.13); null for a text that is no kind and for a number-series family that is never trained
+ * (TRAINING_SERIES_PATTERNS: a held-out family has none).
+ */
 function namesOf(p: string | null | undefined): PatternNames | null {
   if (p === null || p === undefined || !isPatternId(p)) return null;
-  try {
-    return patternNames(p);
-  } catch {
-    return null;
-  }
+  if (patternOwner(p) === 'numseries' && !(TRAINING_SERIES_PATTERNS as readonly PatternId[]).includes(p)) return null;
+  return patternNames(p);
 }
 
 /** Rule 3 of the sets; also the text of rule 2 whose kind has no names. */
@@ -244,7 +245,19 @@ const REASONS: Readonly<Record<NonNullable<Difficulty['reason']>, string>> = {
   uneven: 'нажимал неровно',
 };
 
-const difficultyText = (d: Difficulty): string => `${CHANGES[d.change]}${d.reason === null ? '' : `: ${REASONS[d.reason]}`}.`;
+/**
+ * A set rated «сложнее» with «Слабее обычного» (ruling U-R35): the pace rose on the last 10–20 tasks or the rating rose,
+ * so the reason speaks of the recent sets, never of today's errors next to their count.
+ */
+const SET_REASONS: Readonly<Partial<Record<NonNullable<Difficulty['reason']>, string>>> = {
+  accurate: 'в последних наборах почти все ответы верные',
+};
+
+function difficultyText(d: Difficulty, identity: ResultIdentity): string {
+  if (d.reason === null) return `${CHANGES[d.change]}.`;
+  const reason = (identity === 'set' ? SET_REASONS[d.reason] : undefined) ?? REASONS[d.reason];
+  return `${CHANGES[d.change]}: ${reason}.`;
+}
 
 // ---------- the flags ----------
 
@@ -459,7 +472,7 @@ export function resultCard(o: ExerciseOutcome, today: Date): ResultCardView {
     verdictText: verdictWord(o.verdict),
     keyLine: text(keyLine(o)),
     tip: o.tip === null ? null : text(TIPS[o.tip.id](o.tip)),
-    difficulty: o.difficulty === null ? null : difficultyText(o.difficulty),
+    difficulty: o.difficulty === null ? null : difficultyText(o.difficulty, o.identity),
     flag: flag === undefined ? null : FLAGS[flag.id](flag),
     details: detailRows(o, today),
     mistakes: o.mistakes.map(mistakeView),

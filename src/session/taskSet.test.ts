@@ -1,5 +1,5 @@
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assertBlockPayload } from '../data/repository';
 import { block as contractBlock, item as contractItem } from '../data/repository.contract';
 import type { LogicItemRow } from '../data/rows';
@@ -14,12 +14,29 @@ import { patternOwner, type FlaggedItem, type LessonId, type LogicExerciseId, ty
 import { composeSeriesSet, TRAINING_SERIES_PATTERNS } from '../modules/numseries/tasks';
 import { encodeAnswer, encodeChoice, encodeGiven } from '../modules/tasks/answer';
 import { assembleSet } from '../modules/tasks/assemble';
-import { patternsOf } from '../modules/tasks/registry';
+import { definitionOf, patternsOf } from '../modules/tasks/registry';
+import { generateTask } from '../modules/tasks/select';
 import type { AnswerSpec, TaskItem } from '../modules/tasks/types';
+import { bankTask } from '../modules/verbal/build';
 import { setActiveBanks } from '../modules/verbal/source';
 import { FIXTURE_BANKS } from '../../tests/fixtures/banks';
 import type { SetItem, TaskAnswer } from './steps';
 import { buildSet, reviewInputs, scoreSet, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
+
+// assembleSet as it is, wrapped so that a test can make one place fall back (U-R32 c, the lesson cap).
+vi.mock('../modules/tasks/assemble', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../modules/tasks/assemble')>();
+  return { ...real, assembleSet: vi.fn(real.assembleSet) };
+});
+const { assembleSet: realAssembleSet } = await vi.importActual<typeof import('../modules/tasks/assemble')>('../modules/tasks/assemble');
+
+/** The next buildSet gets the tasks of assembleSet with its first ones replaced, as a fallback of L-R35 would give them. */
+function fallBack(first: readonly TaskItem[]): void {
+  vi.mocked(assembleSet).mockImplementationOnce((slots, o) => {
+    const tasks = realAssembleSet(slots, o);
+    return [...first, ...tasks.slice(first.length)];
+  });
+}
 
 const DAY_MS = 86_400_000;
 const T0 = Date.parse('2026-11-10T09:00:00.000Z');
@@ -247,6 +264,60 @@ describe('buildSet (spec §4.4, §4.6, U-R32)', () => {
       }
     }
     expect(found).toBe(true);
+  });
+
+  it('a review answered right moves its chain on across sets; answered wrong starts it again (setRows → reviewInputs → buildSet)', () => {
+    const sessionKinds = new Map<string, SessionKind>([['B0', 'logic']]);
+    const history: LogicItemRow[] = [stored('m_mul', 'B0', t(8), { correct: false, seed: 11, difficulty: 880 })];
+    /** The set of `day`, every task answered right but the review, which is skipped when `review` says so. */
+    const play = (day: number, review: 'right' | 'skip'): SetItem[] => {
+      const { items } = buildSet(ctxOf('mental', { size: 10, history: [...history], sessionKinds, today: localDayNumber(t(day)), blockSeed: day }));
+      const answers = items.map((it) => (it.review !== null && review === 'skip' ? answerOf(it, null, 3000, 'skipped') : answerOf(it, encodeAnswer(it.task.answer), 3000)));
+      const blockId = `B${String(day)}`;
+      sessionKinds.set(blockId, 'logic');
+      history.push(...setRows(blockId, scoreSet(items, answers), t(day, 5)));
+      return items;
+    };
+    const reviewOf = (items: readonly SetItem[]): unknown[] => items.filter((i) => i.review !== null).map((i) => [i.task.pattern, i.review]);
+    expect(reviewOf(play(9, 'right'))).toEqual([['m_mul', 1]]);
+    expect(history.filter((r) => r.reviewStage !== null).map((r) => [r.family, r.reviewStage, r.correct])).toEqual([['m_mul', 1, true]]);
+    // Review 2 is due 3 days after the mistake and not on the day after review 1.
+    expect(reviewOf(play(10, 'right'))).toEqual([]);
+    expect(reviewOf(play(11, 'skip'))).toEqual([['m_mul', 2]]);
+    // The skipped review starts the chain again from day 11: review 1 on day 12.
+    expect(reviewOf(play(12, 'right'))).toEqual([['m_mul', 1]]);
+  });
+
+  it('a task the place fell back to is no review of the place: another kind, another record (U-R32 c)', () => {
+    const mental = ctxOf('mental', { history: [stored('m_mul', 'B1', t(8), { correct: false, seed: 11 })], sessionKinds: kinds([['B1', 'logic']]) });
+    expect(buildSet(mental).items[0]).toMatchObject({ review: 1, task: { pattern: 'm_mul' } });
+    fallBack([generateTask('m_div', 5, 900)]);
+    expect(buildSet(mental).items[0]).toMatchObject({ review: null, task: { pattern: 'm_div' } });
+
+    const words = ctxOf('words', { history: [stored('v_antonym', 'B1', t(8), { correct: false, seed: 3 })], sessionKinds: kinds([['B1', 'logic']]) });
+    expect(buildSet(words).items[0]).toMatchObject({ review: 1, task: { pattern: 'v_antonym', seed: 3 } });
+    fallBack([bankTask('v_antonym', 4, 1)]);
+    expect(buildSet(words).items[0]).toMatchObject({ review: null, task: { pattern: 'v_antonym', seed: 4 } });
+    fallBack([bankTask('v_pair', 3, 1)]);
+    expect(buildSet(words).items[0]).toMatchObject({ review: null, task: { pattern: 'v_pair', seed: 3 } });
+  });
+
+  it('at most two lessons: the first two new ones in set order, also when a fallback kind brings a third (U-R32 d)', () => {
+    const lessonOf = (p: PatternId): LessonId | null => definitionOf(p)?.lesson ?? null;
+    for (let blockSeed = 1; blockSeed <= 20; blockSeed++) {
+      const built = buildSet(ctxOf('written', { size: 6, blockSeed }));
+      const expected = [...new Set(built.items.map((i) => lessonOf(i.task.pattern)).filter((l): l is LessonId => l !== null))].slice(0, 2);
+      expect(built.lessons).toEqual(expected);
+    }
+    const third = ['w_mul', 'w_div', 'w_mixed'].map((p) => {
+      const def = definitionOf(p as PatternId);
+      return generateTask(p as PatternId, 7, def?.dMin ?? 900);
+    });
+    expect(third.map((task) => lessonOf(task.pattern))).toEqual(['long_multiplication', 'long_division', 'fraction_division']);
+    fallBack(third);
+    expect(buildSet(ctxOf('written', { size: 6 })).lessons).toEqual(['long_multiplication', 'long_division']);
+    fallBack(third);
+    expect(buildSet(ctxOf('written', { size: 6, lessonsSeen: new Set<LessonId>(['long_division']) })).lessons).toEqual(['long_multiplication', 'fraction_division']);
   });
 
   it('number series: composeSeriesSet as it is, with the due reviews of the series kinds', () => {

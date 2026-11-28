@@ -1,7 +1,7 @@
 import { MINUS, noBreakUnits } from '../../engine/text';
 import type { LogicExerciseId } from '../../engine/types';
 import { EXERCISES } from '../../modules/registry';
-import { HINT_TEXT, parseNumber, showAnswer, type HintId } from '../../modules/tasks/answer';
+import { HINT_TEXT, encodeGiven, parseNumber, showAnswer, type HintId } from '../../modules/tasks/answer';
 import { fmt } from '../../modules/tasks/rational';
 import type { AnswerSpec, Prompt, TaskItem } from '../../modules/tasks/types';
 
@@ -74,15 +74,17 @@ function chosen(given: string, options: number): number[] | null {
   return picked.every((i) => i >= 0 && i < options) ? picked : null;
 }
 
-/** A typed number in the notation of the screen (§2.4.4): integers and decimals by fmt, a fraction as typed. */
+/**
+ * A typed number in the notation of the screen (§2.4.4): integers and decimals by fmt (with the places typed), a
+ * fraction as typed. The answer is normalised once (encodeGiven: spaces around it, the percent sign, the dashes, the
+ * spaces inside) and everything is read from that string.
+ */
 function typedNumber(spec: Extract<AnswerSpec, { kind: 'number' }>, given: string): string {
-  const parsed = parseNumber(given, { percent: spec.unitLabel === '%' });
+  const norm = encodeGiven(spec, given) ?? given;
+  const parsed = parseNumber(norm, { percent: false });
   if (parsed.ok && parsed.form === 'integer') return fmt(parsed.value, 'integer');
-  if (parsed.ok && parsed.form === 'decimal') {
-    const point = given.search(/[,.]/u);
-    return fmt(parsed.value, 'decimal', given.trim().length - point - 1);
-  }
-  return given.replaceAll('-', MINUS);
+  if (parsed.ok && parsed.form === 'decimal') return fmt(parsed.value, 'decimal', norm.length - norm.search(/[,.]/u) - 1);
+  return norm.replaceAll('-', MINUS);
 }
 
 /**

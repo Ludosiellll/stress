@@ -99,6 +99,16 @@ describe('givenText, rightText, solutionSteps (spec §2.4.4, §8.6, §8.8)', () 
     expect(givenText(task({ answer: { ...NUMBER, unitLabel: '%' } }), '15%')).toBe('15');
   });
 
+  it('the answer is normalised once (encodeGiven): spaces around it, a percent sign, spaces inside never break the card', () => {
+    expect(givenText(task(), ' 2,5')).toBe('2,5');
+    expect(givenText(task(), '2,5 ')).toBe('2,5');
+    expect(givenText(task(), '  12500  ')).toBe(nb('12~500'));
+    expect(givenText(task({ answer: { ...NUMBER, unitLabel: '%' } }), '12,5 %')).toBe('12,5');
+    expect(givenText(task({ answer: { ...NUMBER, unitLabel: '%' } }), ' 12,5% ')).toBe('12,5');
+    expect(givenText(task(), ' 1  3 ')).toBe('1 3');
+    expect(givenText(task(), '12 500,25')).toBe(nb('12~500,25'));
+  });
+
   it('options: the text of the chosen one (both of two); a letter in capitals; no answer «—»', () => {
     expect(givenText(choice, '#1')).toBe('сосна');
     expect(givenText(choice, '#5')).toBe('берёза');
