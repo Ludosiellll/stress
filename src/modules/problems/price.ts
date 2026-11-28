@@ -51,27 +51,25 @@ const toNumber = (r: Rational): number => r.n / r.d;
 
 const noun = (one: string, few: string, many: string): Noun => ({ one, few, many });
 
-/** The counted nouns of the wordings («за 3 тетради», «2,5 банки»); after «купил» and «продать» the accusative («21 коробку»). */
+/** The counted nouns of the wordings («за 3 тетради», «2,5 пачки»); after «купил» and «продать» the accusative («21 коробку»). */
 const NOUN = {
   notebook: noun('тетрадь', 'тетради', 'тетрадей'),
   pie: noun('пирожок', 'пирожка', 'пирожков'),
-  set: noun('набор', 'набора', 'наборов'),
+  brush: noun('кисточка', 'кисточки', 'кисточек'),
   notepad: noun('блокнот', 'блокнота', 'блокнотов'),
   ticket: noun('билет', 'билета', 'билетов'),
   bandage: noun('упаковка', 'упаковки', 'упаковок'),
   pencil: noun('карандаш', 'карандаша', 'карандашей'),
-  bulb: noun('лампочка', 'лампочки', 'лампочек'),
-  rose: noun('роза', 'розы', 'роз'),
+  envelope: noun('конверт', 'конверта', 'конвертов'),
+  button: noun('пуговица', 'пуговицы', 'пуговиц'),
   bag: noun('пакет', 'пакета', 'пакетов'),
   pack: noun('пачка', 'пачки', 'пачек'),
   box: noun('коробка', 'коробки', 'коробок'),
-  jar: noun('банка', 'банки', 'банок'),
-  piece: noun('кусок', 'куска', 'кусков'),
   roll: noun('рулон', 'рулона', 'рулонов'),
   sapling: noun('саженец', 'саженца', 'саженцев'),
   apron: noun('фартук', 'фартука', 'фартуков'),
   boxAcc: noun('коробку', 'коробки', 'коробок'),
-  bouquet: noun('букет', 'букета', 'букетов'),
+  tulip: noun('тюльпан', 'тюльпана', 'тюльпанов'),
   melon: noun('арбуз', 'арбуза', 'арбузов'),
 } as const satisfies Record<string, Noun>;
 
@@ -115,19 +113,19 @@ type CountSay = (n: number, u: number) => string;
 const COST_SAY: readonly CountSay[] = [
   (n, u) => `Сколько нужно заплатить за ${count(n, NOUN.notebook)} по ${rub(u)}?`,
   (n, u) => `В столовой взяли ${count(n, NOUN.pie)} по ${rub(u)} Сколько стоит вся покупка?`,
-  (n, u) => `Для кружка рисования купили ${count(n, NOUN.set)} красок, каждый по ${rub(u)} Сколько заплатили за всё?`,
+  (n, u) => `Для кружка рисования купили ${count(n, NOUN.brush)}, каждую по ${rub(u)} Сколько заплатили за всё?`,
 ];
 
 const CHANGE_SAY: readonly ((n: number, u: number, B: number) => string)[] = [
   (n, u, B) => `Купили ${count(n, NOUN.notepad)} по ${rub(u)} Сколько сдачи дадут с ${rub(B)}?`,
-  (n, u, B) => `Билет в музей стоит ${rub(u)} За ${count(n, NOUN.ticket)} дали ${rub(B)} Сколько сдачи должны вернуть?`,
+  (n, u, B) => `Билет на автобус стоит ${rub(u)} За ${count(n, NOUN.ticket)} дали ${rub(B)} Сколько сдачи должны вернуть?`,
   (n, u, B) => `В аптеке взяли ${count(n, NOUN.bandage)} бинта по ${rub(u)} и заплатили купюрой в ${rub(B)} Сколько сдачи получили?`,
 ];
 
 const DOZEN_SAY: readonly ((C: number, m: number) => string)[] = [
   (C, m) => `Дюжина карандашей стоит ${rub(C)} Сколько стоят ${count(m, NOUN.pencil)}?`,
-  (C, m) => `В коробке дюжина лампочек, коробка стоит ${rub(C)} Сколько стоят ${count(m, NOUN.bulb)}?`,
-  (C, m) => `Розы продают по ${rub(C)} за дюжину. Сколько стоят ${count(m, NOUN.rose)} по той же цене?`,
+  (C, m) => `В пачке дюжина конвертов, пачка стоит ${rub(C)} Сколько стоят ${count(m, NOUN.envelope)}?`,
+  (C, m) => `Пуговицы продают по ${rub(C)} за дюжину. Сколько стоят ${count(m, NOUN.button)} по той же цене?`,
 ];
 
 /** A pack of g grams at c rubles: the wording, and the pack as a counted noun of the solution. */
@@ -142,27 +140,27 @@ const PACKS_SAY: readonly PackSay[] = [
     pack: NOUN.bag,
   },
   {
-    say: (g, c, S) => `За ${rub(S)} купили несколько пачек чая по ${rub(c)} В каждой пачке ${String(g)} г. Сколько килограммов чая купили?`,
+    say: (g, c, S) => `За ${rub(S)} купили несколько пачек гороха по ${rub(c)} В каждой пачке ${String(g)} г. Сколько килограммов гороха купили?`,
     pack: NOUN.pack,
   },
   {
-    say: (g, c, S) => `Стиральный порошок продают в коробках по ${String(g)} г, коробка стоит ${rub(c)} На ${rub(S)} купили несколько коробок. Сколько килограммов порошка купили?`,
+    say: (g, c, S) => `Овсяные хлопья продают в коробках по ${String(g)} г, коробка стоит ${rub(c)} На ${rub(S)} купили несколько коробок. Сколько килограммов хлопьев купили?`,
     pack: NOUN.box,
   },
 ];
 
 const PER_KG_SAY: readonly { say: (g: number, c: number) => string; pack: Noun }[] = [
-  { say: (g, c) => `В банке ${String(g)} г кофе, банка стоит ${rub(c)} Сколько стоит килограмм такого кофе?`, pack: NOUN.jar },
-  { say: (g, c) => `Сыр продают кусками по ${String(g)} г, кусок стоит ${rub(c)} Сколько стоит килограмм этого сыра?`, pack: NOUN.piece },
-  { say: (g, c) => `Конфеты разложены в коробки по ${String(g)} г, коробка стоит ${rub(c)} Какова цена килограмма таких конфет?`, pack: NOUN.box },
+  { say: (g, c) => `В пачке ${String(g)} г соды, пачка стоит ${rub(c)} Сколько стоит килограмм соды?`, pack: NOUN.pack },
+  { say: (g, c) => `Макароны продают пачками по ${String(g)} г, пачка стоит ${rub(c)} Сколько стоит килограмм этих макарон?`, pack: NOUN.pack },
+  { say: (g, c) => `Соль фасуют в пакеты по ${String(g)} г, пакет стоит ${rub(c)} Какова цена килограмма такой соли?`, pack: NOUN.bag },
 ];
 
 type StepSay = (p: string, S: number) => string;
 
 const PER_100G_SAY: readonly StepSay[] = [
-  (p, S) => `Орехи продают по ${p} руб. за 100 г. На сколько килограммов орехов хватит ${rub(S)}?`,
-  (p, S) => `Сто граммов изюма стоят ${p} руб. Сколько килограммов изюма можно купить на ${rub(S)}?`,
-  (p, S) => `Печенье на развес стоит ${p} руб. за 100 г. Сколько килограммов печенья купили на ${rub(S)}?`,
+  (p, S) => `Морковь продают по ${p} руб. за 100 г. На сколько килограммов моркови хватит ${rub(S)}?`,
+  (p, S) => `Сто граммов картофеля стоят ${p} руб. Сколько килограммов картофеля можно купить на ${rub(S)}?`,
+  (p, S) => `Капуста на рынке стоит ${p} руб. за 100 г. Сколько килограммов капусты купили на ${rub(S)}?`,
 ];
 
 const PER_10CM_SAY: readonly StepSay[] = [
@@ -253,7 +251,7 @@ type TradeSay = (x: number, A: number, B: number) => string;
 
 /** x is the number of items. */
 const PER_ITEM_SAY: readonly TradeSay[] = [
-  (n, A, B) => `Магазин купил ${count(n, NOUN.roll)} обоев за ${rub(A)} и продал все за ${rub(B)} Сколько рублей он заработал на каждом рулоне?`,
+  (n, A, B) => `Магазин купил ${count(n, NOUN.roll)} бумажных полотенец за ${rub(A)} и продал все за ${rub(B)} Сколько рублей он заработал на каждом рулоне?`,
   (n, A, B) => `Фермер вырастил ${count(n, NOUN.sapling)}, потратив ${rub(A)}, и продал все за ${rub(B)} Сколько рублей прибыли принёс каждый саженец?`,
   (n, A, B) => `Ателье сшило ${count(n, NOUN.apron)}, потратив на ткань ${rub(A)} Все фартуки продали за ${rub(B)} Сколько рублей прибыли дал каждый фартук?`,
 ];
@@ -261,8 +259,8 @@ const PER_ITEM_SAY: readonly TradeSay[] = [
 /** x is the profit per item. */
 const ITEMS_SAY: readonly TradeSay[] = [
   (g, A, B) => `Мастерская продаёт рамки на ${rub(g)} дороже, чем покупает. Продав всю партию, она выручила ${rub(B)}, а потратила на неё ${rub(A)} Сколько рамок было в партии?`,
-  (g, A, B) => `Киоск получает с каждого зонта ${rub(g)} прибыли. За партию зонтов он заплатил ${rub(A)}, а продал её всю за ${rub(B)} Сколько зонтов было в партии?`,
-  (g, A, B) => `Торговец берёт за корзину ягод на ${rub(g)} больше, чем платит сам. Корзины он закупил на ${rub(A)}, а продал все за ${rub(B)} Сколько корзин он продал?`,
+  (g, A, B) => `Киоск получает с каждого журнала ${rub(g)} прибыли. За партию журналов он заплатил ${rub(A)}, а продал её всю за ${rub(B)} Сколько журналов было в партии?`,
+  (g, A, B) => `Продавец мороженого берёт за порцию на ${rub(g)} больше, чем платит сам. Мороженое он закупил на ${rub(A)}, а продал всё за ${rub(B)} Сколько порций он продал?`,
 ];
 
 function profitCountBuild(rng: Rng, targetD: number): TaskDraft {
@@ -284,18 +282,18 @@ function profitCountBuild(rng: Rng, targetD: number): TaskDraft {
 
 const MARGIN_ROW: Row<'margin'> = { stage: 0, d: 1450, t: 90, kind: 'margin' };
 
-/** m of the table as it is said («на четверть больше», «на 20 % больше») and its share of the cost. */
+/** m of the table with its preposition, as it is said before «больше» («на четверть», «в полтора раза»), and its share of the cost. */
 const MARKUPS: readonly { say: string; share: Rational }[] = [
-  { say: 'четверть', share: rat(1, 4) },
-  { say: 'половину', share: rat(1, 2) },
-  { say: '20 %', share: rat(1, 5) },
-  { say: '25 %', share: rat(1, 4) },
-  { say: '50 %', share: rat(1, 2) },
+  { say: 'на четверть', share: rat(1, 4) },
+  { say: 'в полтора раза', share: rat(1, 2) },
+  { say: 'на 20 %', share: rat(1, 5) },
+  { say: 'на 25 %', share: rat(1, 4) },
+  { say: 'на 50 %', share: rat(1, 2) },
 ];
 
 /**
- * The three wordings of the spec. The goods are counted in the accusative after «купил», «привезла» and «продать»
- * («21 коробку», «21 букет»): `say` gets them counted. The verb after «{s} из них» agrees with s («1 из них завял»,
+ * The three wordings of the spec. The goods are counted in the accusative after «купил», «закупил» and «продать»
+ * («21 коробку», «21 тюльпан»): `say` gets them counted. The verb after «{s} из них» agrees with s («1 из них завял»,
  * «3 из них завяли»).
  */
 interface MarginSay {
@@ -306,17 +304,17 @@ interface MarginSay {
 const MARGIN_SAY: readonly MarginSay[] = [
   {
     say: (goods, C, s, m) =>
-      `Магазин купил ${goods} печенья за ${rub(C)}; ${String(s)} из них пришлось списать. По какой цене продавать каждую из остальных, чтобы выручить на ${m} больше, чем потрачено?`,
+      `Магазин купил ${goods} печенья за ${rub(C)}; ${String(s)} из них пришлось списать. По какой цене продавать каждую из остальных, чтобы выручить ${m} больше, чем потрачено?`,
     goods: NOUN.boxAcc,
   },
   {
     say: (goods, C, s, m) =>
-      `Киоск купил ${goods} за ${rub(C)}; ${String(s)} из них ${s === 1 ? 'завял' : 'завяли'}. По какой цене продавать каждый из остальных, чтобы выручить на ${m} больше, чем потрачено?`,
-    goods: NOUN.bouquet,
+      `Цветочный киоск купил ${goods} за ${rub(C)}; ${String(s)} из них ${s === 1 ? 'завял' : 'завяли'}. По какой цене продавать каждый из остальных, чтобы выручить ${m} больше, чем потрачено?`,
+    goods: NOUN.tulip,
   },
   {
     say: (goods, C, s, m) =>
-      `Палатка привезла ${goods}, заплатив за все ${rub(C)}; ${String(s)} из них ${s === 1 ? 'оказался битым' : 'оказались битыми'}. По какой цене продавать каждый из остальных, чтобы выручить на ${m} больше, чем заплачено?`,
+      `Овощной ларёк закупил ${goods}, заплатив за них ${rub(C)}; ${String(s)} из них ${s === 1 ? 'оказался битым' : 'оказались битыми'}. По какой цене продавать каждый из остальных, чтобы выручить ${m} больше, чем заплачено?`,
     goods: NOUN.melon,
   },
 ];
@@ -355,11 +353,11 @@ interface Item {
 }
 
 const ITEMS: readonly Item[] = [
-  { name: 'велосипед', acc: 'велосипед', it: 'его' },
-  { name: 'диван', acc: 'диван', it: 'его' },
-  { name: 'телефон', acc: 'телефон', it: 'его' },
-  { name: 'палатка', acc: 'палатку', it: 'её' },
-  { name: 'станок', acc: 'станок', it: 'его' },
+  { name: 'книга', acc: 'книгу', it: 'её' },
+  { name: 'зонт', acc: 'зонт', it: 'его' },
+  { name: 'чайник', acc: 'чайник', it: 'его' },
+  { name: 'рюкзак', acc: 'рюкзак', it: 'его' },
+  { name: 'настольная игра', acc: 'настольную игру', it: 'её' },
 ];
 
 const PERCENT_P: readonly number[] = [5, 10, 15, 20, 25, 30, 40, 50, 60, 75];
@@ -368,16 +366,16 @@ const PURCHASE_P: readonly number[] = [10, 20, 25, 50];
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 const PERCENT_SAY: readonly ((x: Item, A: number, B: number) => string)[] = [
-  (x, A, B) => `${capital(x.acc)} купили за ${rub(A)} и продали за ${rub(B)} Сколько процентов закупочной цены составила прибыль?`,
-  (x, A, B) => `За ${x.acc} заплатили ${rub(A)}, а продали ${x.it} за ${rub(B)} На сколько процентов цена продажи выше закупочной?`,
-  (x, A, B) => `Магазин закупил ${x.acc} за ${rub(A)} и продал за ${rub(B)} Какую прибыль он получил в процентах от закупочной цены?`,
+  (x, A, B) => `${capital(x.acc)} купили за ${rub(A)} и продали за ${rub(B)} Сколько процентов от закупочной цены составила прибыль?`,
+  (x, A, B) => `Магазин закупает ${x.acc} по ${rub(A)}, а продаёт по ${rub(B)} Какую прибыль в процентах от закупочной цены получает магазин?`,
+  (x, A, B) => `За ${x.acc} заплатили ${rub(A)}, а потом продали ${x.it} за ${rub(B)} На сколько процентов от закупочной цены выросла цена?`,
 ];
 
 const PURCHASE_SAY: readonly ((x: Item, B: number, p: number, profit: boolean) => string)[] = [
-  (x, B, p, profit) => `${capital(x.acc)} продали за ${rub(B)} с ${profit ? 'прибылью' : 'убытком'} ${String(p)} %. За сколько ${x.it} купили?`,
+  (x, B, p, profit) => `${capital(x.acc)} продали за ${rub(B)} с ${profit ? 'прибылью' : 'убытком'} ${String(p)} % от закупочной цены. За сколько ${x.it} купили?`,
   (x, B, p, profit) =>
-    `Магазин продал ${x.acc} за ${rub(B)} Это на ${String(p)} % ${profit ? 'дороже' : 'дешевле'}, чем он заплатил при закупке. Какой была закупочная цена?`,
-  (x, B, p, profit) => `Владелец продал ${x.acc} за ${rub(B)} и ${profit ? 'заработал' : 'потерял'} на этом ${String(p)} % того, что заплатил сам. Сколько он заплатил?`,
+    `Магазин продал ${x.acc} за ${rub(B)} ${profit ? 'Прибыль составила' : 'Убыток составил'} ${String(p)} % от закупочной цены. Какой была закупочная цена?`,
+  (x, B, p, profit) => `Продавец купил ${x.acc} и перепродал за ${rub(B)}, ${profit ? 'заработав' : 'потеряв'} ${String(p)} % от закупочной цены. За сколько он ${x.it} купил?`,
 ];
 
 function profitPctBuild(rng: Rng, targetD: number): TaskDraft {
@@ -387,7 +385,7 @@ function profitPctBuild(rng: Rng, targetD: number): TaskDraft {
     const p = rng.pick(PERCENT_P);
     const B = (A * (100 + p)) / 100;
     const { wrap, say } = wording(rng, PERCENT_SAY);
-    const steps = [`Прибыль: ${show(B)} − ${show(A)} = ${rub(B - A)}`, `${show(B - A)} : ${show(A)} = ${show(p)} %.`];
+    const steps = [`Прибыль: ${show(B)} − ${show(A)} = ${rub(B - A)}`, `${show(B - A)} : ${show(A)} = ${show(rat(p, 100))} = ${show(p)} %.`];
     return draftOf(row, { wrap, text: say(item, A, B), answer: numberAnswer(rat(p), { unitLabel: '%' }), steps, params: { A, B, item: item.name } });
   }
   const [p, profit] = [rng.pick(PURCHASE_P), rng.int(0, 1) === 1];
