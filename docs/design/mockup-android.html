@@ -1,0 +1,1260 @@
+<title>Тетрадь на телефоне</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&family=IBM+Plex+Mono:wght@500&family=Caveat:wght@600&subset=cyrillic&display=swap">
+<style>
+/* ───────── Токены: те же, что в docs/design/mockup.html ───────── */
+:root{
+  --paper:#F7F9FC; --paper-card:#FFFFFF; --paper-border:#D5DEEA; --paper-grid:#DDE6F1;
+  --ink:#18243C; --ink-soft:#5B6B86; --pen-blue:#2449C7; --pen-red:#C8372D;
+  --dev-page:#1F1F1F; --dev-stage:#2B2B2B; --dev-text:#E8E8E8; --dev-dim:#9A9A9A; --dev-border:#3A3A3A;
+  --dark-grid:#383838; --dark-pen-blue:#9DB3FA; --dark-pen-red:#F0897E;
+  --shade:rgba(24,36,60,.09);
+  --font-ui:"Golos Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --font-num:"IBM Plex Mono","Cascadia Mono",Consolas,"DejaVu Sans Mono",ui-monospace,monospace;
+  --font-hand:"Caveat","Segoe Script","Bradley Hand","Comic Sans MS",cursive;
+  --s1:8px; --s2:16px; --s3:24px; --s4:40px; --cell:24px;
+  --page-bg:#E7EBF1; --page-fg:#18243C; --page-dim:#56657F; --page-line:#C8D1DE; --page-panel:#F4F6FA; --page-shadow:rgba(24,36,60,.12);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --page-bg:#141414; --page-fg:#E8E8E8; --page-dim:#9A9A9A; --page-line:#3A3A3A; --page-panel:#1F1F1F; --page-shadow:rgba(0,0,0,.5);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --page-bg:#141414; --page-fg:#E8E8E8; --page-dim:#9A9A9A; --page-line:#3A3A3A; --page-panel:#1F1F1F; --page-shadow:rgba(0,0,0,.5);
+  color-scheme:dark;
+}
+.world-paper{
+  --bg:var(--paper); --surface:var(--paper-card); --border:var(--paper-border); --grid:var(--paper-grid);
+  --text:var(--ink); --text-soft:var(--ink-soft); --pen:var(--pen-blue); --correction:var(--pen-red);
+  --accent:var(--pen-blue); --accent-text:var(--paper-card); --margin-line:var(--pen-red); --focus:var(--pen-blue);
+  --band:#E3E8EF; --band-ink:#5B6B86; --scrim:rgba(24,36,60,.45);
+}
+.world-paper.is-dark{
+  --bg:var(--dev-page); --surface:var(--dev-stage); --border:var(--dev-border); --grid:var(--dark-grid);
+  --text:var(--dev-text); --text-soft:var(--dev-dim); --pen:var(--dark-pen-blue); --correction:var(--dark-pen-red);
+  --accent:var(--dev-text); --accent-text:var(--dev-page); --margin-line:var(--dark-pen-red); --focus:var(--dev-text);
+  --band:#141414; --band-ink:#9A9A9A; --scrim:rgba(0,0,0,.6);
+}
+
+/* ───────── Витрина ───────── */
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--page-bg);color:var(--page-fg);font:400 16px/1.5 var(--font-ui);-webkit-text-size-adjust:100%;text-size-adjust:100%}
+.wrap{box-sizing:content-box;max-width:1240px;margin:0 auto;padding-block:40px 96px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.intro h1{font:600 clamp(30px,6vw,44px)/1.1 var(--font-ui);letter-spacing:-.015em;margin:0 0 12px}
+.intro p{max-width:680px;margin:0 0 12px;font-size:17px;color:var(--page-dim)}
+.group{margin:64px 0 0}
+.group>h2{font:600 26px/1.2 var(--font-ui);letter-spacing:-.01em;margin:0}
+.group>p{margin:6px 0 0;max-width:680px;color:var(--page-dim)}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),max-content));gap:44px 36px;margin-top:28px;align-items:start}
+.view{margin:0;width:max-content;max-width:100%;min-width:0}
+.view>.phone{max-width:none}
+.view{overflow-x:auto;padding:0 2px 34px;margin-bottom:-34px}
+.view figcaption{display:flex;gap:10px;align-items:baseline;min-height:63px;margin:0 0 8px;max-width:var(--pw,360px);font-size:15px;line-height:1.4;color:var(--page-dim)}
+.view .n{flex:none;padding:1px 6px;border:1px solid var(--page-line);border-radius:4px;font:500 13px/1.5 var(--font-num);color:var(--page-fg)}
+.sys{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));margin-top:20px}
+.sys-box{min-width:0;border:1px solid var(--page-line);border-radius:8px;padding:16px;background:var(--page-panel)}
+.sys-box h3{margin:0 0 12px;font:600 14px/1.3 var(--font-ui);color:var(--page-dim)}
+.sys-box p{margin:10px 0 0;font-size:14px;color:var(--page-dim)}
+.entry{display:grid;grid-template-columns:96px 1fr;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--page-line);font-size:14px}
+.entry:first-of-type{border-top:0}
+.entry b{font:500 20px/1 var(--font-num);color:var(--pen-blue);word-spacing:-.1em}
+.entry kbd{display:inline-block;min-width:22px;margin:1px 2px 1px 0;padding:3px 5px;border:1px solid var(--page-line);border-bottom-width:2px;border-radius:4px;background:var(--page-bg);font:500 13px/1 var(--font-num);text-align:center;color:var(--page-fg)}
+.entry kbd.w{font-family:var(--font-ui)}
+.sizes{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px}
+.sizes dt{font:500 14px/1.5 var(--font-num);color:var(--page-fg)}
+.sizes dd{margin:0;color:var(--page-dim)}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .entry b{color:#9DB3FA} }
+
+/* ───────── Телефон ───────── */
+.phone{--pw:360px;--ph:760px;position:relative;width:var(--pw);height:var(--ph);display:flex;flex-direction:column;overflow:hidden;border-radius:18px;background:var(--bg);color:var(--text);font:400 17px/1.5 var(--font-ui);text-align:left;box-shadow:0 0 0 1px var(--page-line),0 12px 32px var(--page-shadow);-webkit-tap-highlight-color:transparent}
+.phone :where(h1,h2,h3,p,ul,ol,dl,dd,figure){margin:0;padding:0}
+.phone :where(ul,ol){list-style:none}
+.phone :where(button){font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation;padding:0}
+.phone :where(i,s,kbd){font-style:normal;text-decoration:none;font-family:inherit}
+.phone :focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+
+/* системные полосы: безопасные поля */
+.sb{flex:none;display:flex;justify-content:space-between;align-items:center;height:24px;padding:0 16px;background:var(--band);color:var(--band-ink);font:500 12px/1 var(--font-num)}
+.sb .bat{width:20px;height:10px;border:1.5px solid currentColor;border-radius:2px;position:relative}
+.sb .bat::before{content:"";position:absolute;inset:1.5px 6px 1.5px 1.5px;background:currentColor;border-radius:1px}
+.sb .bat::after{content:"";position:absolute;right:-4px;top:2px;width:2px;height:3px;background:currentColor;border-radius:0 1px 1px 0}
+.nb{flex:none;display:flex;justify-content:center;align-items:center;gap:76px;height:48px;background:var(--band);color:var(--band-ink)}
+.nb svg{width:16px;height:16px}
+
+.app{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+.scroll{flex:1;min-height:0;overflow:hidden;position:relative;padding:0 16px}
+.scroll.is-flush{padding:0}
+/* прокрутка в статичном макете: мягкий край и бегунок */
+.more-below::after{content:"";position:absolute;left:0;right:0;bottom:0;height:40px;background:linear-gradient(to bottom,transparent,var(--fade,var(--bg)));pointer-events:none}
+.page-body.more-below::after{left:42px;height:28px}
+.thumb{position:absolute;right:3px;top:var(--t,8px);width:4px;height:var(--l,120px);border-radius:2px;background:var(--text-soft);opacity:.45;z-index:2}
+
+/* Нижние вкладки */
+.tabbar{flex:none;display:flex;height:56px;padding:0 4px;border-top:1px solid var(--border);background:var(--bg)}
+.tabbar span{flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:0 2px;font:500 15px/1 var(--font-ui);letter-spacing:-.02em;color:var(--text-soft);white-space:nowrap}
+.tabbar .is-on{color:var(--text);font-weight:600;box-shadow:inset 0 3px 0 var(--pen)}
+
+/* Текст, числа, отметки */
+.num{font-family:var(--font-num);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;word-spacing:-.18em}
+.dim{color:var(--text-soft)}
+.small{font-size:15px;line-height:22px}
+.t-title{font:600 26px/32px var(--font-ui);letter-spacing:-.01em}
+.t-card{font:600 20px/26px var(--font-ui)}
+.mark{flex:none;width:24px;height:24px;vertical-align:-5px}
+.mark.ok{color:var(--pen)}
+.mark.no{color:var(--correction)}
+.given{color:var(--pen);text-decoration:line-through;text-decoration-color:var(--correction);text-decoration-thickness:2px}
+.fix{color:var(--correction)}
+.link{display:inline-flex;align-items:center;min-height:44px;color:var(--pen);text-decoration:underline;text-underline-offset:4px}
+.sprite{position:absolute;width:0;height:0}
+
+/* Кнопки */
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;height:52px;padding:0 18px;border-radius:6px;font:600 17px/1 var(--font-ui);white-space:nowrap}
+.btn-primary{background:var(--accent);color:var(--accent-text)}
+.btn-quiet{color:var(--text);box-shadow:inset 0 0 0 1.5px var(--border);background:var(--surface)}
+.btn-block{width:100%}
+.btn.is-small{height:44px;padding:0 16px;font-size:16px}
+.btn-row{display:flex;gap:8px}
+.btn-row>.btn{flex:1 1 0}
+.btn-row>.btn-primary{flex-grow:1.35}
+.dock{flex:none;padding:8px 16px 12px;background:var(--bg);border-top:1px solid var(--border)}
+.dock.is-plain{border-top:0;padding-top:12px}
+.dock-note{margin:0 0 10px;font-size:15px;line-height:22px;color:var(--text-soft)}
+.dock .btn+.btn{margin-top:8px}
+
+/* ── Разделы ── */
+.dayhead{padding:24px 0 20px}
+.dayhead p{margin-top:4px;color:var(--text-soft)}
+.dayhead p b{color:var(--text);font-weight:500}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:18px 18px 18px}
+.card-head{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px}
+.card-head span{font-size:15px;color:var(--text-soft)}
+.inside{margin:10px 0 18px}
+.inside li{padding:7px 0}
+.inside b{display:block;font-weight:500;line-height:24px}
+.inside span{display:block;font-size:15px;line-height:22px;color:var(--text-soft)}
+.under{margin-top:16px;font-size:15px;color:var(--text-soft)}
+.done{display:flex;align-items:flex-start;gap:8px;margin-top:10px;line-height:24px}
+.all-done{margin-top:28px;font:500 20px/28px var(--font-ui)}
+.pagehead{padding:24px 0 6px}
+.pagehead p{margin-top:4px;font-size:15px;color:var(--text-soft)}
+.subhead{margin:24px 0 8px;font:600 18px/24px var(--font-ui)}
+.exrow{display:grid;grid-template-columns:1fr auto 16px;align-items:center;gap:2px 10px;min-height:64px;padding:10px 0;border-top:1px solid var(--border)}
+.exrow:last-child{border-bottom:1px solid var(--border)}
+.exrow b{font-weight:500;line-height:24px}
+.exrow em{font-style:normal;font-size:14px;color:var(--text-soft);white-space:nowrap;text-align:right}
+.exrow p{grid-column:1/3;font-size:15px;line-height:21px;color:var(--text-soft)}
+.exrow svg{grid-row:1/3;grid-column:3;width:16px;height:16px;color:var(--text-soft)}
+.mockcard{padding:16px 18px}
+.mockcard p{font-size:15px;line-height:22px;color:var(--text-soft)}
+.mockcard .btn{margin-top:14px}
+.rrow{display:grid;grid-template-columns:1fr auto 16px;align-items:baseline;gap:2px 12px;padding:10px 0;border-top:1px solid var(--border)}
+.rrow:last-of-type{border-bottom:1px solid var(--border)}
+.rrow b{font-weight:500;line-height:24px}
+.rrow .num{font-size:16px}
+.rrow p{grid-column:1/3;font-size:15px;line-height:20px;color:var(--text-soft)}
+.rrow svg{grid-row:1/3;grid-column:3;align-self:center;width:16px;height:16px;color:var(--text-soft)}
+.score{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.mockcard .score-n{font:500 30px/36px var(--font-num);word-spacing:-.18em}
+.mockcard .score-l{font-weight:600;font-size:17px;color:var(--text)}
+.spark{flex:none;width:132px;height:64px}
+.ch-goal{stroke:var(--text-soft);stroke-width:1;stroke-dasharray:4 4}
+.ch-line{fill:none;stroke:var(--pen);stroke-width:2;stroke-linejoin:round}
+.ch-dot{fill:var(--pen);stroke:var(--surface);stroke-width:2}
+svg text{font:500 12px var(--font-num);fill:var(--text-soft)}
+.back{display:inline-flex;align-items:center;gap:4px;height:44px;margin:4px 0 0 -6px;padding:0 6px;color:var(--pen);font-weight:500}
+.back svg{width:18px;height:18px}
+.chart{display:block;width:100%;height:150px;margin-top:16px}
+.kv{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--border)}
+.kv:last-child{border-bottom:1px solid var(--border)}
+.kv b{font:500 17px/1.5 var(--font-num);word-spacing:-.18em}
+.set{padding:14px 0;border-top:1px solid var(--border)}
+.set:first-of-type{border-top:0}
+.set h2{font:600 17px/24px var(--font-ui);margin-bottom:8px}
+.set .small{margin-top:8px;color:var(--text-soft)}
+.set-line{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.datefield{display:flex;align-items:center;justify-content:space-between;flex:1;height:48px;padding:0 14px;border-radius:4px;background:var(--surface);box-shadow:inset 0 0 0 1.5px var(--border);font-size:17px}
+.datefield svg{width:20px;height:20px;color:var(--text-soft)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:2px;border-radius:6px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border)}
+.seg>span{display:flex;align-items:center;justify-content:center;height:44px;border-radius:4px;font:500 16px/1 var(--font-ui);color:var(--text-soft)}
+.seg>.is-on{color:var(--text);box-shadow:inset 0 0 0 1.5px var(--pen)}
+.ver{display:flex;justify-content:space-between;align-items:center;padding-block:0 !important;font-size:15px;color:var(--text-soft)}
+
+/* ── Набор: шапка, лист, клавиатура ── */
+.shead{flex:none;padding:2px 16px 10px;background:var(--bg)}
+.shead-top{display:flex;justify-content:space-between;align-items:center;height:44px;gap:12px}
+.shead-top b{font-weight:600}
+.shead-top b span{font-weight:400;color:var(--text-soft)}
+.tb{display:flex;align-items:center;gap:12px;height:20px}
+.tb .bar{flex:1;height:6px;border-radius:3px;background:var(--grid);overflow:hidden}
+.tb .bar i{display:block;height:100%;border-radius:3px;background:var(--text-soft)}
+.tb span,.tb em{font:500 15px/20px var(--font-num);color:var(--text-soft);word-spacing:-.18em;white-space:nowrap}
+.tb em{font-style:normal;color:var(--text)}
+.shead.is-compact{padding:2px 16px 2px}
+.shead.is-compact .tb{height:44px}
+.keys.is-short+.btn-row .btn{height:48px}
+.qbtn{display:inline-flex;align-items:center;height:44px;padding:2px 0}
+.qbtn span{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:6px;font:500 15px/1 var(--font-ui);color:var(--text);box-shadow:inset 0 0 0 1.5px var(--border);background:var(--surface)}
+.qbtn svg{width:14px;height:14px}
+.mock-time{font:500 18px/1 var(--font-num);word-spacing:-.18em}
+.mock-time small{font:400 15px/1 var(--font-ui);color:var(--text-soft);margin-right:6px}
+
+/* Лист в клетку во всю ширину: 15 клеток по 24 px */
+.sheet{flex:1;min-height:0;overflow:hidden;position:relative;padding:23px 24px 24px;border-top:1px solid var(--border);
+  background-color:var(--surface);
+  background-image:linear-gradient(to right,var(--grid) 1px,transparent 1px),linear-gradient(to bottom,var(--grid) 1px,transparent 1px);
+  background-size:var(--cell) var(--cell);background-position:-1px -1px;--fade:var(--surface)}
+.ask{font:400 16px/24px var(--font-ui);color:var(--text-soft)}
+.task{font:400 22px/32px var(--font-ui)}
+.task.is-long{font-size:20px;line-height:28px}
+.ask+.task{margin-top:24px}
+.task+.ask{margin-top:24px}
+.task .num{font-size:21px}
+.fb-title{display:flex;align-items:flex-end;gap:10px;height:48px;font:600 20px/24px var(--font-ui)}
+.ans{display:flex;align-items:flex-end;gap:16px;height:48px}
+.ans .ask{flex:none;width:120px}
+.ans .given,.ans .fix{font:500 24px/24px var(--font-num);font-variant-numeric:tabular-nums;word-spacing:-.18em}
+.note{padding:16px 24px 24px;background:var(--surface);border-top:1px solid var(--border)}
+.note h3{font:600 15px/22px var(--font-ui);color:var(--text-soft)}
+.steps{counter-reset:step}
+.steps li{position:relative;margin-top:6px;padding-left:28px;font-size:17px;line-height:25px}
+.steps li::before{counter-increment:step;content:counter(step) ".";position:absolute;left:0;top:1px;font:500 15px/24px var(--font-num);color:var(--text-soft)}
+.cells{display:grid;grid-template-columns:repeat(var(--n,8),var(--cell));grid-auto-rows:var(--cell);margin-top:24px;font:500 20px/24px var(--font-num);font-variant-numeric:tabular-nums;text-align:center}
+.cells .u{box-shadow:inset 0 -2px 0 var(--text)}
+.cells .r{box-shadow:inset -2px 0 0 var(--text)}
+.cells .m{transform:translateY(-12px)}
+
+/* Поле ответа и своя клавиатура */
+.fieldrow{display:flex;align-items:center;gap:12px;height:48px}
+.fieldrow .ask{flex:none}
+.field{display:flex;align-items:center;flex:1;min-width:0;height:48px;padding:0 14px;border-radius:4px;background:var(--surface);box-shadow:inset 0 0 0 2px var(--pen);color:var(--pen);font:500 24px/1 var(--font-num);font-variant-numeric:tabular-nums;white-space:pre}
+.field::after{content:"";flex:none;width:2px;height:26px;margin-left:2px;background:var(--pen)}
+.field .gap{display:inline-block;width:.6em}
+.field.is-done::after{content:none}
+.unit{flex:none;min-width:24px;font:500 20px/1 var(--font-num)}
+.verdict-inline{display:flex;align-items:center;gap:8px;flex:none;width:96px;font:600 18px/1 var(--font-ui)}
+.keys{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
+.k{display:flex;align-items:center;justify-content:center;gap:6px;height:48px;border-radius:6px;background:var(--surface);border:1px solid var(--border);border-bottom-width:2px;color:var(--text);font:500 24px/1 var(--font-num)}
+.k.w{font:500 15px/1 var(--font-ui)}
+.k.w svg{width:22px;height:16px}
+.k.span2{grid-column:span 2}
+.k.is-down{background:var(--grid);border-bottom-width:1px;transform:translateY(1px)}
+.keys.is-short .k{height:44px}
+.keys.is-off{opacity:.4}
+.dock .btn-row{margin-top:10px}
+.chips{display:grid;grid-template-columns:repeat(var(--c,7),1fr);gap:3px;margin-top:2px}
+.chips .k{height:48px}
+.chips .k.is-on{background:var(--surface);box-shadow:inset 0 0 0 2px var(--pen);color:var(--pen);border-color:var(--pen)}
+
+/* Варианты: строки по 48 px, номер — круг (один ответ) или квадрат (два ответа) */
+.opts{margin-top:24px;border:1px solid var(--border);border-radius:6px;background:var(--surface);overflow:hidden}
+.opts li{display:flex;align-items:center;gap:14px;min-height:48px;padding:12px 14px;font:400 20px/24px var(--font-ui)}
+.opts li+li{box-shadow:inset 0 1px 0 var(--border)}
+.opts.is-phrases li{font-size:18px;line-height:24px;align-items:flex-start}
+.opts .no{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-soft);font:500 14px/1 var(--font-num);color:var(--text-soft)}
+.opts.is-phrases .no{margin-top:-1px}
+.opts.is-two .no{border-radius:4px}
+.opts li.is-on{box-shadow:inset 0 0 0 2px var(--pen);border-radius:6px}
+.opts li.is-on .no{background:var(--pen);color:var(--surface);box-shadow:none}
+.opts .no svg{width:18px;height:18px}
+.pick-note{margin-top:12px;font-size:15px;line-height:24px;color:var(--text-soft)}
+
+/* Пары */
+.pairs{display:grid;grid-template-columns:24px auto auto;justify-content:start;column-gap:24px;margin-top:24px;font:500 20px/24px var(--font-num);font-variant-numeric:tabular-nums}
+.pairs>*{height:48px;display:flex;align-items:flex-end}
+.pairs .ix{font-size:14px;color:var(--text-soft);justify-content:flex-end}
+.npairs{margin-top:24px}
+.npairs li{display:grid;grid-template-columns:24px auto;column-gap:16px;margin-bottom:24px;font:500 20px/24px var(--font-num);white-space:pre}
+.npairs li:last-child{margin-bottom:0}
+.npairs .ix{grid-row:1/3;font-size:14px;color:var(--text-soft);text-align:right}
+
+/* ── Страница тетради: итог, ошибки, итог теста ── */
+.page{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;background:var(--surface);--fade:var(--surface)}
+.page-body{flex:1;min-height:0;overflow:hidden;position:relative;padding:20px 16px 0 56px}
+.page::before{content:"";position:absolute;left:39px;top:0;bottom:0;width:2px;background:var(--margin-line);opacity:.5}
+.who{font-weight:500}
+.verdict{display:inline-block;margin:8px 0 10px;font:600 46px/1 var(--font-hand);color:var(--correction);transform:rotate(-2deg);transform-origin:0 100%}
+.keyline{font:500 19px/28px var(--font-num);font-variant-numeric:tabular-nums;word-spacing:-.2em}
+.keyline span{color:var(--text-soft)}
+.tip{margin-top:12px;line-height:26px}
+.next{margin-top:8px;color:var(--text-soft)}
+.more{margin-top:20px;border-top:1px solid var(--border)}
+.more summary{display:grid;grid-template-columns:14px 1fr;align-items:center;column-gap:10px;min-height:52px;padding:10px 0;list-style:none;font-weight:500}
+.more summary::-webkit-details-marker{display:none}
+.more summary::before{content:"";flex:none;width:8px;height:8px;margin:0 2px 0 3px;border-right:2px solid var(--text-soft);border-bottom:2px solid var(--text-soft);transform:rotate(-45deg)}
+.more summary span{grid-column:2;font-weight:400;font-size:15px;line-height:20px;color:var(--text-soft)}
+.page .dock{position:relative;padding:8px 16px 12px 56px;background:transparent;border:0}
+.page .dock .btn-primary{flex-grow:1}
+.page .dock-note{margin-bottom:6px}
+.err{position:relative;padding:12px 0 8px}
+.err>.mark{position:absolute;left:-46px;top:13px}
+.err-n{font:600 15px/24px var(--font-ui);color:var(--text-soft)}
+.task-s{margin-top:6px;padding:11px 15px;border:1px solid var(--border);border-radius:4px;font:400 17px/24px var(--font-ui);
+  background-color:var(--surface);background-image:linear-gradient(to right,var(--grid) 1px,transparent 1px),linear-gradient(to bottom,var(--grid) 1px,transparent 1px);background-size:var(--cell) var(--cell);background-position:-1px 11px}
+.err-ans{margin-top:10px;font-size:17px;line-height:28px}
+.err-ans .num{font-size:17px}
+.err .steps li{font-size:16px;line-height:24px;color:var(--text-soft);margin-top:4px}
+.err .flagrow{display:flex;justify-content:flex-end}
+.flag{display:inline-flex;align-items:center;min-height:44px;font-size:15px;color:var(--text-soft);text-decoration:underline;text-underline-offset:3px}
+.levels{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;margin-top:10px}
+.goal-pad{grid-column:1/4}
+.goal{grid-column:4/6;position:relative;height:24px;margin-bottom:6px;border-bottom:2px solid var(--text)}
+.goal span{position:absolute;right:0;bottom:4px;white-space:nowrap;font-size:14px;line-height:18px}
+.goal::before,.goal::after{content:"";position:absolute;bottom:-2px;width:2px;height:8px;background:var(--text)}
+.goal::before{left:0}.goal::after{right:0}
+.lvl{font-size:13px;line-height:17px;color:var(--text-soft);hyphens:manual}
+.lvl i{display:grid;place-items:center;height:28px;margin-bottom:5px;border-radius:3px;background:var(--grid)}
+.lvl.is-on{color:var(--text);font-weight:600}
+.lvl.is-on i{background:var(--pen);color:var(--surface);font:500 16px/1 var(--font-num)}
+.lvl small{display:block;font:500 13px/16px var(--font-num);color:var(--text-soft);text-align:center;word-spacing:-.2em}
+.lvl.is-on small{color:var(--text)}
+.lvl-ends{grid-column:1/-1;display:flex;justify-content:space-between;margin-top:2px;font-size:13px;line-height:16px;color:var(--text-soft)}
+.pair{margin-top:14px}
+.pair div{margin-top:4px;font-size:16px;line-height:24px}
+.pair dt,.pair dd{display:inline}
+.pair dt{color:var(--text-soft)}
+.pair dt::after{content:":"}
+.sub{margin-top:14px;font:600 17px/24px var(--font-ui)}
+.dash li{position:relative;margin-top:6px;padding-left:20px;font-size:16px;line-height:24px}
+.dash li::before{content:"";position:absolute;left:0;top:12px;width:10px;height:2px;background:var(--text-soft)}
+
+/* Правило, пауза, начало теста */
+.rule{padding-top:20px}
+.rule .ask{margin-bottom:8px}
+.rule-lines li{position:relative;margin-top:12px;padding-left:22px;font:400 20px/29px var(--font-ui)}
+.rule-lines li::before{content:"";position:absolute;left:0;top:14px;width:12px;height:2px;background:var(--text-soft)}
+.keycaps{margin-top:22px;border-top:1px solid var(--border)}
+.keycaps li{display:flex;align-items:center;gap:14px;padding:8px 0;border-bottom:1px solid var(--border);line-height:24px}
+.keycaps .k{flex:none;width:76px;height:44px}
+.keycaps .num{font-size:17px}
+.alias{margin-top:14px;font-size:15px;line-height:22px;color:var(--text-soft)}
+.pause{padding-top:96px}
+.pause p{margin-top:12px;line-height:26px}
+.pause p.small{margin-top:8px}
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:3}
+.bsheet{position:absolute;left:0;right:0;bottom:0;z-index:4;padding:24px 16px 12px;border-radius:14px 14px 0 0;background:var(--surface);box-shadow:0 -8px 24px rgba(0,0,0,.18)}
+.bsheet::before{content:"";position:absolute;left:50%;top:8px;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--border)}
+.bsheet h2{font:600 22px/28px var(--font-ui)}
+.bsheet p{margin:6px 0 20px}
+
+/* Лента теста: 50 клеток 5 × 10 */
+.strip-legend{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin:4px 0 14px;font-size:15px;line-height:22px;color:var(--text-soft)}
+.strip-legend span{display:flex;align-items:center;gap:8px}
+.strip{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+.c{position:relative;display:grid;place-items:center;height:44px;border-radius:4px;font:500 16px/1 var(--font-num);color:var(--text-soft);background:var(--surface);box-shadow:inset 0 0 0 1px var(--border)}
+.c.is-ans{background:var(--text-soft);color:var(--surface);box-shadow:none}
+.c.is-skip{color:var(--text);box-shadow:inset 0 0 0 1.5px var(--text-soft)}
+.c.is-skip::after{content:"";position:absolute;left:50%;bottom:5px;width:6px;height:6px;margin-left:-3px;border-radius:50%;background:var(--text)}
+.c.is-cur{color:var(--text);box-shadow:inset 0 0 0 3px var(--pen)}
+.legend-c{flex:none;width:22px;height:22px;font-size:0}
+.legend-c.is-skip::after{bottom:3px;width:5px;height:5px;margin-left:-2.5px}
+.mock-intro{padding-top:24px}
+.mock-intro .rule-lines li{font-size:18px;line-height:27px}
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{transition:none !important;animation:none !important}}
+</style>
+
+<svg class="sprite" aria-hidden="true"><defs>
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="M4 13.2 9.6 19 20.5 5.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-no" viewBox="0 0 24 24"><path d="M6 6.5 18 18M18.5 6 6 18.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 14 14"><path d="M4 2v10M10 2v10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 14 14"><path d="M1.5 1.5h4v4h-4zM8.5 1.5h4v4h-4zM1.5 8.5h4v4h-4zM8.5 8.5h4v4h-4z" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 18 18"><path d="M11 3 5 9l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-erase" viewBox="0 0 22 16"><path d="M7 1.5h12.5v13H7L1.5 8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m10.5 5.5 5 5m0-5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="13.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M2.5 8.5h15M6.5 2v4M13.5 2v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="n-back" viewBox="0 0 16 16"><path d="M12 2.5v11L3 8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="n-home" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="n-recent" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+</defs></svg>
+
+<div class="wrap">
+
+<header class="intro">
+  <h1>Тетрадь на телефоне</h1>
+  <p>Телефонная версия тренажёра: «Счёт и логика», девять упражнений по отдельности, «Как на тесте», результаты и несколько настроек. Вид тот же, что на ноутбуке: бумага, клетка, синяя и красная ручки. Реакции на телефоне нет.</p>
+  <p>Каждый экран — 360 × 760. Серые полосы сверху и снизу — строка состояния и системные кнопки телефона: в них приложение ничего не рисует.</p>
+</header>
+
+<section class="group" aria-labelledby="g-sys">
+  <h2 id="g-sys">Правила для телефона</h2>
+  <div class="sys">
+    <div class="sys-box">
+      <h3>Своя клавиатура: как набрать любой ответ</h3>
+      <div class="entry"><b>3,5</b><span><kbd>3</kbd><kbd>,</kbd><kbd>5</kbd> — десятичная дробь</span></div>
+      <div class="entry"><b>−4</b><span><kbd>−</kbd><kbd>4</kbd> — отрицательное число</span></div>
+      <div class="entry"><b>7/12</b><span><kbd>7</kbd><kbd>/</kbd><kbd>1</kbd><kbd>2</kbd> — дробь</span></div>
+      <div class="entry"><b>2 1/3</b><span><kbd>2</kbd><kbd class="w">пробел</kbd><kbd>1</kbd><kbd>/</kbd><kbd>3</kbd> — смешанное число</span></div>
+      <div class="entry"><b>35 %</b><span><kbd>3</kbd><kbd>5</kbd> — знак % уже стоит после поля, как «ч» и «руб.»</span></div>
+      <p>«Стереть»: нажатие убирает один знак, долгое нажатие — всё поле. Системная клавиатура для чисел не открывается, поэтому экран не прыгает. Буквенные ответы (редкий ряд из букв) — системной клавиатурой.</p>
+    </div>
+    <div class="sys-box">
+      <h3>Размеры</h3>
+      <dl class="sizes">
+        <dt>44</dt><dd>самая маленькая цель для пальца: ссылки, «Пауза», клетки ленты</dd>
+        <dt>48</dt><dd>клавиши, варианты ответа, поле ответа (две клетки)</dd>
+        <dt>52</dt><dd>кнопки «Ответить», «Дальше», «Начать» — всегда внизу, под большим пальцем</dd>
+        <dt>16</dt><dd>боковые поля; лист в клетку идёт во всю ширину — ровно 15 клеток по 24</dd>
+        <dt>22/32</dt><dd>текст задания, как на ноутбуке; очень длинный — 20/28</dd>
+        <dt>24 · 48</dt><dd>строка состояния и системные кнопки (с жестами полоса ниже — место остаётся пустым)</dd>
+      </dl>
+      <p>Подписей клавиш (Enter, Пробел, Esc) на телефоне нет. Кнопка «Назад» телефона делает то же, что Esc на ноутбуке.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════ Разделы ═════════ -->
+<section class="group" aria-labelledby="g-home">
+  <h2 id="g-home">Разделы</h2>
+  <p>Четыре вкладки внизу. Одна карточка дня — «Счёт и логика», без «Счёта на бумаге».</p>
+  <div class="gallery">
+
+  <figure class="view">
+    <figcaption><span class="n">a-today</span>«Сегодня»: одна карточка, «Начать» в нижней половине экрана.</figcaption>
+    <div class="phone world-paper" id="a-today">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <main class="scroll">
+          <div class="dayhead"><h1 class="t-title">Суббота, 28 ноября</h1><p>До теста <b class="num">22</b> дня</p></div>
+          <section class="card">
+            <div class="card-head"><h2 class="t-card">Счёт и логика</h2><span>около 20 минут</span></div>
+            <ul class="inside">
+              <li><b>Устный счёт</b><span>быстрый счёт в уме</span></li>
+              <li><b>Проценты и дроби</b><span>скидки, доли, пропорции</span></li>
+              <li><b>Слова</b><span>близкие и противоположные по смыслу</span></li>
+              <li><b>Задачи</b><span>скорость, работа, цена</span></li>
+            </ul>
+            <button type="button" class="btn btn-primary btn-block">Начать</button>
+          </section>
+          <p class="under">Тренируешься 5 дней подряд</p>
+        </main>
+        <nav class="tabbar"><span class="is-on">Сегодня</span><span>Результаты</span><span>Упражнения</span><span>Настройки</span></nav>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-today-done</span>Карточка сделана: синяя галочка и одна строка.</figcaption>
+    <div class="phone world-paper" id="a-today-done">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <main class="scroll">
+          <div class="dayhead"><h1 class="t-title">Суббота, 28 ноября</h1><p>До теста <b class="num">22</b> дня</p></div>
+          <section class="card">
+            <h2 class="t-card">Счёт и логика</h2>
+            <p class="done"><svg class="mark ok" aria-hidden="true"><use href="#i-ok"/></svg>Сделано · всё как обычно или лучше</p>
+          </section>
+          <p class="all-done">На сегодня всё. До завтра.</p>
+          <p class="under">Тренируешься 6 дней подряд</p>
+        </main>
+        <nav class="tabbar"><span class="is-on">Сегодня</span><span>Результаты</span><span>Упражнения</span><span>Настройки</span></nav>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-exercises</span>«Упражнения»: тест сверху, дальше девять строк; вся строка нажимается.</figcaption>
+    <div class="phone world-paper" id="a-exercises">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <main class="scroll more-below">
+          <div class="pagehead"><h1 class="t-title">Упражнения</h1><p>Любое упражнение можно сделать отдельно.</p></div>
+          <section class="card mockcard" style="margin-top:14px">
+            <div class="card-head"><h2 class="t-card">Как на тесте</h2><span>сегодня</span></div>
+            <p style="margin-top:4px">50 разных заданий за 15 минут.</p>
+            <button type="button" class="btn btn-quiet btn-block is-small">Пройти сейчас</button>
+          </section>
+          <h2 class="subhead">Счёт и логика</h2>
+          <div class="exrow"><b>Устный счёт</b><em>вчера</em><p>Быстро считать в уме.</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="exrow"><b>Счёт на бумаге</b><em>2&nbsp;дня назад</em><p>Умножение и деление в столбик. Нужны бумага и ручка.</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="exrow"><b>Проценты и дроби</b><em>сегодня</em><p>Скидки, доли и пропорции.</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="exrow"><b>Задачи</b><em>сегодня</em><p>Скорость, работа, цена.</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="exrow"><b>Числовые ряды</b><em>3&nbsp;дня назад</em><p>Найти правило и продолжить ряд.</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="exrow"><b>Слова</b><em>сегодня</em><p>Близкие и противоположные слова.</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="exrow"><b>Пословицы</b><em>5&nbsp;дней назад</em><p>Понять общий смысл двух фраз.</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="exrow"><b>Логические выводы</b><em>4&nbsp;дня назад</em><p>Следует ли вывод из условий.</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="exrow"><b>Внимание к деталям</b><em>ещё не делал</em><p>Найти одинаковые пары.</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <span class="thumb" style="--t:10px;--l:250px"></span>
+        </main>
+        <nav class="tabbar"><span>Сегодня</span><span>Результаты</span><span class="is-on">Упражнения</span><span>Настройки</span></nav>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-results</span>«Результаты»: тест и девять строк; строка открывает страницу упражнения.</figcaption>
+    <div class="phone world-paper" id="a-results">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <main class="scroll more-below">
+          <div class="pagehead"><h1 class="t-title">Результаты</h1></div>
+          <h2 class="subhead" style="margin-top:12px">Как на тесте</h2>
+          <section class="card mockcard">
+            <div class="score">
+              <div>
+                <p class="score-n" style="color:var(--text)">27 из 50</p>
+                <p class="score-l">выше среднего</p>
+              </div>
+              <svg class="spark" viewBox="0 0 132 64" role="img" aria-label="Баллы пяти попыток: 19, 22, 21, 24, 27. Цель — 25.">
+                <line class="ch-goal" x1="0" y1="22" x2="132" y2="22"/>
+                <polyline class="ch-line" points="8,50 37,38 66,42 95,30 124,14"/>
+                <circle class="ch-dot" cx="8" cy="50" r="4"/><circle class="ch-dot" cx="37" cy="38" r="4"/><circle class="ch-dot" cx="66" cy="42" r="4"/><circle class="ch-dot" cx="95" cy="30" r="4"/><circle class="ch-dot" cx="124" cy="14" r="4"/>
+              </svg>
+            </div>
+            <p style="margin-top:6px">Цель — 25 и больше. Последний раз — сегодня.</p>
+          </section>
+          <h2 class="subhead">Счёт и логика</h2>
+          <div class="rrow"><b>Устный счёт</b><span class="num">18 из 20</span><p>сложность растёт</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="rrow"><b>Счёт на бумаге</b><span class="num">4 из 6</span><p>сложность без изменений</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="rrow"><b>Проценты и дроби</b><span class="num">6 из 10</span><p>сложность растёт</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="rrow"><b>Задачи</b><span class="num">5 из 8</span><p>сложность снижается</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="rrow"><b>Числовые ряды</b><span class="num">7 из 10</span><p>сложность без изменений</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="rrow"><b>Слова</b><span class="num">13 из 16</span><p>сложность растёт</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="rrow"><b>Пословицы</b><span class="num">8 из 12</span><p>мало данных</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="rrow"><b>Логические выводы</b><span class="num">7 из 12</span><p>сложность без изменений</p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <div class="rrow"><b>Внимание к деталям</b><span class="dim small">ещё не тренировал</span><p></p><svg aria-hidden="true"><use href="#i-chev"/></svg></div>
+          <p class="under">Здесь только тренировки на этом телефоне. Перенести результаты с ноутбука — через копию данных в «Настройках».</p>
+          <span class="thumb" style="--t:10px;--l:230px"></span>
+        </main>
+        <nav class="tabbar"><span>Сегодня</span><span class="is-on">Результаты</span><span>Упражнения</span><span>Настройки</span></nav>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-results-exercise</span>Страница одного упражнения: график, «обычно», лучший набор.</figcaption>
+    <div class="phone world-paper" id="a-results-exercise">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <main class="scroll">
+          <button type="button" class="back"><svg aria-hidden="true"><use href="#i-back"/></svg>Результаты</button>
+          <h1 class="t-title" style="margin-top:8px">Проценты и дроби</h1>
+          <p class="small dim" style="margin-top:6px">На отборе это называют: задачи на проценты и дроби.</p>
+          <svg class="chart" viewBox="0 0 328 150" role="img" aria-label="Сложность заданий за 60 дней: линия идёт вверх.">
+            <line x1="0" y1="124" x2="328" y2="124" stroke="var(--border)" stroke-width="1"/>
+            <polyline class="ch-line" points="10,96 46,92 82,98 118,80 154,74 190,77 226,60 262,52 298,40 318,34"/>
+            <circle class="ch-dot" cx="10" cy="96" r="4"/><circle class="ch-dot" cx="82" cy="98" r="4"/><circle class="ch-dot" cx="154" cy="74" r="4"/><circle class="ch-dot" cx="226" cy="60" r="4"/><circle class="ch-dot" cx="318" cy="34" r="4"/>
+            <text x="0" y="146">30 октября</text><text x="328" y="146" text-anchor="end">28 ноября</text>
+          </svg>
+          <p class="small dim" style="margin-top:6px">Чем выше линия, тем сложнее задания, которые ты решаешь.</p>
+          <div style="margin-top:18px">
+            <div class="kv"><span>Обычно</span><b>6 из 10</b></div>
+            <div class="kv"><span>Лучший набор<span class="small dim" style="display:block">24 ноября</span></span><b>9 из 10</b></div>
+          </div>
+        </main>
+        <div class="dock is-plain"><button type="button" class="btn btn-primary btn-block">Тренировать отдельно</button></div>
+        <nav class="tabbar"><span>Сегодня</span><span class="is-on">Результаты</span><span>Упражнения</span><span>Настройки</span></nav>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-settings</span>«Настройки»: всё на виду, ничего не свёрнуто.</figcaption>
+    <div class="phone world-paper" id="a-settings">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <main class="scroll">
+          <div class="pagehead" style="padding:20px 0 4px"><h1 class="t-title">Настройки</h1></div>
+          <section class="set"><h2>Дата теста</h2>
+            <div class="set-line"><span class="datefield">20 декабря 2026<svg aria-hidden="true"><use href="#i-cal"/></svg></span><span class="link" style="font-size:16px">Убрать дату</span></div></section>
+          <section class="set"><h2>Оформление</h2>
+            <div class="seg"><span class="is-on">Светлое</span><span>Тёмное</span></div></section>
+          <section class="set"><h2>Копия данных</h2>
+            <button type="button" class="btn btn-quiet btn-block is-small">Сохранить копию данных</button>
+            <button type="button" class="btn btn-quiet btn-block is-small" style="margin-top:8px">Восстановить из копии</button>
+            <p class="small">Копия — один файл. С ним результаты переходят между телефоном и ноутбуком.</p></section>
+          <section class="set"><div class="set-line"><h2 style="margin:0;font:500 16px/24px var(--font-ui);white-space:nowrap">Отмеченные задания: 2</h2><button type="button" class="btn btn-quiet is-small">Вернуть все</button></div></section>
+          <section class="set ver"><span>Версия 0.5.0</span><span class="link" style="font-size:15px">Лицензии шрифтов</span></section>
+        </main>
+        <nav class="tabbar"><span>Сегодня</span><span>Результаты</span><span>Упражнения</span><span class="is-on">Настройки</span></nav>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+  </div>
+</section>
+
+<!-- ═════════ Набор ═════════ -->
+<section class="group" aria-labelledby="g-set">
+  <h2 id="g-set">Набор заданий</h2>
+  <p>Лист в клетку во всю ширину. Под ним — то, чем отвечают: своя клавиатура или варианты. «Ответить» и «Пропустить» внизу, «Пауза» наверху — подальше от пальца, потому что пауза убирает текущее задание.</p>
+  <div class="gallery">
+
+  <figure class="view">
+    <figcaption><span class="n">a-rule</span>Правило набора и три клавиши, которые нужны для дробей.</figcaption>
+    <div class="phone world-paper" id="a-rule">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <main class="scroll rule">
+          <p class="ask">Проценты и дроби · 10 заданий</p>
+          <ul class="rule-lines">
+            <li>Реши задание и введи число.</li>
+            <li>Дробь пиши через косую черту: <span class="num">2/5</span>. Смешанное число&nbsp;— через пробел: <span class="num">1 3/4</span>.</li>
+            <li>Если ответ не делится нацело, пиши дробью: <span class="num">33 1/3</span>.</li>
+          </ul>
+          <ul class="keycaps">
+            <li><span class="k">,</span>запятая: <span class="num">2,5</span></li>
+            <li><span class="k">/</span>дробь: <span class="num">2/5</span></li>
+            <li><span class="k w">пробел</span>смешанное число: <span class="num">1 3/4</span></li>
+          </ul>
+          <p class="alias">На отборе это называют: задачи на проценты и дроби.</p>
+        </main>
+        <div class="dock is-plain"><button type="button" class="btn btn-primary btn-block">Начать</button></div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-task-number</span>Задача с числовым ответом: лист сверху, поле и клавиатура снизу.</figcaption>
+    <div class="phone world-paper" id="a-task-number">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead">
+          <div class="shead-top"><b>Задачи</b><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+          <div class="tb" role="img" aria-label="Задание 3 из 8. Осталось 48 секунд"><em>3 из 8</em><div class="bar"><i style="width:64%"></i></div><span>Осталось: 48 с</span></div>
+        </header>
+        <div class="sheet">
+          <p class="task">Велосипедист проехал <span class="num">36</span>&nbsp;км за <span class="num">2</span>&nbsp;ч <span class="num">15</span>&nbsp;мин. С&nbsp;какой скоростью он&nbsp;ехал?</p>
+        </div>
+        <div class="dock">
+          <div class="fieldrow"><span class="ask">Ответ</span><span class="field">16</span><span class="unit">км/ч</span></div>
+          <div class="keys">
+            <span class="k">1</span><span class="k">2</span><span class="k">3</span><span class="k">−</span>
+            <span class="k">4</span><span class="k">5</span><span class="k is-down">6</span><span class="k">/</span>
+            <span class="k">7</span><span class="k">8</span><span class="k">9</span><span class="k w">пробел</span>
+            <span class="k">,</span><span class="k">0</span><span class="k w span2"><svg aria-hidden="true"><use href="#i-erase"/></svg>Стереть</span>
+          </div>
+          <div class="btn-row"><button type="button" class="btn btn-quiet">Пропустить</button><button type="button" class="btn btn-primary">Ответить</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-task-choice</span>Один ответ из пяти: круглый номер, выбранная строка обведена.</figcaption>
+    <div class="phone world-paper" id="a-task-choice">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead">
+          <div class="shead-top"><b>Слова</b><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+          <div class="tb" role="img" aria-label="Задание 4 из 16. Осталось 9 секунд"><em>4 из 16</em><div class="bar"><i style="width:38%"></i></div><span>Осталось: 9 с</span></div>
+        </header>
+        <div class="sheet">
+          <p class="task">Какое слово противоположно по&nbsp;смыслу слову «щедрый»?</p>
+          <ol class="opts">
+            <li><span class="no">1</span>добрый</li>
+            <li class="is-on"><span class="no">2</span>скупой</li>
+            <li><span class="no">3</span>богатый</li>
+            <li><span class="no">4</span>весёлый</li>
+            <li><span class="no">5</span>честный</li>
+          </ol>
+        </div>
+        <div class="dock">
+          <div class="btn-row" style="margin-top:2px"><button type="button" class="btn btn-quiet">Пропустить</button><button type="button" class="btn btn-primary">Ответить</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-task-pick2</span>Две фразы из пяти: номер квадратный, отмеченные — с галочкой.</figcaption>
+    <div class="phone world-paper" id="a-task-pick2">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead">
+          <div class="shead-top"><b>Пословицы</b><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+          <div class="tb" role="img" aria-label="Задание 5 из 12. Осталось 31 секунда"><em>5 из 12</em><div class="bar"><i style="width:70%"></i></div><span>Осталось: 31 с</span></div>
+        </header>
+        <div class="sheet">
+          <p class="task">Отметь две фразы с&nbsp;одним смыслом.</p>
+          <ol class="opts is-phrases is-two">
+            <li class="is-on"><span class="no"><svg aria-hidden="true"><use href="#i-ok"/></svg></span>Сначала проверь, потом делай.</li>
+            <li><span class="no">2</span>Кто много говорит, тот мало делает.</li>
+            <li class="is-on"><span class="no"><svg aria-hidden="true"><use href="#i-ok"/></svg></span>Семь раз отмерь — один раз отрежь.</li>
+            <li><span class="no">4</span>Лучше поздно, чем никогда.</li>
+            <li><span class="no">5</span>Друзья познаются в&nbsp;беде.</li>
+          </ol>
+          <p class="pick-note">Отмечено 2 из 2</p>
+        </div>
+        <div class="dock">
+          <div class="btn-row" style="margin-top:2px"><button type="button" class="btn btn-quiet">Пропустить</button><button type="button" class="btn btn-primary">Ответить</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-task-pairs</span>Пары чисел в две колонки; ответ — одно из чисел 0…6, клавиатура сжата до них.</figcaption>
+    <div class="phone world-paper" id="a-task-pairs">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead">
+          <div class="shead-top"><b>Внимание к деталям</b><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+          <div class="tb" role="img" aria-label="Задание 2 из 8. Осталось 17 секунд"><em>2 из 8</em><div class="bar"><i style="width:68%"></i></div><span>Осталось: 17 с</span></div>
+        </header>
+        <div class="sheet">
+          <p class="task">В скольких парах числа совпадают полностью?</p>
+          <div class="pairs">
+            <span class="ix">1</span><span>3708514</span><span>3708514</span>
+            <span class="ix">2</span><span>62945107</span><span>62954107</span>
+            <span class="ix">3</span><span>5813602</span><span>5813602</span>
+            <span class="ix">4</span><span>9042783</span><span>9042788</span>
+            <span class="ix">5</span><span>47126905</span><span>47126905</span>
+            <span class="ix">6</span><span>815370264</span><span>815370264</span>
+          </div>
+        </div>
+        <div class="dock">
+                    <div class="chips" style="--c:7">
+            <span class="k">0</span><span class="k">1</span><span class="k">2</span><span class="k">3</span><span class="k is-on">4</span><span class="k">5</span><span class="k">6</span>
+          </div>
+          <div class="btn-row"><button type="button" class="btn btn-quiet">Пропустить</button><button type="button" class="btn btn-primary">Ответить</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-task-pairs-names</span>Фамилии в две колонки не помещаются: пара стоит строка под строкой, буквы — друг под другом.</figcaption>
+    <div class="phone world-paper" id="a-task-pairs-names">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead">
+          <div class="shead-top"><b>Внимание к деталям</b><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+          <div class="tb" role="img" aria-label="Задание 5 из 8. Осталось 21 секунда"><em>5 из 8</em><div class="bar"><i style="width:84%"></i></div><span>Осталось: 21 с</span></div>
+        </header>
+        <div class="sheet">
+          <p class="task">В скольких парах записи совпадают полностью?</p>
+          <ol class="npairs">
+            <li><span class="ix">1</span><span>Мунаров Т. Л.</span><span>Мунаров Т. Л.</span></li>
+            <li><span class="ix">2</span><span>Ласорин В. Р.</span><span>Ласорин В. П.</span></li>
+            <li><span class="ix">3</span><span>Тимуренко Б. Н.</span><span>Тимуренко Б. Н.</span></li>
+            <li><span class="ix">4</span><span>Лапанский Д. К.</span><span>Лапамский Д. К.</span></li>
+            <li><span class="ix">5</span><span>Котанук Ф. Г.</span><span>Котанук Ф. Г.</span></li>
+          </ol>
+        </div>
+        <div class="dock">
+                    <div class="chips" style="--c:6">
+            <span class="k">0</span><span class="k">1</span><span class="k">2</span><span class="k">3</span><span class="k">4</span><span class="k">5</span>
+          </div>
+          <div class="btn-row"><button type="button" class="btn btn-quiet">Пропустить</button><button type="button" class="btn btn-primary">Ответить</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-feedback-correct</span>Верно: галочка у поля, клавиши гаснут на 600 мс, экран не двигается.</figcaption>
+    <div class="phone world-paper" id="a-feedback-correct">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead">
+          <div class="shead-top"><b>Задачи</b><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+          <div class="tb" role="img" aria-label="Задание 3 из 8. Осталось 41 секунда"><em>3 из 8</em><div class="bar"><i style="width:55%"></i></div><span>Осталось: 41 с</span></div>
+        </header>
+        <div class="sheet">
+          <p class="task">Велосипедист проехал <span class="num">36</span>&nbsp;км за <span class="num">2</span>&nbsp;ч <span class="num">15</span>&nbsp;мин. С&nbsp;какой скоростью он&nbsp;ехал?</p>
+        </div>
+        <div class="dock">
+          <div class="fieldrow" aria-live="polite"><span class="verdict-inline" style="color:var(--pen)"><svg class="mark ok" aria-hidden="true"><use href="#i-ok"/></svg><span style="color:var(--text)">Верно</span></span><span class="field is-done">16</span><span class="unit">км/ч</span></div>
+          <div class="keys is-off" aria-hidden="true">
+            <span class="k">1</span><span class="k">2</span><span class="k">3</span><span class="k">−</span>
+            <span class="k">4</span><span class="k">5</span><span class="k">6</span><span class="k">/</span>
+            <span class="k">7</span><span class="k">8</span><span class="k">9</span><span class="k w">пробел</span>
+            <span class="k">,</span><span class="k">0</span><span class="k w span2"><svg aria-hidden="true"><use href="#i-erase"/></svg>Стереть</span>
+          </div>
+          <div class="btn-row" style="opacity:.4"><button type="button" class="btn btn-quiet" disabled>Пропустить</button><button type="button" class="btn btn-primary" disabled>Ответить</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-feedback-wrong</span>Неверно: твой ответ зачёркнут, верный — красной ручкой, решение по шагам.</figcaption>
+    <div class="phone world-paper" id="a-feedback-wrong">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead">
+          <div class="shead-top"><b>Задачи <span>· 3 из 8</span></b><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+        </header>
+        <main class="scroll is-flush" style="display:flex;flex-direction:column">
+          <div class="sheet" style="flex:none">
+            <p class="task">Велосипедист проехал <span class="num">36</span>&nbsp;км за <span class="num">2</span>&nbsp;ч <span class="num">15</span>&nbsp;мин. С&nbsp;какой скоростью он&nbsp;ехал?</p>
+            <p class="fb-title" aria-live="polite"><svg class="mark no" aria-hidden="true"><use href="#i-no"/></svg>Неверно</p>
+            <div class="ans"><span class="ask">Твой ответ</span><span class="given">18</span></div>
+            <div class="ans"><span class="ask">Верный ответ</span><span class="fix">16&nbsp;км/ч</span></div>
+          </div>
+          <div class="note" style="flex:1">
+            <h3>Решение</h3>
+            <ol class="steps">
+              <li>15 минут — это четверть часа, поэтому <span class="num">2 ч 15 мин = 2,25 ч</span>.</li>
+              <li>Делим путь на время: <span class="num">36 : 2,25 = 16</span>.</li>
+            </ol>
+          </div>
+        </main>
+        <div class="dock"><button type="button" class="btn btn-primary btn-block">Дальше</button></div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-feedback-column</span>Счёт в столбик: одна цифра — одна клетка; до 13 клеток в ширину.</figcaption>
+    <div class="phone world-paper" id="a-feedback-column">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead">
+          <div class="shead-top"><b>Счёт на бумаге <span>· 5 из 6</span></b><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+        </header>
+        <main class="scroll is-flush more-below" style="display:flex;flex-direction:column;--fade:var(--surface)">
+          <div class="sheet" style="flex:none">
+            <p class="ask">Вычисли на бумаге</p>
+            <p class="num" style="font-size:24px;line-height:48px;position:relative;top:12px;margin-bottom:24px">31,05 : 0,45</p>
+            <p class="fb-title"><svg class="mark no" aria-hidden="true"><use href="#i-no"/></svg>Неверно</p>
+            <div class="ans"><span class="ask">Твой ответ</span><span class="given">6,9</span></div>
+            <div class="ans"><span class="ask">Верный ответ</span><span class="fix">69</span></div>
+            <p class="ask" style="margin-top:24px">В столбик</p>
+            <div class="cells" style="--n:7;margin-top:0" role="img" aria-label="Деление в столбик: 3105 разделить на 45, получится 69">
+              <i></i><i>3</i><i>1</i><i>0</i><i class="r">5</i><i class="u">4</i><i class="u">5</i>
+              <i class="m">−</i><i class="u">2</i><i class="u">7</i><i class="u">0</i><i class="r"></i><i>6</i><i>9</i>
+              <i></i><i></i><i>4</i><i>0</i><i>5</i><i></i><i></i>
+              <i></i><i class="m">−</i><i class="u">4</i><i class="u">0</i><i class="u">5</i><i></i><i></i>
+              <i></i><i></i><i></i><i></i><i>0</i><i></i><i></i>
+            </div>
+          </div>
+          <div class="note" style="flex:1">
+            <h3>Решение</h3>
+            <ol class="steps">
+              <li>Убираем запятые: оба числа умножаем на 100. Получается <span class="num">3105 : 45</span>.</li>
+              <li><span class="num">310</span> делим на <span class="num">45</span> — берём по 6: <span class="num">45 × 6 = 270</span>, остаток <span class="num">40</span>.</li>
+              <li>Сносим 5. <span class="num">405</span> делим на <span class="num">45</span> — ровно 9.</li>
+            </ol>
+          </div>
+          <span class="thumb" style="--t:8px;--l:380px"></span>
+        </main>
+        <div class="dock"><button type="button" class="btn btn-primary btn-block">Дальше</button></div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-pause</span>Пауза: что случилось с заданием и две кнопки под пальцем.</figcaption>
+    <div class="phone world-paper" id="a-pause">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <main class="scroll pause">
+          <p class="ask">Задачи · решено 3 из 8</p>
+          <h1 class="t-title" style="font-size:30px;line-height:36px;margin-top:8px">Пауза</h1>
+          <p>Решённые задания сохранены. Дальше — новые.</p>
+          <p class="small dim">Сохранённые результаты не пропадут.</p>
+        </main>
+        <div class="dock is-plain">
+          <button type="button" class="btn btn-primary btn-block">Продолжить</button>
+          <button type="button" class="btn btn-quiet btn-block">Закончить на сегодня</button>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+  </div>
+</section>
+
+<!-- ═════════ Итог ═════════ -->
+<section class="group" aria-labelledby="g-res">
+  <h2 id="g-res">Итог набора и ошибки</h2>
+  <p>Весь экран — страница тетради с красной линией полей. Пометки «верно» и «неверно» стоят на полях, как у учителя.</p>
+  <div class="gallery">
+
+  <figure class="view">
+    <figcaption><span class="n">a-result</span>Итог набора: оценка от руки, одно число, один совет.</figcaption>
+    <div class="phone world-paper" id="a-result">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <article class="page">
+          <div class="page-body">
+            <p class="who">Проценты и дроби</p>
+            <p class="verdict">Лучше обычного</p>
+            <p class="keyline">Верно 8 из 10 <span>· обычно 6</span></p>
+            <p class="tip">Обе ошибки — в последнем шаге: найдено не&nbsp;то, о&nbsp;чём спрашивали. Перед ответом перечитай вопрос.</p>
+            <p class="next">Дальше будет чуть сложнее.</p>
+            <details class="more"><summary>Подробнее <span>время на задание, обычный и лучший результат</span></summary></details>
+          </div>
+          <div class="dock is-plain"><div class="btn-row"><button type="button" class="btn btn-quiet">Ошибки (2)</button><button type="button" class="btn btn-primary">Дальше</button></div></div>
+        </article>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-mistakes</span>Ошибки: задание, твой ответ, верный, решение и «Задание с ошибкой?».</figcaption>
+    <div class="phone world-paper" id="a-mistakes">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <article class="page">
+          <div class="page-body more-below">
+            <p class="who">Проценты и дроби</p>
+            <h1 class="t-title" style="margin:6px 0 4px">Ошибки (2)</h1>
+            <div class="err">
+              <svg class="mark no" role="img" aria-label="неверно"><use href="#i-no"/></svg>
+              <h2 class="err-n">Задание 4</h2>
+              <p class="task-s">Куртка стоила 2500&nbsp;руб. Её цену снизили на 30&nbsp;%. Сколько стоит куртка теперь?</p>
+              <p class="err-ans">Твой ответ: <span class="given num">750</span><br>Верный ответ: <b class="fix num">1750&nbsp;руб.</b></p>
+              <ol class="steps">
+                <li>Скидка 30&nbsp;% — значит, осталось 70&nbsp;% цены.</li>
+                <li><span class="num">2500 × 0,7 = 1750</span>.</li>
+              </ol>
+              <div class="flagrow"><span class="flag">Задание с ошибкой?</span></div>
+            </div>
+            <div class="err" style="border-top:1px solid var(--border)">
+              <svg class="mark no" role="img" aria-label="неверно"><use href="#i-no"/></svg>
+              <h2 class="err-n">Задание 9</h2>
+              <p class="task-s">В классе 28 учеников, 3/7 из них — девочки. Сколько в классе мальчиков?</p>
+              <p class="err-ans">Твой ответ: <span class="given num">12</span><br>Верный ответ: <b class="fix num">16</b></p>
+              <ol class="steps">
+                <li>Девочек: <span class="num">28 : 7 × 3 = 12</span>.</li>
+                <li>Мальчиков: <span class="num">28 − 12 = 16</span>.</li>
+              </ol>
+              <div class="flagrow"><span class="flag">Задание с ошибкой?</span></div>
+            </div>
+            <span class="thumb" style="--t:6px;--l:300px"></span>
+          </div>
+          <div class="dock"><button type="button" class="btn btn-primary btn-block">Назад</button></div>
+        </article>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+  </div>
+</section>
+
+<!-- ═════════ Как на тесте ═════════ -->
+<section class="group" aria-labelledby="g-mock">
+  <h2 id="g-mock">Как на тесте</h2>
+  <p>50 заданий за 15 минут. Сверху — время и кнопка «Все задания»: лента из 50 клеток открывается отдельным экраном, клетки большие, чтобы попасть пальцем.</p>
+  <div class="gallery">
+
+  <figure class="view">
+    <figcaption><span class="n">a-mock-intro</span>Перед тестом: четыре строки и «Начать».</figcaption>
+    <div class="phone world-paper" id="a-mock-intro">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <main class="scroll mock-intro">
+          <h1 class="t-title" style="font-size:30px;line-height:36px">Как на тесте</h1>
+          <ul class="rule-lines">
+            <li>50 заданий · 15 минут · без подсказок по ходу.</li>
+            <li>Приготовь бумагу и ручку. Калькулятор не нужен.</li>
+            <li>Отвечай в любом порядке: «Пропустить» откладывает задание, к нему можно вернуться.</li>
+            <li>Баллы дают только за верные ответы, за ошибки не снимают.</li>
+          </ul>
+        </main>
+        <div class="dock is-plain"><div class="btn-row"><button type="button" class="btn btn-quiet">Назад</button><button type="button" class="btn btn-primary">Начать</button></div></div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-mock-item</span>Задание теста: время всегда видно, «Все задания» ведут к ленте.</figcaption>
+    <div class="phone world-paper" id="a-mock-item">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead" style="padding-bottom:8px">
+          <div class="shead-top"><button type="button" class="qbtn"><span><svg aria-hidden="true"><use href="#i-grid"/></svg>Все задания</span></button><span class="mock-time"><small>Осталось</small>11:42</span></div>
+        </header>
+        <div class="sheet">
+          <p class="ask">Задание 18 из 50</p>
+          <p class="task">В сплаве медь и олово в&nbsp;отношении <span class="num">7 : 3</span>. Сколько килограммов олова в&nbsp;<span class="num">40</span>&nbsp;кг сплава?</p>
+        </div>
+        <div class="dock">
+          <div class="fieldrow"><span class="ask">Ответ</span><span class="field">12</span><span class="unit">кг</span></div>
+          <div class="keys">
+            <span class="k">1</span><span class="k">2</span><span class="k">3</span><span class="k">−</span>
+            <span class="k">4</span><span class="k">5</span><span class="k">6</span><span class="k">/</span>
+            <span class="k">7</span><span class="k">8</span><span class="k">9</span><span class="k w">пробел</span>
+            <span class="k">,</span><span class="k">0</span><span class="k w span2"><svg aria-hidden="true"><use href="#i-erase"/></svg>Стереть</span>
+          </div>
+          <div class="btn-row"><button type="button" class="btn btn-quiet">Пропустить</button><button type="button" class="btn btn-primary">Ответить</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-mock-strip</span>Лента: пустая, с точкой, залитая, в толстой рамке — разные формы, не цвета.</figcaption>
+    <div class="phone world-paper" id="a-mock-strip">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead" style="padding-bottom:0">
+          <div class="shead-top"><h1 class="t-card">Все задания</h1><span class="mock-time"><small>Осталось</small>11:40</span></div>
+        </header>
+        <main class="scroll">
+          <div class="strip-legend">
+            <span><i class="c legend-c is-ans"></i>есть ответ · 14</span>
+            <span><i class="c legend-c is-skip"></i>пропущено · 3</span>
+            <span><i class="c legend-c"></i>не открывал</span>
+            <span><i class="c legend-c is-cur"></i>сейчас</span>
+          </div>
+          <div class="strip" id="strip-cells" role="list" aria-label="50 заданий: 14 с ответом, 3 пропущено, сейчас задание 18"></div>
+        </main>
+        <div class="dock"><div class="btn-row"><button type="button" class="btn btn-quiet">Закончить</button><button type="button" class="btn btn-primary">К заданию 18</button></div></div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-mock-finish</span>«Закончить»: вопрос снизу; главная кнопка — вернуться к заданиям.</figcaption>
+    <div class="phone world-paper" id="a-mock-finish">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead" style="padding-bottom:0">
+          <div class="shead-top"><h1 class="t-card">Все задания</h1><span class="mock-time"><small>Осталось</small>11:38</span></div>
+        </header>
+        <main class="scroll">
+          <div class="strip-legend">
+            <span><i class="c legend-c is-ans"></i>есть ответ · 14</span>
+            <span><i class="c legend-c is-skip"></i>пропущено · 3</span>
+            <span><i class="c legend-c"></i>не открывал</span>
+            <span><i class="c legend-c is-cur"></i>сейчас</span>
+          </div>
+          <div class="strip" data-strip aria-hidden="true"></div>
+        </main>
+        <div class="scrim"></div>
+        <div class="bsheet" role="dialog" aria-labelledby="fin-h">
+          <h2 id="fin-h">Закончить?</h2>
+          <p>Без ответа осталось 36 заданий.</p>
+          <div class="btn-row"><button type="button" class="btn btn-quiet">Закончить</button><button type="button" class="btn btn-primary">Вернуться</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-mock-result</span>Итог теста: балл, шкала уровней с целью, два совета.</figcaption>
+    <div class="phone world-paper" id="a-mock-result">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <article class="page">
+          <div class="page-body more-below">
+            <p class="who">Как на тесте · 28 ноября</p>
+            <p class="verdict">Выше среднего</p>
+            <p class="keyline">27 из 50 <span>· в прошлый раз 24</span></p>
+            <div class="levels" role="img" aria-label="Уровень: выше среднего, 27 баллов. Цель — 25 и больше.">
+              <span class="goal-pad"></span><span class="goal"><span>цель — 25 и больше</span></span>
+              <span class="lvl"><i></i><small>до 13</small></span>
+              <span class="lvl"><i></i><small>14–18</small></span>
+              <span class="lvl"><i></i><small>19–24</small></span>
+              <span class="lvl is-on"><i>27</i><small>25–29</small></span>
+              <span class="lvl"><i></i><small>30+</small></span>
+            </div>
+            <dl class="pair">
+              <div><dt>Получается</dt> <dd>слова и числовые ряды</dd></div>
+              <div><dt>Стоит подтянуть</dt> <dd>задачи на счёт</dd></div>
+              <div><dt>Без ответа</dt> <dd>в основном задачи на счёт</dd></div>
+            </dl>
+            <h2 class="sub">Советы на следующий раз</h2>
+            <ul class="dash">
+              <li>Не задерживайся: если за полминуты решения нет — нажми «Пропустить» и иди дальше. Вернёшься в конце.</li>
+              <li>Сначала пройди быстрые задания: слова и пословицы. Задачи на счёт оставь на второй круг.</li>
+            </ul>
+            <p class="small dim" style="margin-top:14px">В настоящем тесте есть 4 задания с фигурами. Здесь вместо них 2 задания на внимание и 2 ряда.</p>
+            <span class="thumb" style="--t:6px;--l:280px"></span>
+          </div>
+          <div class="dock"><p class="dock-note">14 неверных, 9 без ответа</p><button type="button" class="btn btn-primary btn-block">Разобрать ошибки</button></div>
+        </article>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+  </div>
+</section>
+
+<!-- ═════════ Тёмное ═════════ -->
+<section class="group" aria-labelledby="g-dark">
+  <h2 id="g-dark">Тёмное оформление</h2>
+  <p>Та же тетрадь в цветах прибора: клетка, поля, почерк и обе ручки остаются, главная кнопка светлая.</p>
+  <div class="gallery">
+
+  <figure class="view">
+    <figcaption><span class="n">a-task-number-dark</span>Задание в тёмном: смешанное число набрано через «пробел».</figcaption>
+    <div class="phone world-paper is-dark" id="a-task-number-dark">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead">
+          <div class="shead-top"><b>Проценты и дроби</b><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+          <div class="tb" role="img" aria-label="Задание 6 из 10. Осталось 26 секунд"><em>6 из 10</em><div class="bar"><i style="width:47%"></i></div><span>Осталось: 26 с</span></div>
+        </header>
+        <div class="sheet">
+          <p class="task">Найди <span class="num">2/3</span> от&nbsp;числа <span class="num">3 1/2</span>. Ответ запиши смешанным числом.</p>
+        </div>
+        <div class="dock">
+          <div class="fieldrow"><span class="ask">Ответ</span><span class="field">2<span class="gap"></span>1/3</span><span class="unit"></span></div>
+          <div class="keys">
+            <span class="k">1</span><span class="k">2</span><span class="k is-down">3</span><span class="k">−</span>
+            <span class="k">4</span><span class="k">5</span><span class="k">6</span><span class="k">/</span>
+            <span class="k">7</span><span class="k">8</span><span class="k">9</span><span class="k w">пробел</span>
+            <span class="k">,</span><span class="k">0</span><span class="k w span2"><svg aria-hidden="true"><use href="#i-erase"/></svg>Стереть</span>
+          </div>
+          <div class="btn-row"><button type="button" class="btn btn-quiet">Пропустить</button><button type="button" class="btn btn-primary">Ответить</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view">
+    <figcaption><span class="n">a-result-dark</span>Итог набора в тёмном: линия полей и почерк остаются.</figcaption>
+    <div class="phone world-paper is-dark" id="a-result-dark">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <article class="page">
+          <div class="page-body">
+            <p class="who">Проценты и дроби</p>
+            <p class="verdict">Лучше обычного</p>
+            <p class="keyline">Верно 8 из 10 <span>· обычно 6</span></p>
+            <p class="tip">Обе ошибки — в последнем шаге: найдено не&nbsp;то, о&nbsp;чём спрашивали. Перед ответом перечитай вопрос.</p>
+            <p class="next">Дальше будет чуть сложнее.</p>
+            <details class="more"><summary>Подробнее <span>время на задание, обычный и лучший результат</span></summary></details>
+          </div>
+          <div class="dock is-plain"><div class="btn-row"><button type="button" class="btn btn-quiet">Ошибки (2)</button><button type="button" class="btn btn-primary">Дальше</button></div></div>
+        </article>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+  </div>
+</section>
+
+<!-- ═════════ Размеры ═════════ -->
+<section class="group" aria-labelledby="g-size">
+  <h2 id="g-size">Другие размеры экрана</h2>
+  <p>Клавиатура и кнопки стоят на месте; лишняя или недостающая высота достаётся листу. На низком экране длинное условие прокручивается над клавиатурой, а клавиши становятся 44 в высоту.</p>
+  <div class="gallery">
+
+  <figure class="view">
+    <figcaption><span class="n">a-task-long-640</span>360 × 640, длинное условие: шапка в одну строку, клавиши 44, лист прокручивается над ними.</figcaption>
+    <div class="phone world-paper" id="a-task-long-640" style="--ph:640px">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead is-compact">
+          <div class="tb" role="img" aria-label="Задачи, задание 5 из 8. Осталось 84 секунды"><em>5 из 8</em><div class="bar"><i style="width:93%"></i></div><span>84 с</span><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+        </header>
+        <div class="sheet more-below">
+          <p class="task is-long">Три мастера могут выложить плиткой пол в&nbsp;зале за <span class="num">12</span> дней. Они проработали вместе <span class="num">4</span>&nbsp;дня, после чего к&nbsp;ним присоединились ещё три мастера, которые работают с&nbsp;той&nbsp;же скоростью. За&nbsp;сколько дней, считая с&nbsp;самого начала, будет выложен весь&nbsp;пол?</p>
+          <span class="thumb" style="--t:6px;--l:70px"></span>
+        </div>
+        <div class="dock">
+          <div class="fieldrow"><span class="ask">Ответ</span><span class="field">8</span><span class="unit">дн.</span></div>
+          <div class="keys is-short">
+            <span class="k">1</span><span class="k">2</span><span class="k">3</span><span class="k">−</span>
+            <span class="k">4</span><span class="k">5</span><span class="k">6</span><span class="k">/</span>
+            <span class="k">7</span><span class="k">8</span><span class="k">9</span><span class="k w">пробел</span>
+            <span class="k">,</span><span class="k">0</span><span class="k w span2"><svg aria-hidden="true"><use href="#i-erase"/></svg>Стереть</span>
+          </div>
+          <div class="btn-row"><button type="button" class="btn btn-quiet">Пропустить</button><button type="button" class="btn btn-primary">Ответить</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view" style="--pw:390px">
+    <figcaption><span class="n">a-task-number-390</span>390 × 844: та же задача, лист выше, клавиши шире.</figcaption>
+    <div class="phone world-paper" id="a-task-number-390" style="--pw:390px;--ph:844px">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <header class="shead">
+          <div class="shead-top"><b>Задачи</b><button type="button" class="qbtn" aria-label="Пауза"><span><svg aria-hidden="true"><use href="#i-pause"/></svg>Пауза</span></button></div>
+          <div class="tb" role="img" aria-label="Задание 3 из 8. Осталось 48 секунд"><em>3 из 8</em><div class="bar"><i style="width:64%"></i></div><span>Осталось: 48 с</span></div>
+        </header>
+        <div class="sheet">
+          <p class="task">Велосипедист проехал <span class="num">36</span>&nbsp;км за <span class="num">2</span>&nbsp;ч <span class="num">15</span>&nbsp;мин. С&nbsp;какой скоростью он&nbsp;ехал?</p>
+        </div>
+        <div class="dock">
+          <div class="fieldrow"><span class="ask">Ответ</span><span class="field">16</span><span class="unit">км/ч</span></div>
+          <div class="keys">
+            <span class="k">1</span><span class="k">2</span><span class="k">3</span><span class="k">−</span>
+            <span class="k">4</span><span class="k">5</span><span class="k">6</span><span class="k">/</span>
+            <span class="k">7</span><span class="k">8</span><span class="k">9</span><span class="k w">пробел</span>
+            <span class="k">,</span><span class="k">0</span><span class="k w span2"><svg aria-hidden="true"><use href="#i-erase"/></svg>Стереть</span>
+          </div>
+          <div class="btn-row"><button type="button" class="btn btn-quiet">Пропустить</button><button type="button" class="btn btn-primary">Ответить</button></div>
+        </div>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+
+  <figure class="view" style="--pw:412px">
+    <figcaption><span class="n">a-today-412</span>412 × 915: «Сегодня» на большом телефоне — то же, больше воздуха снизу.</figcaption>
+    <div class="phone world-paper" id="a-today-412" style="--pw:412px;--ph:915px">
+      <div class="sb"><span>12:30</span><span class="bat"></span></div>
+      <div class="app">
+        <main class="scroll">
+          <div class="dayhead"><h1 class="t-title">Суббота, 28 ноября</h1><p>До теста <b class="num">22</b> дня</p></div>
+          <section class="card">
+            <div class="card-head"><h2 class="t-card">Счёт и логика</h2><span>около 20 минут</span></div>
+            <ul class="inside">
+              <li><b>Устный счёт</b><span>быстрый счёт в уме</span></li>
+              <li><b>Проценты и дроби</b><span>скидки, доли, пропорции</span></li>
+              <li><b>Слова</b><span>близкие и противоположные по смыслу</span></li>
+              <li><b>Задачи</b><span>скорость, работа, цена</span></li>
+            </ul>
+            <button type="button" class="btn btn-primary btn-block">Начать</button>
+          </section>
+          <p class="under">Тренируешься 5 дней подряд</p>
+        </main>
+        <nav class="tabbar"><span class="is-on">Сегодня</span><span>Результаты</span><span>Упражнения</span><span>Настройки</span></nav>
+      </div>
+      <div class="nb"><svg><use href="#n-back"/></svg><svg><use href="#n-home"/></svg><svg><use href="#n-recent"/></svg></div>
+    </div>
+  </figure>
+  </div>
+</section>
+
+</div>
+
+<script>
+(function () {
+  /* Лента теста: 1–17 — есть ответ, кроме пропущенных 4, 9, 15; 18 — сейчас; 19–50 — не открывались. */
+  var skip = { 4: 1, 9: 1, 15: 1 };
+  document.querySelectorAll('#strip-cells, [data-strip]').forEach(function (box) {
+    var html = '';
+    for (var i = 1; i <= 50; i++) {
+      var cls = 'c', label = 'не открывал';
+      if (i === 18) { cls += ' is-cur'; label = 'сейчас'; }
+      else if (skip[i]) { cls += ' is-skip'; label = 'пропущено'; }
+      else if (i < 18) { cls += ' is-ans'; label = 'есть ответ'; }
+      html += '<span role="listitem" class="' + cls + '" aria-label="Задание ' + i + ', ' + label + '">' + i + '</span>';
+    }
+    box.innerHTML = html;
+  });
+  /* Текст задания на листе занимает целое число клеток (24 px). */
+  function snap() {
+    document.querySelectorAll('.sheet .task').forEach(function (t) {
+      t.style.minHeight = '';
+      t.style.minHeight = Math.ceil(t.offsetHeight / 24) * 24 + 'px';
+    });
+  }
+  snap();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(snap);
+})();
+</script>
