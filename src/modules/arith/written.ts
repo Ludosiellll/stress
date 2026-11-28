@@ -251,8 +251,8 @@ const ROUND_TEXT = 'Вычисли на бумаге. Округли до сот
 function finiteDivision(stage: number, rng: Rng): [Rational, Rational] | null {
   switch (stage) {
     case 0: {
-      // A fractional dividend, an integer divisor: q = y / 10^k, a = q·b. Not the table's: b = 10 is a move of the
-      // comma, not a written division.
+      // A fractional dividend, an integer divisor: q = y / 10^k, a = q·b. L-R40: b = 10 is left out (a division by 10
+      // only moves the comma).
       const [y, k, b] = [rng.int(2, 999), rng.int(1, 2), rng.int(2, 12)];
       const a = ratMul(ratOfDec(y, k), rat(b));
       return y % 10 === 0 || b === 10 || a.d === 1 ? null : [a, rat(b)];
@@ -264,9 +264,10 @@ function finiteDivision(stage: number, rng: Rng): [Rational, Rational] | null {
       return a % b === 0 || (decPlaces(rat(a, b)) as number) > 3 ? null : [rat(a), rat(b)];
     }
     case 2: {
-      // A fractional divisor b = y / 10^k, an integer quotient q; a = q·b has at most three places with b.
+      // A fractional divisor b = y / 10^k, an integer quotient q of 12…400 (L-R40: a one-digit q gave «3 : 1,5» at
+      // D 1300); a = q·b has at most three places with b.
       const b = ratOfDec(rng.pick(STAGE2_DIGITS), rng.int(1, 3));
-      return [ratMul(rat(rng.int(2, 400)), b), b];
+      return [ratMul(rat(rng.int(12, 400)), b), b];
     }
     default: {
       // Both fractional, the quotient q = z / 10 with one place.
@@ -277,12 +278,15 @@ function finiteDivision(stage: number, rng: Rng): [Rational, Rational] | null {
   }
 }
 
-/** The solution lines of stages 0–3 before the answer line; stage 1 has no template in the spec. */
+/** Stage 1, the second line: a bring-down below the divisor (10 : 125 = 0,08) puts a 0 into the quotient. */
+const ZERO_IN_QUOTIENT = 'Если после сноса число меньше делителя — в частном 0.';
+
+/** The solution lines of stages 0–3 before the answer line (§2.8, L-R40). */
 function finiteSteps(stage: number, a: Rational, b: Rational): string[] {
   if (stage === 0) return ['Дели как целые; запятую в частном ставь, когда кончилась целая часть делимого.'];
   if (stage === 1) {
-    if (a.n < b.n) return [`${show(a)} меньше ${show(b)}: пиши в частном 0 и запятую, потом сноси нули.`];
-    return ['Когда цифры делимого кончатся, поставь в частном запятую и сноси нули.'];
+    const first = a.n < b.n ? `${show(a)} меньше ${show(b)}: пиши в частном 0 и запятую, потом сноси нули.` : 'Когда цифры делимого кончатся, поставь в частном запятую и сноси нули.';
+    return [first, ZERO_IN_QUOTIENT];
   }
   // The text of the note of the column (§2.5): the comma moves by the places of the divisor.
   const k = decPlaces(b) as number;
@@ -473,7 +477,7 @@ function mixedBuild(rng: Rng, targetD: number): TaskDraft | null {
     difficulty: row.d,
     text: TEXT,
     line: task.line,
-    // §2.8: an integer or a mixed number, every notation of the value accepted.
+    // §2.8, L-R40: shown as an integer or a mixed number (an exception to L-R8), every notation of the value accepted.
     answer: numberAnswer(task.value, { display: 'mixed' }),
     steps: [task.first, task.step],
     column: null,

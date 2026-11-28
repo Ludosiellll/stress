@@ -8,7 +8,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { fDec, fDiv, fEq, fMul, frac, type Frac } from '../../../tests/kit/bigFrac';
-import { describePattern, type Params, type PatternChecks } from '../../../tests/kit/patternKit';
+import { checkItem, describePattern, type Params, type PatternChecks } from '../../../tests/kit/patternKit';
 import { NBSP } from '../../engine/text';
 import { showAnswer } from '../tasks/answer';
 import type { TaskPatternId } from '../tasks/registry';
@@ -342,6 +342,7 @@ const W_DIV: PatternChecks = {
   },
   limitMs: (p) => row(DIV_T, num(p, 'stage')) * SECOND,
   mustSee: {
+    'stage 0: a quotient ending in 0': (item) => item.params['stage'] === 0 && (num(item.params, 'a') / num(item.params, 'b')) % 10 === 0,
     'stage 1: a 0 inside the quotient': (item) => item.params['stage'] === 1 && String(num(item.params, 'a') / num(item.params, 'b')).slice(0, -1).includes('0'),
     'stage 1: a quotient ending in 0': (item) => item.params['stage'] === 1 && (num(item.params, 'a') / num(item.params, 'b')) % 10 === 0,
     'stage 2: a 0 in the quotient (+40)': (item) => item.difficulty === 1190,
@@ -369,7 +370,7 @@ function hundredths(q: Frac): Frac {
   return frac((200n * q.n + q.d) / (2n * q.d), 100n);
 }
 
-/** §2.8, w_divdec, by stage; stage 1 has no template in the spec (two branches written for it). */
+/** §2.8, w_divdec, by stage (the cells of L-R40). */
 function divDecSolution(stage: number, a: number, b: number): string[] {
   const q = fDiv(fDec(a), fDec(b));
   if (stage === 4) {
@@ -381,7 +382,7 @@ function divDecSolution(stage: number, a: number, b: number): string[] {
   if (stage === 0) return ['Дели как целые; запятую в частном ставь, когда кончилась целая часть делимого.', answer];
   if (stage === 1) {
     const step = a < b ? `${ruN(a)} меньше ${ruN(b)}: пиши в частном 0 и запятую, потом сноси нули.` : 'Когда цифры делимого кончатся, поставь в частном запятую и сноси нули.';
-    return [step, answer];
+    return [step, 'Если после сноса число меньше делителя — в частном 0.', answer];
   }
   const k = placesOf(b);
   const shift = frac(10 ** k);
@@ -417,7 +418,8 @@ const W_DIVDEC: PatternChecks = {
       case 2: {
         const k = placesOf(b);
         need(k >= 1 && k <= 3 && STAGE2_DIGITS.includes(decOf(b).digits), () => 'stage 2: b = y / 10^k, y of the list, k of 1…3');
-        need(q.d === 1n && q.n >= 2n && q.n <= 400n, () => 'stage 2: q in 2…400');
+        // L-R40: the quotient from 12 on (the table's U[2..400] gave «3 : 1,5» at D 1300).
+        need(q.d === 1n && q.n >= 12n && q.n <= 400n, () => 'stage 2: q in 12…400');
         need(placesOf(a) <= 3, () => 'stage 2: a has more than three places');
         break;
       }
@@ -457,6 +459,10 @@ const W_DIVDEC: PatternChecks = {
   mustSee: {
     'stage 0: a quotient below 0,1': (item) => item.params['stage'] === 0 && num(item.params, 'a') < 0.1 * num(item.params, 'b'),
     'stage 1: a dividend below the divisor': (item) => item.params['stage'] === 1 && num(item.params, 'a') < num(item.params, 'b'),
+    'stage 4: a dividend below the divisor': (item) => item.params['stage'] === 4 && num(item.params, 'a') < num(item.params, 'b'),
+    ...Object.fromEntries(
+      [0, 1, 2, 3, 4].map((stage) => [`stage ${String(stage)}: a 0 in the quotient after a bring-down`, (item: TaskItem) => item.params['stage'] === stage && zeroBroughtDown(item)]),
+    ) as Record<string, (item: TaskItem) => boolean>,
     'stage 1: a dividend above the divisor': (item) => item.params['stage'] === 1 && num(item.params, 'a') > num(item.params, 'b'),
     'stage 2: an integer dividend': (item) => item.params['stage'] === 2 && isInt(num(item.params, 'a')),
     'stage 2: a divisor of three places': (item) => item.params['stage'] === 2 && placesOf(num(item.params, 'b')) === 3,
@@ -464,6 +470,16 @@ const W_DIVDEC: PatternChecks = {
     'stage 4: rounded down': (item) => item.params['kind'] === 'round' && thirdPlace(item) <= 4,
   },
 };
+
+/**
+ * A 0 in the quotient that a bring-down below the divisor puts there: any 0 digit of the quotient as the column
+ * writes it (three places at stage 4), but the leading «0» of «0,…».
+ */
+function zeroBroughtDown(item: TaskItem): boolean {
+  const q = fDiv(fDec(num(item.params, 'a')), fDec(num(item.params, 'b')));
+  const written = item.params['stage'] === 4 ? fixed(q, 3) : ru(q);
+  return written.replace(/^0,/, '').includes('0');
+}
 
 /** The digit at the third place of a : b, which decides the rounding to hundredths. */
 function thirdPlace(item: TaskItem): number {
@@ -689,12 +705,13 @@ const PINS: readonly Pin[] = [
 
   pin('w_divdec', 1, 1100, { stage: 0, d: 1100, seconds: 90, lines: ['157,6 : 4'], answer: '39,4', solution: ['Дели как целые; запятую в частном ставь, когда кончилась целая часть делимого.', 'Ответ: 39,4.'] }),
   pin('w_divdec', 41, 1100, { stage: 0, d: 1100, seconds: 90, lines: ['0,28 : 4'], answer: '0,07', solution: ['Дели как целые; запятую в частном ставь, когда кончилась целая часть делимого.', 'Ответ: 0,07.'] }),
-  pin('w_divdec', 1, 1200, { stage: 1, d: 1200, seconds: 120, lines: ['269 : 125'], answer: '2,152', solution: ['Когда цифры делимого кончатся, поставь в частном запятую и сноси нули.', 'Ответ: 2,152.'] }),
-  pin('w_divdec', 36, 1200, { stage: 1, d: 1200, seconds: 120, lines: ['10 : 125'], answer: '0,08', solution: ['10 меньше 125: пиши в частном 0 и запятую, потом сноси нули.', 'Ответ: 0,08.'] }),
-  pin('w_divdec', 6100, 1300, { stage: 2, d: 1300, seconds: 120, lines: ['1,26 : 0,035'], answer: '36', solution: ['Перенеси запятую в обоих числах на 3 знака вправо: 1260 : 35.', '1260 : 35 = 36.', 'Ответ: 36.'], notes: ['Перенеси запятую в обоих числах на 3 знака вправо: 1260 : 35.'] }),
-  pin('w_divdec', 3, 1300, { stage: 2, d: 1300, seconds: 120, lines: ['3 : 1,5'], answer: '2', solution: ['Перенеси запятую в обоих числах на 1 знак вправо: 30 : 15.', '30 : 15 = 2.', 'Ответ: 2.'], notes: ['Перенеси запятую в обоих числах на 1 знак вправо: 30 : 15.'] }),
-  pin('w_divdec', 5, 1300, { stage: 2, d: 1300, seconds: 120, lines: ['0,576 : 0,002'], answer: '288', solution: ['Перенеси запятую в обоих числах на 3 знака вправо: 576 : 2.', '576 : 2 = 288.', 'Ответ: 288.'], notes: ['Перенеси запятую в обоих числах на 3 знака вправо: 576 : 2.'] }),
-  pin('w_divdec', 8, 1300, { stage: 2, d: 1300, seconds: 120, lines: ['446,25 : 1,25'], answer: '357', solution: ['Перенеси запятую в обоих числах на 2 знака вправо: 44⍽625 : 125.', '44⍽625 : 125 = 357.', 'Ответ: 357.'], notes: ['Перенеси запятую в обоих числах на 2 знака вправо: 44⍽625 : 125.'] }),
+  pin('w_divdec', 1, 1200, { stage: 1, d: 1200, seconds: 120, lines: ['269 : 125'], answer: '2,152', solution: ['Когда цифры делимого кончатся, поставь в частном запятую и сноси нули.', 'Если после сноса число меньше делителя — в частном 0.', 'Ответ: 2,152.'] }),
+  pin('w_divdec', 36, 1200, { stage: 1, d: 1200, seconds: 120, lines: ['10 : 125'], answer: '0,08', solution: ['10 меньше 125: пиши в частном 0 и запятую, потом сноси нули.', 'Если после сноса число меньше делителя — в частном 0.', 'Ответ: 0,08.'] }),
+  pin('w_divdec', 31592, 1300, { stage: 2, d: 1300, seconds: 120, lines: ['1,26 : 0,035'], answer: '36', solution: ['Перенеси запятую в обоих числах на 3 знака вправо: 1260 : 35.', '1260 : 35 = 36.', 'Ответ: 36.'], notes: ['Перенеси запятую в обоих числах на 3 знака вправо: 1260 : 35.'] }),
+  pin('w_divdec', 3, 1300, { stage: 2, d: 1300, seconds: 120, lines: ['18 : 1,5'], answer: '12', solution: ['Перенеси запятую в обоих числах на 1 знак вправо: 180 : 15.', '180 : 15 = 12.', 'Ответ: 12.'], notes: ['Перенеси запятую в обоих числах на 1 знак вправо: 180 : 15.'] }),
+  pin('w_divdec', 5, 1300, { stage: 2, d: 1300, seconds: 120, lines: ['0,582 : 0,002'], answer: '291', solution: ['Перенеси запятую в обоих числах на 3 знака вправо: 582 : 2.', '582 : 2 = 291.', 'Ответ: 291.'], notes: ['Перенеси запятую в обоих числах на 3 знака вправо: 582 : 2.'] }),
+  pin('w_divdec', 8, 1300, { stage: 2, d: 1300, seconds: 120, lines: ['447,5 : 1,25'], answer: '358', solution: ['Перенеси запятую в обоих числах на 2 знака вправо: 44⍽750 : 125.', '44⍽750 : 125 = 358.', 'Ответ: 358.'], notes: ['Перенеси запятую в обоих числах на 2 знака вправо: 44⍽750 : 125.'] }),
+  pin('w_divdec', 12, 1300, { stage: 2, d: 1300, seconds: 120, lines: ['16,4 : 0,08'], answer: '205', solution: ['Перенеси запятую в обоих числах на 2 знака вправо: 1640 : 8.', '1640 : 8 = 205.', 'Ответ: 205.'], notes: ['Перенеси запятую в обоих числах на 2 знака вправо: 1640 : 8.'] }),
   pin('w_divdec', 2, 1400, { stage: 3, d: 1400, seconds: 150, lines: ['73,92 : 8,8'], answer: '8,4', solution: ['Перенеси запятую в обоих числах на 1 знак вправо: 739,2 : 88.', '739,2 : 88 = 8,4.', 'Ответ: 8,4.'], notes: ['Перенеси запятую в обоих числах на 1 знак вправо: 739,2 : 88.'] }),
   pin('w_divdec', 2140, 1450, { stage: 4, d: 1450, seconds: 150, text: 'Вычисли на бумаге. Округли до сотых:', lines: ['200 : 13'], answer: '15,38', solution: ['200 : 13 = 15,384…', 'Следующая цифра — 4: округляем до сотых — 15,38.', 'Ответ: 15,38.'], notes: ['Следующая цифра — 4: округляем до сотых — 15,38.'] }),
   pin('w_divdec', 5, 1450, { stage: 4, d: 1450, seconds: 150, text: 'Вычисли на бумаге. Округли до сотых:', lines: ['97 : 13'], answer: '7,46', solution: ['97 : 13 = 7,461…', 'Следующая цифра — 1: округляем до сотых — 7,46.', 'Ответ: 7,46.'], notes: ['Следующая цифра — 1: округляем до сотых — 7,46.'] }),
@@ -742,6 +759,18 @@ describe('both branches of every surcharge come up', () => {
     DIV_D.forEach((target, stage) => {
       expect(dOf(tasksAt('w_div', target)), `stage ${String(stage)}`).toEqual(new Set(row(want, stage)));
     });
+  });
+});
+
+describe('a rare case the samples of the kit miss', () => {
+  it('w_divdec stage 1: a dividend below a tenth of the divisor (10 : 125 = 0,08), every check of the kit on each', () => {
+    // Only 3 : 40 and 3…12 : 125 give 10a < b: some 1 in 400 tasks of the stage, none in the kit's fixed samples.
+    const rare = Array.from({ length: 5000 }, (_, i) => generateTask('w_divdec', i + 1, 1200)).filter(
+      (t) => t.params['stage'] === 1 && 10 * num(t.params, 'a') < num(t.params, 'b'),
+    );
+    expect(rare.length).toBeGreaterThanOrEqual(10);
+    for (const t of rare) checkItem(DEFS.w_divdec, t, W_DIVDEC);
+    expect(new Set(rare.map((t) => t.solution[1]))).toEqual(new Set(['Если после сноса число меньше делителя — в частном 0.']));
   });
 });
 
