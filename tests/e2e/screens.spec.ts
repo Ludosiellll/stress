@@ -374,8 +374,13 @@ test('the top bar: four sections, the current one underlined, Tab, Enter and Spa
   await goTo(page, 'settings');
   await goTo(page, 'home');
   await expect(page.locator('[data-nav="home"]')).not.toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(page.locator('.session')).toBeVisible();
+  // «Сегодня» listens to keys from the task after it is drawn (useKeyDown), so an Enter pressed right after the
+  // navigation can be lost, as the Escape of escapeUntil: it is pressed until the session is up (a further Enter stays
+  // inside the session). With the focus left on the bar every Enter would open «Сегодня» again and this would fail.
+  await expect(async () => {
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.session')).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
 });
 
 test('screens: home, settings, exercises, a diagnostic with every block view, results, restore preview', async ({ page, browser }) => {
