@@ -90,6 +90,8 @@ const MIXTURE: PatternChecks = {
         need(v.d === 1 && P1.includes(v.n) && v.n < pc, () => `stage 1: p' = ${String(v.n)}/${String(v.d)} is not a share of the table below p`);
         need((M + W) % 10 === 0 && (M + W) * v.n === M * pc, () => "stage 1: M + W = M·p/p', a multiple of 10");
         need(fits(pc), () => `stage 1: ${String(pc)} % in wording ${String(wrap)}`);
+        // L-R54: a jug holds at most two kilograms once the water is added.
+        need(wrap !== 2 || M + W <= 2000, () => `stage 1: ${String(M + W)} g in a jug`);
         break;
       }
       case 'mix': {
@@ -113,6 +115,7 @@ const MIXTURE: PatternChecks = {
     'stage 0: juice at 5 %': (item) => item.params['kind'] === 'grams' && item.params['wrap'] === 2 && item.params['p'] === 5,
     'stage 1: down to 4 %': (item) => item.params['kind'] === 'dilute' && item.answer.kind === 'number' && item.answer.value.n === 4,
     'stage 1: from 40 % (juice or syrup)': (item) => item.params['kind'] === 'dilute' && item.params['p'] === 40,
+    'stage 1: a full jug of 2000 g': (item) => item.params['kind'] === 'dilute' && item.params['wrap'] === 2 && num(item.params, 'M') + num(item.params, 'W') === 2000,
     'stage 2: a share with a decimal': (item) => item.params['kind'] === 'mix' && item.answer.kind === 'number' && item.answer.value.d !== 1,
     'stage 2: syrup at 60 %': (item) => item.params['kind'] === 'mix' && item.params['wrap'] === 1 && [item.params['p1'], item.params['p2']].includes(60),
   },
@@ -153,12 +156,14 @@ describe('the solution lines name the substance of the wording', () => {
 });
 
 describe('the wordings come in comparable shares (Р21)', () => {
-  it.each([1050, 1300, 1400])('at %i each wording in a sixth to a half of the tasks', (target) => {
+  // At stage 1 the salt (few pairs of shares up to 25 %) and the jug (at most 2000 g) reject more candidates than the
+  // syrup does: the syrup takes about 52 % there.
+  it.each([1050, 1300, 1400])('at %i each wording in a sixth to 0,55 of the tasks', (target) => {
     const items = tasksAt(target);
     for (let w = 0; w < WRAPS; w++) {
       const share = shareOf(items, (t) => t.params['wrap'] === w);
       expect(share, `wrap ${String(w)}`).toBeGreaterThan(0.16);
-      expect(share, `wrap ${String(w)}`).toBeLessThan(0.5);
+      expect(share, `wrap ${String(w)}`).toBeLessThan(0.55);
     }
   });
 });

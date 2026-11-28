@@ -131,7 +131,7 @@ function shiftBuild(rng: Rng): Built | null {
 // Stage 2: a rectangle in сотки or hectares
 
 const SOTKI_SAY: readonly ((a: number, b: number) => string)[] = [
-  (a, b) => `Теплица занимает прямоугольник ${show(a)} × ${show(b)} м. Сколько это соток?`,
+  (a, b) => `Фермерская теплица занимает прямоугольник ${show(a)} × ${show(b)} м. Сколько это соток?`,
   (a, b) => `Огород — прямоугольник ${show(a)} × ${show(b)} м. Сколько соток он занимает?`,
   (a, b) => `Дачный участок имеет форму прямоугольника ${show(a)} × ${show(b)} м. Какова его площадь в сотках?`,
 ];

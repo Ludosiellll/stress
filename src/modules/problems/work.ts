@@ -3,12 +3,12 @@
  * workers together (stage 0), a filling and a draining pipe (stage 1), the second worker from the time together and the
  * first one's (stage 2). On stages 0 and 2 the order of the two workers in the text is random; on stage 1 a is always
  * the filling pipe and b the draining one. Each stage has three wordings (Р21): masters and an order, pumps and a pool,
- * tractors and a field (§2.10: «насосы и бак»; a pool fills in 2 to 45 hours, a tank hardly in 45 — L-R43), and for
- * the pipes a tank, a pool and a water tower.
+ * tractors and a field (a pool fills in 2 to 45 hours, a tank hardly in 45 — L-R43), and for the pipes a tank, a pool
+ * and a water tower. An answer with a fraction of an hour is said in hours and minutes too, in the last step (L-R54).
  */
 import type { Rng } from '../../engine/rng';
 import { answerLine, numberAnswer, textPrompt } from '../tasks/draft';
-import { fmt, rat, ratAdd, ratDiv, ratSub } from '../tasks/rational';
+import { fmt, rat, ratAdd, ratDiv, ratMul, ratSub } from '../tasks/rational';
 import { pickStage } from '../tasks/stage';
 import type { AnswerSpec, PatternDef, Rational, TaskDraft } from '../tasks/types';
 
@@ -126,7 +126,10 @@ function build(rng: Rng, targetD: number): TaskDraft {
       const [a, b] = ordered(rng, rng.pick(TOGETHER));
       const sum = ratAdd(rat(1, a), rat(1, b));
       const t = inverse(sum);
-      const last = t.d === 1 ? `Вся работа — за ${hours(t.n)}.` : `Вся работа — за ${share(t)} = ${show(t)} ч.`;
+      // A fraction of an hour is also said in hours and minutes (L-R54): 2,4 ч is 2 ч 24 мин.
+      const minutes = ratMul(t, rat(60));
+      const clock = `${String(Math.floor(minutes.n / 60))} ч ${String(minutes.n % 60)} мин`;
+      const last = t.d === 1 ? `Вся работа — за ${hours(t.n)}.` : `Вся работа — за ${share(t)} = ${show(t)} ч, то есть ${clock}.`;
       const steps = [`За час первый делает 1/${show(a)} работы, второй — 1/${show(b)}.`, `Вместе: 1/${show(a)} + 1/${show(b)} = ${share(sum)} работы в час.`, last];
       return draftOf(row, wrap, (CREWS[wrap] as Crew).together(a, b), inHours(t), steps, { a, b });
     }

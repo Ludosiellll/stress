@@ -2,8 +2,9 @@
  * «Задачи», mixtures (spec §2.10): t_mixture. Stage 0: the grams of a substance by its percent; stage 1: its percent
  * after water is added; stage 2: the percent of a mix of two. Three wordings (Р21) with everyday shares (L-R43): salt in
  * water (the spec's) only up to 25 % — salt does not dissolve much beyond 26 %; sugar in a syrup only from 20 %; juice
- * in a drink at any share of the tables. A wording is drawn first, then its shares from the part of the table it can
- * have (each equally likely), the rest of the numbers as the table says.
+ * in a drink at any share of the tables, and a jug holds at most 2000 g after the water is added (L-R54). A wording is
+ * drawn first, then its shares from the part of the table it can have (each equally likely), the rest of the numbers as
+ * the table says.
  */
 import type { Rng } from '../../engine/rng';
 import { answerLine, numberAnswer, textPrompt } from '../tasks/draft';
@@ -37,6 +38,8 @@ const show = (x: number | Rational): string => fmt(typeof x === 'number' ? rat(x
 /** One wording: the shares it can have, its three tasks and the words of its solution. */
 interface Substance {
   fits: (p: number) => boolean;
+  /** The most grams the vessel of stage 1 holds once the water is added. */
+  holds: number;
   grams: (M: number, p: number) => string;
   dilute: (M: number, p: number, W: number) => string;
   mix: (M1: number, p1: number, M2: number, p2: number) => string;
@@ -49,6 +52,7 @@ interface Substance {
 const SUBSTANCES: readonly Substance[] = [
   {
     fits: (p) => p <= 25,
+    holds: Infinity,
     grams: (M, p) => `В ${show(M)} г раствора ${show(p)} % соли. Сколько граммов соли в растворе?`,
     dilute: (M, p, W) => `К ${show(M)} г ${show(p)}-процентного раствора соли добавили ${show(W)} г воды. Сколько процентов соли в новом растворе?`,
     mix: (M1, p1, M2, p2) => `Смешали ${show(M1)} г ${show(p1)}-процентного и ${show(M2)} г ${show(p2)}-процентного раствора соли. Сколько процентов соли в смеси?`,
@@ -58,6 +62,7 @@ const SUBSTANCES: readonly Substance[] = [
   },
   {
     fits: (p) => p >= 20,
+    holds: Infinity,
     grams: (M, p) => `В ${show(M)} г сахарного сиропа ${show(p)} % сахара. Сколько граммов сахара в сиропе?`,
     dilute: (M, p, W) => `В ${show(M)} г сиропа ${show(p)} % сахара. Сироп разбавили, добавив ${show(W)} г воды. Сколько процентов сахара в разбавленном сиропе?`,
     mix: (M1, p1, M2, p2) => `Смешали ${show(M1)} г сиропа, в котором ${show(p1)} % сахара, и ${show(M2)} г сиропа, в котором ${show(p2)} % сахара. Сколько процентов сахара в смеси?`,
@@ -67,6 +72,8 @@ const SUBSTANCES: readonly Substance[] = [
   },
   {
     fits: () => true,
+    // A jug: no more than two kilograms.
+    holds: 2000,
     grams: (M, p) => `В кувшине ${show(M)} г напитка, сока в нём ${show(p)} %. Сколько граммов сока в кувшине?`,
     dilute: (M, p, W) => `В кувшине ${show(M)} г напитка, в котором ${show(p)} % сока. В кувшин долили ${show(W)} г воды. Сколько процентов сока теперь в напитке?`,
     mix: (M1, p1, M2, p2) => `В кувшин налили ${show(M1)} г напитка, где ${show(p1)} % сока, и ${show(M2)} г напитка, где ${show(p2)} % сока. Сколько процентов сока получилось в кувшине?`,
@@ -95,11 +102,12 @@ function grams(rng: Rng, say: Substance): Built {
   return { text: say.grams(M, p), answer: numberAnswer(rat(s), { unitLabel: 'г' }), steps: [`${show(p)} % от ${show(M)} = ${show(s)} г.`], params: { M, p } };
 }
 
-/** Stage 1: M + W = M·p/p', whole and a multiple of 10, p' < p of the table. */
+/** Stage 1: M + W = M·p/p', whole and a multiple of 10, p' < p of the table; it fits the vessel. */
 function dilute(rng: Rng, say: Substance): Built | null {
   const [M, p, q] = [100 * rng.int(1, 8), shareFor(rng, P1, say), rng.pick(P1)];
   if (q >= p || (M * p) % (10 * q) !== 0) return null;
   const total = (M * p) / q;
+  if (total > say.holds) return null;
   const W = total - M;
   const s = gramsOf(p, M);
   const steps = [`${say.of}: ${show(p)} % от ${show(M)} = ${show(s)} г. ${say.stays}`, `${say.whole} стало ${show(total)} г: ${show(s)} : ${show(total)} = ${show(q)} %.`];

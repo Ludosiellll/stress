@@ -4,7 +4,7 @@
  * in every wording, and the solution lines the kit cannot evaluate (a word inside a side) checked here.
  */
 import { describe, expect, it } from 'vitest';
-import { fAdd, fDiv, fEq, fSub, frac, type Frac } from '../../../tests/kit/bigFrac';
+import { fAdd, fDiv, fEq, fMul, fSub, frac, type Frac } from '../../../tests/kit/bigFrac';
 import { describePattern, type Params, type PatternChecks } from '../../../tests/kit/patternKit';
 import { NBSP } from '../../engine/text';
 import { showAnswer } from '../tasks/answer';
@@ -34,7 +34,7 @@ function need(ok: boolean, what: () => string): asserts ok {
 
 const SECOND = 1000;
 const ANY_FORM = JSON.stringify(['integer', 'decimal', 'fraction', 'mixed']);
-/** Three wordings (Р21, §2.10): masters and an order, pumps and a tank, tractors and a field; three fill-and-drain pairs. */
+/** Three wordings (Р21, §2.10): masters and an order, pumps and a pool, tractors and a field; three fill-and-drain pairs. */
 const WRAPS = 3;
 
 /** 1/x, exactly. */
@@ -168,7 +168,7 @@ const value = (item: TaskItem): Frac => {
 };
 
 describe('the solution lines the kit does not evaluate (a word inside a side) are true as well', () => {
-  it('stage 0: «За час первый делает 1/a работы, второй — 1/b.» and «Вся работа — за … ч.» with the a and b of the task', () => {
+  it('stage 0: «За час первый делает 1/a работы, второй — 1/b.» and «Вся работа — за … ч» (with hours and minutes) for the a and b of the task', () => {
     for (const t of tasksAt(1280)) {
       const [a, b] = numbersOf(t.solution[0], `За час первый делает 1/${NUM} работы, второй — 1/${NUM}\\.`) as [Frac, Frac];
       expect(fEq(a, frac(num(t.params, 'a'))) && fEq(b, frac(num(t.params, 'b'))), t.solution[0]).toBe(true);
@@ -177,8 +177,10 @@ describe('the solution lines the kit does not evaluate (a word inside a side) ar
       if (value(t).d === 1n) {
         expect(last).toBe(`Вся работа — за ${String(value(t).n)} ч.`);
       } else {
-        const [flipped, x] = numbersOf(last, `Вся работа — за ${NUM} = ${NUM} ч\\.`) as [Frac, Frac];
+        // L-R54: a fraction of an hour is also said in hours and minutes.
+        const [flipped, x, h, m] = numbersOf(last, `Вся работа — за ${NUM} = ${NUM} ч, то есть ${NUM} ч ${NUM} мин\\.`) as [Frac, Frac, Frac, Frac];
         expect(fEq(flipped, inv(sum)) && fEq(x, value(t)), last).toBe(true);
+        expect(fEq(fAdd(fMul(h, frac(60)), m), fMul(x, frac(60))) && m.n < 60n, last).toBe(true);
       }
     }
   });
@@ -255,10 +257,11 @@ const pin = (seed: number, target: number, stage: number, wrap: number, d: numbe
 ];
 
 const PINS: readonly Pin[] = [
-  // The spec's example (§2.10), and the two triples of stage 0 whose answer is a decimal: «1/4 + 1/6 = 5/12», «12/5 = 2,4».
+  // The spec's example (§2.10), and the two triples of stage 0 whose answer is a decimal: «1/4 + 1/6 = 5/12», «12/5 = 2,4»,
+  // said in hours and minutes too (L-R54).
   pin(3, 1280, 0, 1, 1280, 75, 'Один насос наполняет бассейн за 10 ч, другой — за 15 ч. За сколько часов они наполнят бассейн вместе?', '6⍽ч', ['За час первый делает 1/10 работы, второй — 1/15.', 'Вместе: 1/10 + 1/15 = 1/6 работы в час.', 'Вся работа — за 6 ч.', 'Ответ: 6⍽ч.']),
-  pin(12, 1280, 0, 1, 1280, 75, 'Один насос наполняет бассейн за 4 ч, другой — за 6 ч. За сколько часов они наполнят бассейн вместе?', '2,4⍽ч', ['За час первый делает 1/4 работы, второй — 1/6.', 'Вместе: 1/4 + 1/6 = 5/12 работы в час.', 'Вся работа — за 12/5 = 2,4 ч.', 'Ответ: 2,4⍽ч.']),
-  pin(40, 1280, 0, 1, 1280, 75, 'Один насос наполняет бассейн за 2 ч, другой — за 3 ч. За сколько часов они наполнят бассейн вместе?', '1,2⍽ч', ['За час первый делает 1/2 работы, второй — 1/3.', 'Вместе: 1/2 + 1/3 = 5/6 работы в час.', 'Вся работа — за 6/5 = 1,2 ч.', 'Ответ: 1,2⍽ч.']),
+  pin(12, 1280, 0, 1, 1280, 75, 'Один насос наполняет бассейн за 4 ч, другой — за 6 ч. За сколько часов они наполнят бассейн вместе?', '2,4⍽ч', ['За час первый делает 1/4 работы, второй — 1/6.', 'Вместе: 1/4 + 1/6 = 5/12 работы в час.', 'Вся работа — за 12/5 = 2,4 ч, то есть 2 ч 24 мин.', 'Ответ: 2,4⍽ч.']),
+  pin(40, 1280, 0, 1, 1280, 75, 'Один насос наполняет бассейн за 2 ч, другой — за 3 ч. За сколько часов они наполнят бассейн вместе?', '1,2⍽ч', ['За час первый делает 1/2 работы, второй — 1/3.', 'Вместе: 1/2 + 1/3 = 5/6 работы в час.', 'Вся работа — за 6/5 = 1,2 ч, то есть 1 ч 12 мин.', 'Ответ: 1,2⍽ч.']),
   // One task of every stage in every wording.
   pin(1, 1280, 0, 1, 1280, 75, 'Один насос наполняет бассейн за 3 ч, другой — за 6 ч. За сколько часов они наполнят бассейн вместе?', '2⍽ч', ['За час первый делает 1/3 работы, второй — 1/6.', 'Вместе: 1/3 + 1/6 = 1/2 работы в час.', 'Вся работа — за 2 ч.', 'Ответ: 2⍽ч.']),
   pin(2, 1280, 0, 2, 1280, 75, 'Первый трактор вспахивает поле за 20 ч, второй — за 30 ч. За сколько часов они вспашут поле, если будут работать вместе?', '12⍽ч', ['За час первый делает 1/20 работы, второй — 1/30.', 'Вместе: 1/20 + 1/30 = 1/12 работы в час.', 'Вся работа — за 12 ч.', 'Ответ: 12⍽ч.']),
