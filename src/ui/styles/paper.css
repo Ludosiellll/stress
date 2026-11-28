@@ -1516,3 +1516,142 @@
     margin-top: 16px;
   }
 }
+
+/* ---------- the mistakes (§8.8, §3.9; mockup frames 5б, 15б: .page, .err, .err-n, .task-s, .err-ans, .err-sol) ---------- */
+
+/* The page of the notebook is the result page's (.page): its margin line, its paddings, its name of the exercise. */
+:where(.app-chrome) .mistakes .t-title {
+  margin: 8px 0 16px;
+}
+
+/* One mistake; its cross stands in the margin, left of the red line. */
+:where(.app-chrome) .err {
+  position: relative;
+  padding: 4px 0 14px;
+}
+
+:where(.app-chrome) .err > .mark {
+  position: absolute;
+  top: 4px;
+  left: -63px;
+}
+
+:where(.app-chrome) .err-n {
+  margin: 0 0 8px;
+  color: var(--text-soft);
+  font: 600 16px/1.5 var(--font-ui);
+}
+
+/* The task as it looked, on a strip of the squared sheet: the same blocks, the type one size down. */
+:where(.app-chrome) .task-s {
+  padding: 11px 23px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background-color: var(--surface);
+  background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px), linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: var(--grid-cell) var(--grid-cell);
+  background-position: -1px 11px;
+  font: 400 17px/24px var(--font-ui);
+}
+
+:where(.app-chrome) .task-s .task,
+:where(.app-chrome) .task-s .context p {
+  font: inherit;
+}
+
+:where(.app-chrome) .task-s .ask {
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .task-s .expr {
+  font: 500 17px/24px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.app-chrome) .task-s .choices li {
+  gap: 12px;
+  min-height: 24px;
+  padding-top: 0;
+  font: inherit;
+  cursor: default;
+}
+
+:where(.app-chrome) .task-s .choices kbd {
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+:where(.app-chrome) .task-s .pairs {
+  font-size: 17px;
+}
+
+/* «Твой ответ» struck out, «Верный ответ» in the red pen, the link small on the right. */
+:where(.app-chrome) .err-ans {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 28px;
+  margin-top: 8px;
+  font-size: 16px;
+}
+
+:where(.app-chrome) .err-ans .fix {
+  font-weight: 500;
+}
+
+:where(.app-chrome) .err-ans .num {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  word-spacing: -0.18em;
+}
+
+:where(.app-chrome) .err-ans .flag {
+  margin: 0 0 0 auto;
+  line-height: inherit;
+  color: var(--text-soft);
+  font-size: 14px;
+}
+
+:where(.app-chrome) .err-ans button.flag {
+  text-underline-offset: 3px;
+}
+
+/* The steps under the answers, soft and without the box of the feedback; «Решение» only for a screen reader. */
+:where(.app-chrome) .err .note {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-soft);
+  font-size: 16px;
+}
+
+:where(.app-chrome) .err .note h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:where(.app-chrome) .err .steps li {
+  margin-top: 2px;
+}
+
+:where(.app-chrome) .err .steps li::before {
+  top: 0;
+  font-size: 15px;
+}
+
+:where(.app-chrome) .err .column-work {
+  margin-top: 12px;
+}
+
+:where(.app-chrome) .mistakes > .btn {
+  margin: 20px 0 24px;
+}

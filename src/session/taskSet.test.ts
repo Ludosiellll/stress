@@ -22,7 +22,7 @@ import { setActiveBanks } from '../modules/verbal/source';
 import { FIXTURE_BANKS } from '../../tests/fixtures/banks';
 import type { SetItem, TaskAnswer } from './steps';
 import { trainingBlockSeed } from './blocks';
-import { buildSet, repairTaskAnswers, reviewInputs, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
+import { buildSet, flagKey, repairTaskAnswers, reviewInputs, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
 
 // assembleSet as it is, wrapped so that a test can make one place fall back (U-R32 c, the lesson cap).
 vi.mock('../modules/tasks/assemble', async (importOriginal) => {
@@ -148,6 +148,42 @@ describe('reviewInputs (Р12, U-R32)', () => {
       ['v_antonym', 5, false],
       ['v_pair', 4, false],
     ]);
+  });
+});
+
+describe('flagged tasks (spec §3.9, §4.6 rule 1)', () => {
+  const flag = (pattern: PatternId, seed: number): FlaggedItem => ({ pattern, seed, targetD: 900, given: null, at: t(9), appVersion: '0.4.0' });
+
+  it('flagKey: a task is one flag by its kind and seed, whatever its target, answer or date', () => {
+    expect(flagKey({ pattern: 'v_antonym', seed: 4 })).toBe('v_antonym:4');
+    const other: FlaggedItem = { ...flag('v_antonym', 4), targetD: 1300, given: '#2', at: t(3) };
+    expect(flagKey(other)).toBe(flagKey(flag('v_antonym', 4)));
+    expect(flagKey(flag('v_antonym', 4))).not.toBe(flagKey(flag('v_antonym', 5)));
+    expect(flagKey(flag('v_antonym', 4))).not.toBe(flagKey(flag('v_pair', 4)));
+  });
+
+  it('a mistake in a flagged bank record starts no review, and the record does not come back (§3.9)', () => {
+    const history = [stored('v_antonym', 'B1', t(8), { correct: false, seed: 3, answerText: '#1', givenText: '#2' })];
+    for (let blockSeed = 1; blockSeed <= 10; blockSeed++) {
+      const built = buildSet(ctxOf('words', { history, sessionKinds: kinds([['B1', 'logic']]), flagged: [flag('v_antonym', 3)], blockSeed }));
+      expect(built.items.every((i) => i.review === null)).toBe(true);
+      expect(built.items.filter((i) => flagKey(i.task) === 'v_antonym:3')).toEqual([]);
+    }
+  });
+
+  it('a mistake in a flagged task does not start an open chain of its kind again: the next review keeps its number (§4.6 rule 1)', () => {
+    // m_mul wrong on day 5, review 1 right on day 6 (next due day 8, review 2); a flagged m_mul wrong on day 9.
+    const history = [
+      stored('m_mul', 'B1', t(5), { correct: false, seed: 11 }),
+      stored('m_mul', 'B2', t(6), { correct: true, seed: 13, reviewStage: 1 }),
+      stored('m_mul', 'B3', t(9), { correct: false, seed: 12 }),
+    ];
+    const sessionKinds = kinds([['B1', 'logic'], ['B2', 'logic'], ['B3', 'logic']]);
+    const reviewOfMul = (flagged: FlaggedItem[]): (1 | 2 | 3 | null)[] =>
+      buildSet(ctxOf('mental', { history, sessionKinds, flagged })).items.filter((i) => i.review !== null).map((i) => i.review);
+    expect(reviewOfMul([flag('m_mul', 12)])).toEqual([2]);
+    // Without the flag the mistake of day 9 starts the chain again: review 1 tomorrow, so today.
+    expect(reviewOfMul([])).toEqual([1]);
   });
 });
 

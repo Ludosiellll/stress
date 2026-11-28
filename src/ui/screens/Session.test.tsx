@@ -13,7 +13,8 @@ import type { TaskItem } from '../../modules/tasks/types';
 import { DIAGNOSTIC_RESTART_NOTICE, UNRELIABLE_REPLAY_NOTICE, type LegacyCheckDone, type Step, type StepOf } from '../../session/steps';
 import type { CardDoneView } from '../../session/wording/cardDone';
 import { NOT_SAVED_LINE, type MockResultView } from '../../session/wording/mock';
-import type { ResultCardView } from '../../session/wording/result';
+import { flagKey } from '../../session/taskSet';
+import { mistakeView, type ResultCardView } from '../../session/wording/result';
 import { frameStamps, manualFrames, mockCanvas, nextTask, settleUntil, stamped, type ManualFrames } from '../../testing/domFakes';
 import { createAudioOut, type AudioOut } from '../../runtime/audio/audioOut';
 import { FakeAudioContext } from '../../testing/fakeAudio';
@@ -199,6 +200,7 @@ function fakeDriver(first: Step): FakeDriver {
     abandonPending: vi.fn(() => Promise.resolve()),
     ackNotice: vi.fn(),
     ackLesson: vi.fn(),
+    flagItem: vi.fn(() => Promise.resolve()),
   };
 }
 
@@ -604,6 +606,27 @@ describe('Session steps', () => {
     expect(fresh.discardBlock.mock.calls[0]?.slice(0, 2)).toEqual(['user', 0]);
     expect(fresh.discardBlock.mock.calls[0]?.[2]).toEqual([]);
     expect(screen.getByText('Набор начнётся заново, с новыми заданиями.')).toBeTruthy();
+  });
+
+  it('the set\'s answers after its step has gone are dropped: an Esc that saved the set before the «Верно» timer never crashes (review I2b2, minor 2)', async () => {
+    const one: StepOf<'task_set'> = { ...SET, items: SET.items.slice(0, 1) };
+    const c = fakeDriver(one);
+    // As the controller: a submit after the set has left the screen throws (take('task_set')).
+    c.submitTaskSet.mockImplementation(() => (c.step.kind === 'task_set' ? Promise.resolve() : Promise.reject(new Error('expected step task_set, current step is result'))));
+    await renderSession(c, { plan: SET_PLAN });
+    await act(async () => {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Ответ' }), { target: { value: '4' } });
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Ответ' }), { key: 'Enter', code: 'Enter' });
+      await Promise.resolve();
+    });
+    // The discard of the Esc stored the whole set and the controller moved on; the screen has not drawn it yet.
+    c.step = RESULT;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    await nextTask();
+    expect(c.submitTaskSet).not.toHaveBeenCalled();
+    expect(shownScreen()).not.toBe('crash');
   });
 
   it('a session of sets has no computer check: the controller starts at once, in the notebook (§8.9)', async () => {
@@ -1256,7 +1279,7 @@ describe('Session reaction blocks', () => {
     expect(c.discardBlock).toHaveBeenCalledWith('user', 0);
     expect(screen.getByRole('heading', { name: 'Пауза' })).toBeTruthy();
     expect(screen.getByText('Блок прерван в начале — не засчитан.')).toBeTruthy();
-    expect(screen.getByText('Уже сохранённые блоки не пропадут.')).toBeTruthy();
+    expect(screen.getByText('Сохранённые результаты не пропадут.')).toBeTruthy();
     expect(shownScreen()).toBe('pause');
     expect(actionOf('Продолжить блок заново')).toBe('primary');
     expect(actionOf('Завершить сессию')).toBe('exit');
@@ -1393,7 +1416,7 @@ describe('Session: Esc after 30 % and the diagnostic restart (F11)', () => {
     expect(c.discardBlock).toHaveBeenCalledWith('user', 0.5);
     expect(screen.getByRole('heading', { name: 'Пауза' })).toBeTruthy();
     expect(screen.getByText('Блок прерван на 50 % — засчитан как 0, уровень 12,5 → 10,5.')).toBeTruthy();
-    expect(screen.getByText('Уже сохранённые блоки не пропадут.')).toBeTruthy();
+    expect(screen.getByText('Сохранённые результаты не пропадут.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Продолжить блок заново' })).toBeNull();
     await click('Продолжить');
     expect(screen.getByRole('group', { name: 'Таблица' })).toBeTruthy();
@@ -1655,5 +1678,81 @@ describe('Session save errors and failures', () => {
     expect(window.__trainer).toBeUndefined();
     unmount();
     expect(platform.fullscreen).toEqual([true, false]);
+  });
+});
+
+describe('Session: the mistakes of a set (spec §8.8, §3.9, task I4a)', () => {
+  /** The result of a set of «Задачи» with two mistakes, tasks 1 and 2. */
+  const MISTAKES = [
+    mistakeView({ number: 1, task: TASK, given: '3', reason: 'wrong' }),
+    mistakeView({ number: 2, task: { ...TASK, id: 't_towards:2', seed: 2 }, given: null, reason: 'timeout' }),
+  ];
+  const SET_RESULT: StepOf<'result'> = {
+    kind: 'result',
+    exercise: 'problems',
+    view: { ...RESULT_VIEW, title: 'Задачи', world: 'paper', verdict: 'first', verdictText: 'Первый результат', keyLine: 'Верно 6 из 8', mistakes: MISTAKES },
+    last: false,
+  };
+
+  it('«Ошибки (2)» on the result of a set opens the mistakes; «Назад», Enter and Esc come back to the same result, nothing goes on', async () => {
+    const c = fakeDriver(SET_RESULT);
+    await renderSession(c, { plan: SET_PLAN });
+    expect(shownScreen()).toBe('result');
+    for (const back of ['button', 'Enter', 'Escape'] as const) {
+      await click('Ошибки (2)');
+      expect(shownScreen()).toBe('mistakes');
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Ошибки (2)');
+      expect(document.querySelector('[data-screen="mistakes"] .who')?.textContent).toBe('Задачи');
+      expect(document.querySelectorAll('.err')).toHaveLength(2);
+      if (back === 'button') await click('Назад (Enter)');
+      else await press(back);
+      expect(shownScreen()).toBe('result');
+      expect(screen.getByRole('button', { name: 'Дальше (Enter)' })).toBe(document.activeElement);
+    }
+    // Esc on the mistakes is «назад», never the pause; the result was not left.
+    expect(screen.queryByRole('heading', { name: 'Пауза' })).toBeNull();
+    expect(c.continueAfterResult).not.toHaveBeenCalled();
+    await press('Enter');
+    expect(c.continueAfterResult).toHaveBeenCalledTimes(1);
+  });
+
+  it('a result without mistakes has no «Ошибки» button', async () => {
+    await renderSession(fakeDriver({ ...SET_RESULT, view: { ...SET_RESULT.view, mistakes: [] } }), { plan: SET_PLAN });
+    expect(shownScreen()).toBe('result');
+    expect(screen.queryByRole('button', { name: /^Ошибки/ })).toBeNull();
+  });
+
+  it('«Задание с ошибкой?» goes to flagItem; once stored the line replaces the link; a failed one keeps the link', async () => {
+    const c = fakeDriver(SET_RESULT);
+    await renderSession(c, { plan: SET_PLAN });
+    await click('Ошибки (2)');
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Задание с ошибкой?' })[0] as HTMLElement);
+      await Promise.resolve();
+    });
+    await nextTask();
+    expect(c.flagItem).toHaveBeenCalledWith(MISTAKES[0]?.flagRef);
+    const [first, second] = document.querySelectorAll('.err');
+    expect(first?.querySelector('.flag')?.textContent).toBe('Отмечено. Это задание больше не появится.');
+    expect(shownScreen()).toBe('mistakes');
+    c.flagItem.mockRejectedValueOnce(new Error('диск полон'));
+    await act(async () => {
+      fireEvent.click(within(second as HTMLElement).getByRole('button', { name: 'Задание с ошибкой?' }));
+      await Promise.resolve();
+    });
+    await nextTask();
+    expect(within(second as HTMLElement).getByRole('button', { name: 'Задание с ошибкой?' })).toBeTruthy();
+  });
+
+  it('a task flagged before the session shows the line at once', async () => {
+    const repo = new MemoryRepository();
+    const ref = MISTAKES[1]?.flagRef;
+    if (ref === undefined) throw new Error('a mistake');
+    await repo.saveSettings({ flaggedItems: [{ ...ref, at: '2026-11-27T10:00:00.000Z', appVersion: '0.4.0' }] });
+    await renderSession(fakeDriver(SET_RESULT), { plan: SET_PLAN, repo });
+    await click('Ошибки (2)');
+    const second = document.querySelectorAll('.err')[1];
+    expect(second?.querySelector('.flag')?.textContent).toBe('Отмечено. Это задание больше не появится.');
+    expect(flagKey(ref)).toBe('t_towards:2');
   });
 });

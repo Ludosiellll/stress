@@ -1480,13 +1480,13 @@ describe('«Счёт и логика» sets: «Подробнее» (spec §7.6)
 });
 
 describe('«Счёт и логика» sets: the mistakes (spec §7.3)', () => {
-  it('the wrong tasks of the items in order, with the given answer and the reason; none without items or for another result', () => {
+  it('the wrong tasks of the items in order, with their number in the set, the given answer and the reason; none without items or for another result', () => {
     const items = [scored('m_mul', 1, '42', true), scored('m_mul', 2, '41', false), scored('m_div', 3, null, false, 'timeout'), scored('m_div', 4, null, false, 'skipped')];
     const o = exerciseOutcome({ blocks: [logicSet('mental', [{ pattern: 'm_mul' }, { pattern: 'm_mul', wrong: true }, { pattern: 'm_div', reason: 'timeout' }, { pattern: 'm_div', reason: 'skipped' }])], items, history: new Map(), now: NOW });
     expect(o.mistakes).toEqual([
-      { task: items[1]?.item.task, given: '41', reason: 'wrong' },
-      { task: items[2]?.item.task, given: null, reason: 'timeout' },
-      { task: items[3]?.item.task, given: null, reason: 'skipped' },
+      { number: 2, task: items[1]?.item.task, given: '41', reason: 'wrong' },
+      { number: 3, task: items[2]?.item.task, given: null, reason: 'timeout' },
+      { number: 4, task: items[3]?.item.task, given: null, reason: 'skipped' },
     ]);
     expect(outcome([reaction('szmr')]).mistakes).toEqual([]);
   });

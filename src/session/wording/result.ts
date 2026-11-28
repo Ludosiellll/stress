@@ -32,6 +32,8 @@ export interface ResultCardView {
 }
 
 export interface MistakeView {
+  /** The number of the task in its set or test: «Задание 4» (§8.8). */
+  number: number;
   prompt: Prompt;
   given: string;
   right: string;
@@ -461,12 +463,13 @@ function detailRows(o: ExerciseOutcome, today: Date): Array<{ label: string; val
 // ---------- the mistakes ----------
 
 /**
- * A wrong task of a set or of «Как на тесте» for the mistakes screen (§8.8): the task as shown, the given answer as
- * text, the right one with its unit, the steps without «Ответ: …», the column layout and what «Задание с ошибкой?» stores.
+ * A wrong task of a set or of «Как на тесте» for the mistakes screen (§8.8): its number, the task as shown, the given
+ * answer as text, the right one with its unit, the steps without «Ответ: …», the column layout and what «Задание с ошибкой?» stores.
  */
 export function mistakeView(m: Mistake): MistakeView {
   const { task } = m;
   return {
+    number: m.number,
     prompt: task.prompt,
     given: givenText(task, m.given),
     right: rightText(task),
@@ -475,6 +478,21 @@ export function mistakeView(m: Mistake): MistakeView {
     flagRef: { pattern: task.pattern, seed: task.seed, targetD: task.targetD, given: m.given },
   };
 }
+
+/** The heading of the mistakes screen: «Ошибки (2)», as on the button that opens it (§8.8). */
+export const mistakesTitle = (n: number): string => mistakesButton(n);
+
+/** The heading of one mistake: «Задание 4» (§8.8). */
+export function mistakeNumber(n: number): string {
+  return `Задание ${String(n)}`;
+}
+
+/** The small link under a mistake (§3.9). */
+export const FLAG_LINK = 'Задание с ошибкой?';
+/** What replaces it once the task is flagged (§3.9). */
+export const FLAGGED_LINE = 'Отмечено. Это задание больше не появится.';
+/** The main button of the mistakes screen after a set: «Назад — Enter» (§8.8). */
+export const MISTAKES_BACK = 'Назад';
 
 // ---------- the card ----------
 

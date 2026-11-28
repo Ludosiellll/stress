@@ -159,7 +159,7 @@ export function mockResultView(m: MockResultModel, o: { notSaved?: boolean } = {
     countsLine: countsLine(m.wrong, m.unanswered),
     figuresNote: FIGURES_NOTE,
     details: details(m),
-    mistakes: m.mistakes.map((r) => mistakeView({ task: r.task, given: r.given, reason: r.given === null ? 'skipped' : 'wrong' })),
+    mistakes: m.mistakes.map((r) => mistakeView({ number: m.items.indexOf(r) + 1, task: r.task, given: r.given, reason: r.given === null ? 'skipped' : 'wrong' })),
     notSaved: o.notSaved ?? false,
   };
 }

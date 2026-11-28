@@ -202,8 +202,12 @@ export interface ExerciseOutcome {
   parts: number;
 }
 
-/** A wrong task of a set (spec §7.3): the task as it was shown, the given answer (null — none) and why it is wrong. */
+/**
+ * A wrong task of a set (spec §7.3): its number in the set («Задание 4», §8.8), the task as it was shown, the given
+ * answer (null — none) and why it is wrong.
+ */
 export interface Mistake {
+  number: number;
   task: TaskItem;
   given: string | null;
   reason: 'wrong' | 'timeout' | 'skipped';
@@ -1039,9 +1043,9 @@ function lessonDetail(tip: TipRef | null): DetailRef[] {
   return lesson === null ? [] : [row('set_lesson', [], lesson)];
 }
 
-/** The wrong tasks of a set in their order (§7.3): the given answer and the reason («wrong» without one). */
+/** The wrong tasks of a set in their order (§7.3): the number of each in the set, the given answer and the reason («wrong» without one). */
 function mistakesOf(items: readonly SetItemResult[]): Mistake[] {
-  return items.filter((r) => !r.correct).map((r) => ({ task: r.item.task, given: r.answer.given, reason: r.answer.reason ?? 'wrong' }));
+  return items.flatMap((r, i): Mistake[] => (r.correct ? [] : [{ number: i + 1, task: r.item.task, given: r.answer.given, reason: r.answer.reason ?? 'wrong' }]));
 }
 
 /**

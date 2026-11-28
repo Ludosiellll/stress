@@ -8,6 +8,7 @@ import {
   E2E_URL,
   escapeUntil,
   expect,
+  expectFitsViewport,
   expectFitsWidth,
   freshPage,
   goTo,
@@ -573,7 +574,7 @@ test('escape pauses and the pause menu resumes or ends the session', async ({ pa
   await startTraining(page);
   await playSession(page, { stopAt: 'instruction' });
   await pauseWithEscape(page);
-  await expect(page.getByText('Уже сохранённые блоки не пропадут.')).toBeVisible();
+  await expect(page.getByText('Сохранённые результаты не пропадут.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Продолжить', exact: true })).toBeVisible();
   await primary(page);
   await screenIs(page, 'instruction');
@@ -584,7 +585,7 @@ test('escape pauses and the pause menu resumes or ends the session', async ({ pa
   await pauseWithEscape(page);
   expect(await page.evaluate(() => window.__bot?.stimuli.length)).toBe(0);
   await expect(page.getByText('Блок прерван в начале — не засчитан.')).toBeVisible();
-  await expect(page.getByText('Уже сохранённые блоки не пропадут.')).toBeVisible();
+  await expect(page.getByText('Сохранённые результаты не пропадут.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Продолжить блок заново' })).toBeVisible();
   await primary(page);
 
@@ -774,4 +775,55 @@ test.describe('a set of «Счёт и логика» from «Упражнения
     await playSession(page);
     await screenIs(page, 'exercises');
   });
+});
+
+// ---------- the mistakes of a set and «Задание с ошибкой?» (task I4a; spec §8.8, §3.9) ----------
+
+test('a set with mistakes: «Ошибки (2)» opens them, the link flags a task from the keyboard, Esc comes back to the same result; «Настройки» counts the flag', async ({ page }) => {
+  await openApp(page, E2E_URL);
+  await startExercise(page, 'words');
+  await playSession(page, { stopAt: 'taskset' });
+  // Task 1 answered wrong, task 3 skipped.
+  await playTaskSet(page, { wrongAt: [1], skipAt: [3] });
+  await playSession(page, { stopAt: 'result' });
+  const card = page.locator('.session [data-screen="result"]');
+  const open = card.locator('[data-action="secondary"]');
+  await expect(open).toHaveText('Ошибки (2)');
+  // The result with its second button and «Подробнее» folded fits 1280 × 720 (§8.8).
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expectFitsViewport(page, 'the result of a set with «Ошибки (2)»');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await open.click();
+  const mistakes = page.locator('.session [data-screen="mistakes"]');
+  await expect(mistakes.locator('h1')).toHaveText('Ошибки (2)');
+  await expect(mistakes.locator('.who')).toHaveText('Слова');
+  await expect(mistakes.locator('.err-n')).toHaveText(['Задание 1', 'Задание 3']);
+  await expect(mistakes.locator('.err').nth(1).locator('.given')).toHaveText('—');
+  await expect(mistakes.locator('.err-ans').first()).toContainText('Твой ответ:');
+  await expect(mistakes.locator('.err-ans').first()).toContainText('Верный ответ:');
+
+  // Tab reaches the first link; its Enter flags the task and the screen stays (U-R41).
+  await expect(mistakes.locator('h1')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(mistakes.locator('.err').first().getByRole('button', { name: 'Задание с ошибкой?' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(mistakes.locator('.err').first().locator('.flag')).toHaveText('Отмечено. Это задание больше не появится.');
+  await screenIs(page, 'mistakes');
+
+  // Esc goes back to the same result, never to the pause.
+  await pressUntil(page, 'Escape', () => card.isVisible());
+  await expect(page.locator('[data-screen="pause"]')).toHaveCount(0);
+  await expect(open).toHaveText('Ошибки (2)');
+  // Opened again, the flag is still there; «Назад» comes back too.
+  await open.click();
+  await expect(mistakes.locator('.err').first().locator('.flag')).toHaveText('Отмечено. Это задание больше не появится.');
+  await mistakes.locator('[data-action="primary"]').click();
+  await expect(card).toBeVisible();
+
+  await playSession(page);
+  await screenIs(page, 'exercises');
+  await goTo(page, 'settings');
+  await page.locator('[data-screen="settings"] details > summary').click();
+  await expect(page.getByText('Отмеченные задания: 1')).toBeVisible();
 });

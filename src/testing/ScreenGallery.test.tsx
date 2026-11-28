@@ -156,6 +156,25 @@ describe('ScreenGallery (`?e2e=1&probe=gallery:{name}`)', () => {
     expect(document.querySelectorAll('.pairs li')).toHaveLength(8);
   });
 
+  it('the mistakes of task I4a: two of «Проценты и дроби» light and dark, the bank tasks with the first flagged, the written work', () => {
+    render(<ScreenGallery name="mistakes" />);
+    expect(document.querySelector('[data-screen="mistakes"] h1')?.textContent).toBe('Ошибки (2)');
+    expect([...document.querySelectorAll('.err-n')].map((h) => h.textContent)).toEqual(['Задание 4', 'Задание 9']);
+    expect(document.documentElement.dataset.theme).toBe('light');
+    cleanup();
+    render(<ScreenGallery name="mistakes-dark" />);
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    cleanup();
+    render(<ScreenGallery name="mistakes-flagged" />);
+    const [flagged, ...rest] = document.querySelectorAll('.err');
+    expect(flagged?.querySelector('.flag')?.textContent).toBe('Отмечено. Это задание больше не появится.');
+    expect(rest.map((e) => e.querySelector('button.flag')?.textContent)).toEqual(['Задание с ошибкой?', 'Задание с ошибкой?']);
+    expect(rest[1]?.querySelector('.given')?.textContent).toBe('—');
+    cleanup();
+    render(<ScreenGallery name="mistakes-column" />);
+    expect(screen.getAllByRole('img', { name: /^Запись в столбик/ })).toHaveLength(2);
+  });
+
   it('an unknown name says so', () => {
     render(<ScreenGallery name="nothing-like-it" />);
     expect(screen.getByRole('alert').textContent).toBe('Нет такого экрана в галерее: nothing-like-it');

@@ -236,6 +236,8 @@ describe('mockResultView: next to the button, the figures, «Подробнее�
     const v = view((i) => ([3, 30].includes(i) ? 'wrong' : [0, 44].includes(i) ? 'none' : 'right'));
     const t = (i: number): TaskItem => TASKS[i] as TaskItem;
     expect(v.mistakes.map((x) => x.prompt)).toEqual([t(3).prompt, t(30).prompt, t(0).prompt, t(44).prompt]);
+    // «Задание {номер}»: the number of the task in the test.
+    expect(v.mistakes.map((x) => x.number)).toEqual([4, 31, 1, 45]);
     expect(v.mistakes.map((x) => x.given)).toEqual([givenText(t(3), wrongGiven(t(3).answer)), givenText(t(30), wrongGiven(t(30).answer)), '—', '—']);
     expect(v.mistakes.map((x) => x.right)).toEqual([3, 30, 0, 44].map((i) => rightText(t(i))));
     expect(v.mistakes[2]?.flagRef).toEqual({ pattern: t(0).pattern, seed: t(0).seed, targetD: t(0).targetD, given: null });

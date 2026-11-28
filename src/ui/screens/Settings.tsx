@@ -66,6 +66,10 @@ const SOUND_MUTED = 'Громкость помех — 0: звук выключ�
 /** The check waits this long for the context to resume; a resume that never settles must not hold the button. */
 export const SOUND_UNLOCK_WAIT_MS = 1000;
 
+/** The flagged tasks (§3.9, §8.11): their number and the button that empties the list. */
+const flaggedLine = (n: number): string => `Отмеченные задания: ${String(n)}`;
+const FLAGGED_RESET = 'Вернуть все';
+
 const CHECK_NOTE = 'Клавиатура отвечает чуть медленнее, чем кнопка прибора. Сравнивай результаты со своими прошлыми.';
 const ROTATION_NOTE = 'В половине дней — твои кнопки, в остальные — две другие схемы по очереди.';
 
@@ -103,6 +107,12 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** A failed save as one sentence: the setting, then the reason, with one full stop at the end (U-R46). */
+function saveFailure(what: string, reason: string): string {
+  const text = reason.trim();
+  return `Не удалось сохранить настройку «${what}»: ${text}${/[.!?…]$/u.test(text) ? '' : '.'}`;
+}
+
 /** The result of the computer check in words (§7.13); a warning is an alert when fresh, a status when stored. */
 function SelfCheckResult({ check, fresh }: { check: SelfCheck; fresh: boolean }) {
   return (
@@ -124,8 +134,8 @@ type Licences = { kind: 'closed' } | { kind: 'loading' } | { kind: 'open'; texts
 /**
  * «Настройки» (spec §8.11; mockup frame 9б): four blocks on view — the test date, the buttons, the volume of the noise,
  * the theme — and the rest folded in «Дополнительно»: the computer check, «Менять кнопки по дням», the copy of the data,
- * the error report, the version and the font licences. A change is saved at once; a failed save puts the previous value
- * back and says so.
+ * the flagged tasks with «Вернуть все», the error report, the version and the font licences. A change is saved at once;
+ * a failed save puts the previous value back and says so.
  */
 export default function Settings({
   onNavLock,
@@ -142,6 +152,7 @@ export default function Settings({
   const [testDate, setTestDate] = useState('');
   const [volume, setVolume] = useState(60);
   const [theme, setTheme] = useState<Theme>('light');
+  const [flagged, setFlagged] = useState<SettingsRow['flaggedItems']>([]);
   // Known at once when the window has no Web Audio: no need to click to find out.
   const [sound, setSound] = useState<SoundCheck>(() => (audio.available ? 'idle' : 'unavailable'));
   const [check, setCheck] = useState<{ result: SelfCheck; fresh: boolean } | null>(null);
@@ -179,6 +190,7 @@ export default function Settings({
         setTestDate(s.testDate ?? '');
         setVolume(s.stressVolume);
         setTheme(s.theme);
+        setFlagged(s.flaggedItems);
         audio.setVolume(s.stressVolume / 100);
         const previous = parseSelfCheck(s.lastSelfCheckJson);
         setCheck(previous === null ? null : { result: previous, fresh: false });
@@ -211,33 +223,33 @@ export default function Settings({
       await repo.saveSettings(patch);
     } catch (e) {
       rollback();
-      setSaveError(`Не удалось сохранить: ${what}. ${errorText(e)}`);
-      await logEvent(repo, 'error', `Настройки: не удалось сохранить ${what}: ${errorText(e)}`);
+      setSaveError(saveFailure(what, errorText(e)));
+      await logEvent(repo, 'error', `Настройки: не удалось сохранить «${what}»: ${errorText(e)}`);
     }
   };
 
   const chooseLayout = (next: LayoutId): void => {
     const previous = layout;
     setLayout(next);
-    void save('кнопки', { layout: next }, () => { setLayout(previous); });
+    void save('Кнопки', { layout: next }, () => { setLayout(previous); });
   };
 
   const changeRotation = (next: boolean): void => {
     setRotation(next);
-    void save('менять кнопки по дням', { layoutRotation: next }, () => { setRotation(!next); });
+    void save('Менять кнопки по дням', { layoutRotation: next }, () => { setRotation(!next); });
   };
 
   const changeDate = (value: string): void => {
     const previous = testDate;
     setTestDate(value);
-    void save('дата теста', { testDate: value === '' ? null : value }, () => { setTestDate(previous); });
+    void save('Дата теста', { testDate: value === '' ? null : value }, () => { setTestDate(previous); });
   };
 
   const chooseTheme = (next: Theme): void => {
     const previous = theme;
     setTheme(next);
     onTheme?.(next);
-    void save('оформление', { theme: next }, () => {
+    void save('Оформление', { theme: next }, () => {
       setTheme(previous);
       onTheme?.(previous);
     });
@@ -248,10 +260,17 @@ export default function Settings({
     setVolume(value);
     audio.setVolume(value / 100);
     setSound((s) => (s === 'muted' ? 'idle' : s));
-    void save('громкость помех', { stressVolume: value }, () => {
+    void save('Громкость помех', { stressVolume: value }, () => {
       setVolume(previous);
       audio.setVolume(previous / 100);
     });
+  };
+
+  /** «Вернуть все»: the flagged tasks may come into sets again (§3.9). */
+  const resetFlagged = (): void => {
+    const previous = flagged;
+    setFlagged([]);
+    void save('Отмеченные задания', { flaggedItems: [] }, () => { setFlagged(previous); });
   };
 
   /**
@@ -527,6 +546,15 @@ export default function Settings({
             )}
           </div>
         )}
+
+        <section className="more-item">
+          <div className="set-line">
+            <span>{flaggedLine(flagged.length)}</span>
+            <button type="button" className="link" disabled={restoring || flagged.length === 0} onClick={resetFlagged}>
+              {FLAGGED_RESET}
+            </button>
+          </div>
+        </section>
 
         <section className="more-item">
           <div className="set-line">

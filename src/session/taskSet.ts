@@ -117,13 +117,21 @@ const isBank = (pattern: PatternId): boolean => definitionOf(pattern)?.source ==
 const isSeriesFamily = (pattern: PatternId): boolean => patternOwner(pattern) === 'numseries' && pattern !== 's_replace';
 
 /**
+ * The key of a flagged task (§3.9): its kind and seed — a bank record or a generated task is one flag whatever its target,
+ * answer or date. The flagged list, the assembly and the mistakes screen compare tasks by it.
+ */
+export function flagKey(task: Pick<FlaggedItem, 'pattern' | 'seed'>): string {
+  return `${task.pattern}:${String(task.seed)}`;
+}
+
+/**
  * The ReviewInput of every stored task whose block's session is known, in the order of the answers (Р12): answered —
  * given_text is not NULL; day — localDayNumber(at); modern — answer_text is filled; flagged — the task is in the current
  * flagged list by pattern and seed (U-R32 a); bank — a bank pattern. A row without a readable date is left out: it cannot
  * be placed in time.
  */
 export function reviewInputs(history: readonly LogicItemRow[], sessionKinds: ReadonlyMap<string, SessionKind>, flagged: readonly FlaggedItem[]): ReviewInput[] {
-  const flaggedKeys = new Set(flagged.map((f) => `${f.pattern}:${String(f.seed)}`));
+  const flaggedKeys = new Set(flagged.map(flagKey));
   return inAnswerOrder(history).flatMap((row): ReviewInput[] => {
     const kind = sessionKinds.get(row.blockId);
     if (kind === undefined || Number.isNaN(Date.parse(row.at))) return [];
@@ -138,7 +146,7 @@ export function reviewInputs(history: readonly LogicItemRow[], sessionKinds: Rea
         kind,
         reviewStage: row.reviewStage,
         modern: row.answerText !== null,
-        flagged: flaggedKeys.has(`${row.family}:${String(row.seed)}`),
+        flagged: flaggedKeys.has(flagKey({ pattern: row.family, seed: row.seed })),
         bank: isBank(row.family),
       },
     ];

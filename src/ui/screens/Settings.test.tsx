@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { exportBundle } from '../../data/export';
 import { MemoryRepository } from '../../data/memoryRepository';
 import { block, session, trial } from '../../data/repository.contract';
+import type { FlaggedItem } from '../../engine/types';
 import type { AudioOut, StressorHandle } from '../../runtime/audio/audioOut';
 import { findForbidden } from '../../session/wording/glossary';
 import { settleUntil } from '../../testing/domFakes';
@@ -304,6 +305,8 @@ describe('Settings: copy of the data, report, licences', () => {
       expect(csv?.contents.startsWith('\uFEFF')).toBe(true);
       expect(csv?.contents.length).toBeGreaterThan(1);
     }
+    expect(blocks?.contents.slice(1)).toMatch(/^id;sessionId;module;/);
+    expect(trials?.contents.slice(1)).toMatch(/^id;blockId;idx;/);
     expect(screen.getByText(`C:\\Downloads\\${blocks?.name ?? ''}`)).toBeTruthy();
   });
 
@@ -366,6 +369,39 @@ describe('Settings: copy of the data, report, licences', () => {
   });
 });
 
+describe('Settings: the flagged tasks (spec §3.9, §8.11)', () => {
+  const flag = (seed: number): FlaggedItem => ({ pattern: 'v_antonym', seed, targetD: 900, given: '#2', at: '2026-11-27T10:00:00.000Z', appVersion: '0.4.0' });
+
+  it('«Дополнительно» shows «Отмеченные задания: {N}»; «Вернуть все» empties the list', async () => {
+    const repo = new MemoryRepository();
+    await repo.saveSettings({ flaggedItems: [flag(1), flag(2), flag(3)] });
+    await renderSettings({ repo });
+    const row = screen.getByText('Отмеченные задания: 3');
+    expect(row.closest('details')).toBe(more());
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть все' }));
+    await screen.findByText('Отмеченные задания: 0');
+    expect((await repo.getSettings()).flaggedItems).toEqual([]);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Вернуть все' }).disabled).toBe(true);
+  });
+
+  it('nothing flagged: «Отмеченные задания: 0», and «Вернуть все» has nothing to do', async () => {
+    await renderSettings();
+    expect(screen.getByText('Отмеченные задания: 0')).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Вернуть все' }).disabled).toBe(true);
+  });
+
+  it('a failed «Вернуть все» keeps the list and says so', async () => {
+    const repo = new MemoryRepository();
+    await repo.saveSettings({ flaggedItems: [flag(1), flag(2)] });
+    await renderSettings({ repo });
+    vi.spyOn(repo, 'saveSettings').mockRejectedValueOnce(new Error('диск полон'));
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть все' }));
+    await screen.findByText('Не удалось сохранить настройку «Отмеченные задания»: диск полон.');
+    expect(screen.getByText('Отмеченные задания: 2')).toBeTruthy();
+    expect((await repo.getSettings()).flaggedItems).toHaveLength(2);
+  });
+});
+
 describe('Settings failures and cancellation', () => {
   it('shows a load failure and logs it; the top bar leads away from it', async () => {
     const repo = new MemoryRepository();
@@ -398,7 +434,7 @@ describe('Settings failures and cancellation', () => {
     vi.spyOn(repo, 'saveSettings').mockRejectedValue(new Error('диск полон'));
     await renderSettings({ repo });
     fireEvent.click(screen.getByRole('button', { name: 'Мышь' }));
-    await screen.findByText('Не удалось сохранить: кнопки. диск полон');
+    await screen.findByText('Не удалось сохранить настройку «Кнопки»: диск полон.');
     expect([pressed('Клавиатура'), pressed('Мышь')]).toEqual(['true', 'false']);
     expect((await repo.listLog(5))[0]).toMatchObject({ level: 'error' });
   });
@@ -408,7 +444,7 @@ describe('Settings failures and cancellation', () => {
     vi.spyOn(repo, 'saveSettings').mockRejectedValueOnce(new Error('диск полон'));
     const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Менять кнопки по дням' });
     fireEvent.click(toggle);
-    expect(await screen.findByText('Не удалось сохранить: менять кнопки по дням. диск полон')).toBeTruthy();
+    expect(await screen.findByText('Не удалось сохранить настройку «Менять кнопки по дням»: диск полон.')).toBeTruthy();
     expect(toggle.checked).toBe(true);
   });
 
@@ -418,15 +454,23 @@ describe('Settings failures and cancellation', () => {
     await renderSettings({ repo });
     vi.spyOn(repo, 'saveSettings').mockRejectedValue(new Error('диск полон'));
     fireEvent.click(screen.getByRole('button', { name: 'Убрать дату' }));
-    await screen.findByText(/Не удалось сохранить: дата теста/);
+    await screen.findByText('Не удалось сохранить настройку «Дата теста»: диск полон.');
     expect(screen.getByLabelText<HTMLInputElement>('Дата теста').value).toBe('2026-11-01');
+  });
+
+  it('the failure is one sentence: the setting, then the reason, with one full stop (U-R46)', async () => {
+    const repo = new MemoryRepository();
+    vi.spyOn(repo, 'saveSettings').mockRejectedValueOnce(new Error('диск полон.'));
+    await renderSettings({ repo });
+    fireEvent.change(screen.getByLabelText('Громкость помех'), { target: { value: '30' } });
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Не удалось сохранить настройку «Громкость помех»: диск полон.');
   });
 
   it('rolls the theme back and tells the app when saving fails', async () => {
     const { repo, onTheme } = await renderSettings();
     vi.spyOn(repo, 'saveSettings').mockRejectedValueOnce(new Error('диск полон'));
     fireEvent.click(screen.getByRole('button', { name: 'Тёмное' }));
-    await screen.findByText('Не удалось сохранить: оформление. диск полон');
+    await screen.findByText('Не удалось сохранить настройку «Оформление»: диск полон.');
     expect(pressed('Светлое')).toBe('true');
     expect(onTheme.mock.calls).toEqual([['dark'], ['light']]);
   });

@@ -1944,3 +1944,55 @@ test('screens: a set in the dark notebook — the task and its result page (mock
   await page.setViewportSize({ width: 1280, height: 720 });
   await expectFitsViewport(page, 'the result page in the dark');
 });
+
+// ---------- the mistakes (task I4a; mockup frames 5б, 15б; spec §8.8, §3.9) ----------
+
+/** Opens a mistakes screen of the gallery and waits for the focus on its heading. */
+async function openMistakes(page: Page, name: string): Promise<void> {
+  await page.goto(`/?e2e=1&probe=gallery:${name}`);
+  await expect(page.locator('.session.app-chrome > [data-screen="mistakes"] h1')).toBeFocused();
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'paper');
+}
+
+test('screens: the mistakes from the gallery — the page, the link from the keyboard, dark, a flagged task, the written work', async ({ page }) => {
+  await openMistakes(page, 'mistakes');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('[data-screen="mistakes"] .err')).toHaveCount(2);
+  await shot(page, 'mistakes');
+
+  // Tab from the heading reaches the first link; Enter on it flags the task, and the screen stays with the focus there.
+  const first = page.locator('[data-screen="mistakes"] .err').first();
+  await page.keyboard.press('Tab');
+  await expect(first.getByRole('button', { name: 'Задание с ошибкой?' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(first.locator('.flag')).toHaveText('Отмечено. Это задание больше не появится.');
+  await expect(first.locator('.flag')).toBeFocused();
+  await screenIs(page, 'mistakes');
+  // The next Tab goes on to the link of the next task, then to the main button.
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-screen="mistakes"] .err').nth(1).getByRole('button', { name: 'Задание с ошибкой?' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-screen="mistakes"] [data-action="primary"]')).toBeFocused();
+
+  // Dark: the sheet, the grid and both pens of the dark notebook (frame 15б).
+  await openMistakes(page, 'mistakes-dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  expect(await page.locator('[data-screen="mistakes"]').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(43, 43, 43)');
+  expect(await page.locator('[data-screen="mistakes"] .fix').first().evaluate((el) => getComputedStyle(el).color)).toBe('rgb(240, 137, 126)');
+  await shot(page, 'mistakes-dark');
+
+  await openMistakes(page, 'mistakes-flagged');
+  await expect(page.locator('[data-screen="mistakes"] .err').first().locator('.flag')).toHaveText('Отмечено. Это задание больше не появится.');
+  await shot(page, 'mistakes-flagged');
+
+  // The written work under the steps; the page is longer than the window and scrolls (§8.8).
+  await openMistakes(page, 'mistakes-column');
+  await expect(page.getByRole('img', { name: /^Запись в столбик/ })).toHaveCount(2);
+  await shot(page, 'mistakes-column');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const scrolls = await page.locator('.session').evaluate((el) => el.scrollHeight > el.clientHeight);
+  expect(scrolls, 'the mistakes page scrolls in 1280 × 720').toBe(true);
+  await page.locator('[data-screen="mistakes"] [data-action="primary"]').scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-screen="mistakes"] [data-action="primary"]')).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

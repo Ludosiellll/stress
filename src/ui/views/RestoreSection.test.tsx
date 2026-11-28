@@ -97,6 +97,16 @@ describe('RestoreSection', () => {
     expect(await history(repo)).toEqual(before);
   });
 
+  it('the explanation of restoring goes away while the preview is open: it never reads as one of «Сохранить копию данных» (U-R46)', async () => {
+    renderSection();
+    expect(screen.getByText(/^Загрузит тренировки из копии/)).toBeTruthy();
+    await chooseFile(await exportFile());
+    expect(screen.getByText(/^В файле:/)).toBeTruthy();
+    expect(screen.queryByText(/^Загрузит тренировки из копии/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+    expect(screen.getByText(/^Загрузит тренировки из копии/)).toBeTruthy();
+  });
+
   it('«Отмена» goes back to the start and writes nothing', async () => {
     const { repo, platform, onBusy } = renderSection();
     const backupNow = vi.spyOn(platform, 'backupNow');

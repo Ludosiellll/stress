@@ -74,8 +74,9 @@ function parseOrText(text: string | null): unknown {
 }
 
 /**
- * JSON for «Сохранить отчёт об ошибке»: version, platform, the last timing self-check and the newest
- * log rows. Wellbeing data and training history are never included (spec §10).
+ * JSON for «Сохранить отчёт об ошибке»: version, platform, the last timing self-check, the tasks flagged «Задание с
+ * ошибкой?» (by them the developer rebuilds each task, spec §3.9) and the newest log rows. Wellbeing data and training
+ * history are never included (spec §10).
  */
 export async function buildReport(repo: Repository, platform: Platform): Promise<string> {
   const [settings, log] = await Promise.all([repo.getSettings(), repo.listLog(REPORT_LOG_ROWS)]);
@@ -85,6 +86,7 @@ export async function buildReport(repo: Repository, platform: Platform): Promise
       platform: platform.kind,
       generatedAt: new Date().toISOString(),
       lastSelfCheck: parseOrText(settings.lastSelfCheckJson),
+      flaggedItems: settings.flaggedItems,
       log,
     },
     null,

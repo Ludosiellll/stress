@@ -5,7 +5,9 @@ import { playsOnPaper, type SessionPlan } from '../../engine/planner';
 import type { Platform } from '../../platform';
 import { isBlockStep, SessionController, type SessionStartOptions } from '../../session/controller';
 import { discardText, RESTART_USED_HINT, UNRELIABLE_REPLAY_NOTICE, type DiscardOutcome, type SeriesAnswer, type Step, type TaskAnswer } from '../../session/steps';
+import { flagKey } from '../../session/taskSet';
 import { mockHeader, NOT_SAVED_LINE, scoreLine } from '../../session/wording/mock';
+import { MISTAKES_BACK, type MistakeView } from '../../session/wording/result';
 import { setPauseLine } from '../../session/wording/service';
 import { e2eHooks } from '../../testing/e2eHooks';
 import { useApp } from '../AppContext';
@@ -16,6 +18,7 @@ import { dataAction, dataScreen } from '../screenIds';
 import CardDone from '../views/CardDone';
 import Done from '../views/Done';
 import Instruction from '../views/Instruction';
+import Mistakes from '../views/Mistakes';
 import MemoryView from '../views/MemoryView';
 import NumSeriesView from '../views/NumSeriesView';
 import { FatiguePrompt, HistoryError, Lesson, Notice, PauseMenu, SaveError } from '../views/Prompts';
@@ -47,6 +50,7 @@ export type SessionDriver = Pick<
   | 'ackNotice'
   | 'ackLesson'
   | 'escAllowed'
+  | 'flagItem'
 >;
 
 export interface SessionProps {
@@ -173,6 +177,10 @@ function SessionFlow({
   /** The block on which Escape found the diagnostic restart used up: the hint shows while it runs. */
   const [hintStep, setHintStep] = useState<Step | null>(null);
   const progress = useRef<BlockProgress | null>(null);
+  /** The result whose mistakes are on screen (§8.8): a screen of its own over that result, not a step of the controller. */
+  const [mistakesOf, setMistakesOf] = useState<Step | null>(null);
+  /** The tasks flagged «Задание с ошибкой?» (flagKey): those of the settings at start, then each one stored here. */
+  const [flagged, setFlagged] = useState<ReadonlySet<string>>(() => new Set());
   const [crash, setCrash] = useState<Error | null>(null);
   const busyRef = useRef(false);
   const live = useRef(true);
@@ -253,6 +261,7 @@ function SessionFlow({
       try {
         const [settings, appVersion] = await Promise.all([repo.getSettings(), platform.appVersion()]);
         stressVolume.current = settings.stressVolume;
+        setFlagged(new Set(settings.flaggedItems.map(flagKey)));
         const c = await startSession({
           repo,
           plan,
@@ -350,8 +359,11 @@ function SessionFlow({
 
   // A running reaction block handles Escape itself, unless its diagnostic restart is used up (the hint is shown from
   // here); a save error must be resolved first, and a history read error offers its own way home.
+  // The mistakes screen takes Escape itself: back to its result (§8.13).
+  const mistakesShown = step !== null && step.kind === 'result' && mistakesOf === step;
   const escapeListens =
     step !== null &&
+    !mistakesShown &&
     pause === null &&
     !busy &&
     (notice !== null ||
@@ -368,6 +380,20 @@ function SessionFlow({
       escapeBlock(step, p.share, step.kind === 'numseries_block' || step.kind === 'task_set' ? p.answered : undefined);
     } else setPause({ text: '', restartBlock: false });
   }, escapeListens);
+
+  /**
+   * «Задание с ошибкой?» (§3.9): not a step, so it runs beside the controller's calls; the line replaces the link once
+   * the flag is stored. A failed write is logged by the controller and keeps the link, so it can be pressed again.
+   */
+  const flagTask = (ref: MistakeView['flagRef']): void => {
+    if (phase.kind !== 'running') return;
+    phase.c.flagItem(ref).then(
+      () => {
+        if (live.current) setFlagged((keys) => new Set([...keys, flagKey(ref)]));
+      },
+      () => undefined,
+    );
+  };
 
   if (crash !== null) throw crash;
 
@@ -540,6 +566,20 @@ function SessionFlow({
         </>
       );
     case 'result':
+      if (mistakesShown) {
+        return (
+          <Mistakes
+            title={step.view.title}
+            items={step.view.mistakes}
+            flagged={flagged}
+            onFlag={flagTask}
+            backLabel={MISTAKES_BACK}
+            onBack={() => {
+              setMistakesOf(null);
+            }}
+          />
+        );
+      }
       return (
         <ResultCard
           exercise={step.exercise}
@@ -548,6 +588,9 @@ function SessionFlow({
           busy={busy}
           onContinue={() => {
             run((c) => c.continueAfterResult());
+          }}
+          onMistakes={() => {
+            setMistakesOf(step);
           }}
         />
       );
@@ -562,6 +605,8 @@ function SessionFlow({
             progress.current = { step, share, answered };
           }}
           onSubmit={(answers) => {
+            // The «Верно» timer of the last task may fire after an Esc saved the whole set: the step is gone, so are its answers.
+            if (discarding !== null || phase.c.step !== step) return;
             run((c) => c.submitTaskSet(answers));
           }}
         />

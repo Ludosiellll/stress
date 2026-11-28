@@ -112,8 +112,8 @@ describe('buildReport', () => {
     await repo.createSession({ id: 's', startedAt: '2026-10-14T08:00:00.000Z', endedAt: null, kind: 'training', phase: 'base', appVersion: '0' });
     await repo.addWellbeing({ id: 'w', date: '2026-10-14', sleepH: 7.5, caffeine: true, mood: 4 });
     const report: unknown = JSON.parse(await buildReport(repo, createFakePlatform({ repo })));
-    expect(report).toMatchObject({ lastSelfCheck: null, log: [] });
-    expect(Object.keys(report as object).sort()).toEqual(['appVersion', 'generatedAt', 'lastSelfCheck', 'log', 'platform']);
+    expect(report).toMatchObject({ lastSelfCheck: null, log: [], flaggedItems: [] });
+    expect(Object.keys(report as object).sort()).toEqual(['appVersion', 'flaggedItems', 'generatedAt', 'lastSelfCheck', 'log', 'platform']);
     const keys = new Set<string>();
     const collect = (v: unknown): void => {
       if (typeof v !== 'object' || v === null) return;
@@ -124,6 +124,17 @@ describe('buildReport', () => {
     };
     collect(report);
     for (const key of ['sleepH', 'caffeine', 'mood', 'wellbeing', 'date']) expect(keys.has(key)).toBe(false);
+  });
+
+  it('has the tasks flagged «Задание с ошибкой?», so the developer can rebuild each one (spec §3.9)', async () => {
+    const repo = new MemoryRepository();
+    const flagged = [
+      { pattern: 'v_antonym', seed: 3, targetD: 900, given: '#2', at: '2026-11-27T10:00:00.000Z', appVersion: '0.4.0' },
+      { pattern: 'p_twice', seed: 117, targetD: 1375, given: '135', at: '2026-11-27T10:05:00.000Z', appVersion: '0.4.0' },
+    ] as const;
+    await repo.saveSettings({ flaggedItems: [...flagged] });
+    const report = JSON.parse(await buildReport(repo, createFakePlatform({ repo }))) as { flaggedItems: unknown };
+    expect(report.flaggedItems).toEqual(flagged);
   });
 
   it('still builds when the app version cannot be read', async () => {

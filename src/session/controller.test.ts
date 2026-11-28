@@ -44,6 +44,7 @@ import { rdoCyclePeriod, rdoPeriod } from '../modules/reaction/rdo';
 import { szmr, type SzmrParams } from '../modules/reaction/szmr';
 import { reactionModules } from '../modules/registry';
 import { encodeAnswer } from '../modules/tasks/answer';
+import { definitionOf } from '../modules/tasks/registry';
 import type { TaskItem } from '../modules/tasks/types';
 import { setActiveBanks } from '../modules/verbal/source';
 import { generateGorbovTable, gorbovMetrics, gorbovParams } from '../modules/tables/gorbov';
@@ -65,7 +66,7 @@ import { mockParams, mockResult, mockSummary } from './mockResult';
 import { appendPast } from './pastBlocks';
 import { buildResultHistory, exerciseOutcome, restPart, sessionOutcomes } from './resultModel';
 import { MEMORY_SPAN_INSTRUCTION, rdoSpeedNote, type LegacyCheckDone, type MockAnswer, type SetItem, type Step, type StepOf, type TaskAnswer } from './steps';
-import { buildSet, reviewInputs, setBlockSeed, setDeriveItems, type SetContext } from './taskSet';
+import { buildSet, flagKey, reviewInputs, setBlockSeed, setDeriveItems, type SetContext } from './taskSet';
 import { mockResultView } from './wording/mock';
 import { restLine } from './wording/rest';
 import { resultCard, resultTitle, verdictWord } from './wording/result';
@@ -5491,5 +5492,120 @@ describe('SessionController — «Как на тесте» (§5.2–§5.6, §11.
     await expect(begin({ kind: 'free', seed: 1, segments: [mock] }, { repo })).rejects.toThrow(RangeError);
     await expect(begin({ kind: 'mock', seed: 1, segments: [{ module: 'mental', purpose: 'logic', budgetMs: 0, items: 10 }] }, { repo })).rejects.toThrow(RangeError);
     expect(await repo.listSessions()).toEqual([]);
+  });
+});
+
+describe('SessionController — «Задание с ошибкой?» (§3.9, §11.4, task I4a)', () => {
+  beforeEach(() => {
+    setActiveBanks(FIXTURE_BANKS);
+  });
+  afterEach(() => {
+    setActiveBanks(null);
+  });
+
+  /** Fails the next `failSave` saveSettings calls. */
+  class FlagRepo extends MemoryRepository {
+    failSave = 0;
+    override async saveSettings(...a: Parameters<MemoryRepository['saveSettings']>): Promise<void> {
+      if (this.failSave > 0) {
+        this.failSave--;
+        throw new Error('saveSettings: disk I/O error');
+      }
+      await super.saveSettings(...a);
+    }
+  }
+
+  /** Plays the set on screen with every task skipped, a minute later: each one is a mistake on its result. */
+  async function missAll(h: Harness): Promise<StepOf<'result'>> {
+    const s = expectStep(h.c, 'task_set');
+    h.clock.advance(MIN);
+    await h.c.submitTaskSet(s.items.map(skippedAnswer));
+    return expectStep(h.c, 'result');
+  }
+
+  it('adds the task to the setting flaggedItems with the date and the version of the app; a second flag of it adds nothing; the result stays', async () => {
+    const repo = new MemoryRepository();
+    const h = await begin(planFreeSet('words', 5), { repo });
+    h.c.ackInstruction();
+    const [first, second] = (await missAll(h)).view.mistakes;
+    if (first === undefined || second === undefined) throw new Error('two mistakes');
+    await h.c.flagItem(first.flagRef);
+    expect((await repo.getSettings()).flaggedItems).toEqual([{ ...first.flagRef, at: h.clock.now().toISOString(), appVersion: '0.1.0-test' }]);
+    h.clock.advance(MIN);
+    await h.c.flagItem({ ...first.flagRef, given: null });
+    await h.c.flagItem(second.flagRef);
+    expect((await repo.getSettings()).flaggedItems.map(flagKey)).toEqual([flagKey(first.flagRef), flagKey(second.flagRef)]);
+    expect(label(h.c.step)).toBe('result:words');
+  });
+
+  it('keeps the flags stored before and two flags sent at once', async () => {
+    const repo = new MemoryRepository();
+    const before: FlaggedItem = { pattern: 'v_odd', seed: 7, targetD: 900, given: null, at: T0, appVersion: '0.4.0' };
+    await repo.saveSettings({ flaggedItems: [before] });
+    const h = await begin(planFreeSet('words', 5), { repo, flaggedItems: [before] });
+    h.c.ackInstruction();
+    const [a, b] = (await missAll(h)).view.mistakes;
+    if (a === undefined || b === undefined) throw new Error('two mistakes');
+    await Promise.all([h.c.flagItem(a.flagRef), h.c.flagItem(b.flagRef)]);
+    expect((await repo.getSettings()).flaggedItems.map(flagKey)).toEqual([flagKey(before), flagKey(a.flagRef), flagKey(b.flagRef)]);
+  });
+
+  it('rewrites no history and no rating: the stored blocks, tasks and caches stay as they were', async () => {
+    const repo = new MemoryRepository();
+    const h = await begin(logicPlan(['numseries']), { repo });
+    h.c.ackInstruction();
+    const { view } = await missAll(h);
+    const snapshot = async (): Promise<unknown> => [await repo.listBlocks(), await repo.listLogicItems(), await repo.getExerciseStates(), await repo.getRatings(), await repo.getModuleStates()];
+    const was = await snapshot();
+    for (const m of view.mistakes) await h.c.flagItem(m.flagRef);
+    expect(await snapshot()).toEqual(was);
+    expect((await repo.getSettings()).flaggedItems).toHaveLength(view.mistakes.length);
+  });
+
+  it('a flagged bank record stays out of the next sets of the session: they are buildSet with the new flags (§3.9)', async () => {
+    const repo = new MemoryRepository();
+    const h = await begin(logicPlan(['words', 'words']), { repo });
+    h.c.ackInstruction();
+    const first = await missAll(h);
+    const banked = first.view.mistakes.filter((m) => definitionOf(m.flagRef.pattern)?.source === 'bank');
+    expect(banked.length).toBeGreaterThan(0);
+    for (const m of banked) await h.c.flagItem(m.flagRef);
+    await h.c.continueAfterResult();
+    h.c.ackInstruction();
+    const second = expectStep(h.c, 'task_set');
+    const keys = new Set(banked.map((m) => flagKey(m.flagRef)));
+    expect(second.items.filter((i) => keys.has(flagKey(i.task)))).toEqual([]);
+    const [stored] = await storedSets(h);
+    if (stored === undefined) throw new Error('the first set is stored');
+    const ctx: SetContext = {
+      exercise: 'words',
+      size: SET_SIZE.words,
+      state: (await repo.getExerciseStates()).words,
+      ratings: new Map(),
+      history: await repo.listLogicItems(),
+      sessionKinds: new Map([[stored.row.id, 'logic']]),
+      lessonsSeen: new Set(),
+      flagged: (await repo.getSettings()).flaggedItems,
+      today: localDayNumber(h.clock.now().toISOString()),
+      blockSeed: setBlockSeed(11, h.c.sessionId, 1, 0, 0),
+      shown: [],
+    };
+    expect(second.items).toEqual(buildSet(ctx).items);
+  });
+
+  it('a write that fails is logged and rejects, so the screen keeps the link; the task stays out of this session; a second try stores it', async () => {
+    const repo = new FlagRepo();
+    const h = await begin(planFreeSet('words', 5), { repo });
+    h.c.ackInstruction();
+    const [m] = (await missAll(h)).view.mistakes;
+    if (m === undefined) throw new Error('a mistake');
+    repo.failSave = 1;
+    await expect(h.c.flagItem(m.flagRef)).rejects.toThrow('disk I/O error');
+    expect((await repo.getSettings()).flaggedItems).toEqual([]);
+    await vi.waitFor(async () => {
+      expect((await repo.listLog(5)).map((l) => l.message)).toContain('session: a flagged task could not be saved');
+    });
+    await h.c.flagItem(m.flagRef);
+    expect((await repo.getSettings()).flaggedItems.map(flagKey)).toEqual([flagKey(m.flagRef)]);
   });
 });

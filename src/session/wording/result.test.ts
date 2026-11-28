@@ -773,10 +773,11 @@ describe('the mistakes of a set (spec §7.3, §8.8)', () => {
     solution: ['Смелый идёт навстречу опасности, трусливый от неё убегает.'],
   };
 
-  it('a MistakeView per mistake in order: the task, the given answer, the right one with its unit, the steps without «Ответ: …»', () => {
-    const card = view(outcome({ exercise: 'problems', identity: 'set', world: 'paper', mistakes: [{ task: unit, given: '800', reason: 'wrong' }, { task: choice, given: '#5', reason: 'wrong' }] }));
+  it('a MistakeView per mistake in order: its number in the set, the task, the given answer, the right one with its unit, the steps without «Ответ: …»', () => {
+    const card = view(outcome({ exercise: 'problems', identity: 'set', world: 'paper', mistakes: [{ number: 4, task: unit, given: '800', reason: 'wrong' }, { number: 9, task: choice, given: '#5', reason: 'wrong' }] }));
     expect(card.mistakes).toEqual([
       {
+        number: 4,
         prompt: unit.prompt,
         given: '800',
         right: nb('768~руб.'),
@@ -785,6 +786,7 @@ describe('the mistakes of a set (spec §7.3, §8.8)', () => {
         flagRef: { pattern: 'm_mul', seed: 5, targetD: 1010, given: '800' },
       },
       {
+        number: 9,
         prompt: choice.prompt,
         given: 'весёлый',
         right: 'трусливый',
@@ -796,13 +798,13 @@ describe('the mistakes of a set (spec §7.3, §8.8)', () => {
   });
 
   it('a typed answer with spaces around it never breaks the card; the flag keeps it as given', () => {
-    const [m] = view(outcome({ identity: 'set', mistakes: [{ task: unit, given: ' 2,5', reason: 'wrong' }] })).mistakes;
+    const [m] = view(outcome({ identity: 'set', mistakes: [{ number: 1, task: unit, given: ' 2,5', reason: 'wrong' }] })).mistakes;
     expect(m?.given).toBe('2,5');
     expect(m?.flagRef.given).toBe(' 2,5');
   });
 
   it('no answer reads «—»; the flag keeps null', () => {
-    const [m] = view(outcome({ identity: 'set', mistakes: [{ task: unit, given: null, reason: 'timeout' }] })).mistakes;
+    const [m] = view(outcome({ identity: 'set', mistakes: [{ number: 1, task: unit, given: null, reason: 'timeout' }] })).mistakes;
     expect(m?.given).toBe('—');
     expect(m?.flagRef.given).toBeNull();
   });

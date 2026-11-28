@@ -180,7 +180,7 @@ export function PauseMenu({ text, restartBlock, onResume, onExit }: PauseMenuPro
     <div className="screen-center" {...dataScreen('pause')}>
       <h2 tabIndex={-1}>Пауза</h2>
       {text !== '' && <p>{noBreakUnits(text)}</p>}
-      <p>Уже сохранённые блоки не пропадут.</p>
+      <p>Сохранённые результаты не пропадут.</p>
       <div className="actions">
         <button type="button" className="primary" {...dataAction('primary')} autoFocus onClick={onResume}>
           {restartBlock ? 'Продолжить блок заново' : 'Продолжить'}

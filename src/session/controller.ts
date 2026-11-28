@@ -97,11 +97,11 @@ import {
   type StepOf,
   type TaskAnswer,
 } from './steps';
-import { buildSet, lastShownOf, repairTaskAnswers, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
+import { buildSet, flagKey, lastShownOf, repairTaskAnswers, scoreSet, setBlockSeed, setDeriveItems, setParams, setRows, setSummary, type SetContext } from './taskSet';
 import { cardDoneView } from './wording/cardDone';
 import { mockResultView } from './wording/mock';
 import { restLine } from './wording/rest';
-import { resultCard } from './wording/result';
+import { resultCard, type MistakeView } from './wording/result';
 
 export interface SessionStartOptions {
   repo: Repository;
@@ -545,7 +545,10 @@ export class SessionController {
   private readonly logicItems: LogicItemRow[];
   private readonly ownBlocks = new Map<string, SessionKind>();
   private readonly lessonsSeen: ReadonlySet<LessonId>;
-  private readonly flagged: readonly FlaggedItem[];
+  /** The flagged tasks: those of the setting at start, then those flagged in this session (flagItem). */
+  private readonly flagged: FlaggedItem[];
+  /** The writes of flagItem, one after another. */
+  private flagWrites: Promise<void> = Promise.resolve();
   /** The part the instruction or the rest on screen comes before, and its rule (partRule). */
   private next: { plan: BlockPlan; rule: PartRule } | null = null;
   /**
@@ -855,6 +858,31 @@ export class SessionController {
     this.take('mock_result');
     const { index } = this.mockRun();
     await this.exclusive(() => this.enterSegment(index + 1));
+  }
+
+  /**
+   * «Задание с ошибкой?» (§3.9, §11.4): the task joins the flagged ones of this session at once (the next sets leave it
+   * out) and is added to the setting flaggedItems with the date and the version of the app. A task flagged already —
+   * by kind and seed (flagKey) — is not added again; flags sent at once are written one after another, over what is
+   * stored. Neither the history nor a rating changes. A write that fails is logged and rejects, so the screen keeps its
+   * link and the learner can try again.
+   */
+  async flagItem(ref: MistakeView['flagRef']): Promise<void> {
+    const item: FlaggedItem = { ...ref, at: this.now().toISOString(), appVersion: this.appVersion };
+    const key = flagKey(ref);
+    if (!this.flagged.some((f) => flagKey(f) === key)) this.flagged.push(item);
+    const write = this.flagWrites.then(async () => {
+      const { flaggedItems } = await this.repo.getSettings();
+      if (flaggedItems.some((f) => flagKey(f) === key)) return;
+      await this.repo.saveSettings({ flaggedItems: [...flaggedItems, item] });
+    });
+    this.flagWrites = write.catch(() => undefined);
+    try {
+      await write;
+    } catch (e) {
+      this.logLater('session: a flagged task could not be saved', { pattern: ref.pattern, seed: ref.seed, error: errorText(e) });
+      throw e;
+    }
   }
 
   /** Leaves the rest between two parts (§7.8) for the next part. */
@@ -1504,7 +1532,7 @@ export class SessionController {
       history: [...this.logicItems],
       sessionKinds: this.blockKinds(),
       lessonsSeen: this.lessonsSeen,
-      flagged: this.flagged,
+      flagged: [...this.flagged],
       today: localDayNumber(now),
       blockSeed: setBlockSeed(this.plan.seed, this.sessionId, run.index, run.blocksDone, run.attempt),
       shown: [...run.shown],

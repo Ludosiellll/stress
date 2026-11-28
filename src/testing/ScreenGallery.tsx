@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Segment } from '../engine/planner';
 import type { BlockRow, SessionRow } from '../data/rows';
 import { defaultExerciseState, type ExerciseState } from '../engine/deriveLogic';
@@ -6,7 +6,7 @@ import { SET_SIZE, type BlockFlag, type LayoutId, type LogicExerciseId, type Mod
 import { TRAINING_FAMILIES } from '../modules/numseries/families';
 import { generateItem } from '../modules/numseries/generate';
 import { seriesTask } from '../modules/numseries/tasks';
-import { reactionModules } from '../modules/registry';
+import { EXERCISES, reactionModules } from '../modules/registry';
 import { encodeAnswer } from '../modules/tasks/answer';
 import { definitionOf } from '../modules/tasks/registry';
 import { generateTask } from '../modules/tasks/select';
@@ -19,10 +19,11 @@ import { instructionView, type InstructionOptions } from '../session/instruction
 import { buildResultHistory, exerciseOutcome, type ExerciseOutcome, type WarmupToday } from '../session/resultModel';
 import { cardDoneView } from '../session/wording/cardDone';
 import type { SetItem, SetItemResult, StepOf, TaskAnswer } from '../session/steps';
-import { scoreSet, setSummary } from '../session/taskSet';
-import { resultCard } from '../session/wording/result';
+import { flagKey, scoreSet, setSummary } from '../session/taskSet';
+import { MISTAKES_BACK, mistakeView, resultCard, type MistakeView } from '../session/wording/result';
 import CardDone from '../ui/views/CardDone';
 import Instruction from '../ui/views/Instruction';
+import Mistakes from '../ui/views/Mistakes';
 import ResultCard from '../ui/views/ResultCard';
 import TaskSetView from '../ui/views/TaskSetView';
 import type { TaskProbeId } from './e2eHooks';
@@ -38,6 +39,8 @@ import { wrongGiven } from './sessionPlayers';
 
 export interface GalleryEntry {
   world: 'paper' | 'device';
+  /** The theme of the paper world (§9.2); light when not given. */
+  theme?: 'light' | 'dark';
   render: () => ReactNode;
 }
 
@@ -394,6 +397,48 @@ function taskSet(step: StepOf<'task_set'> | null): ReactNode {
 const LONGEST_SYLLOGISM: TaskProbeId = { pattern: 'l_cat', seed: 485, targetD: 1050 };
 const LONGEST_PAIRS: TaskProbeId = { pattern: 'd_names', seed: 1, targetD: 1300 };
 
+// ---------- the mistakes (task I4a): wrong tasks of a set through the real mistakeView ----------
+
+/** A wrong typed answer of a generated task: the right number with 1 added, or «1» for an answer that is no number. */
+const wrongNumber = (task: TaskItem): string => (task.answer.kind === 'number' ? String(task.answer.value.n / task.answer.value.d + 1) : '1');
+/** A wrong option of a task with options: the first option of the record that is not the right one («#k», from 1). */
+const wrongOption = (task: TaskItem): string => (task.answer.kind === 'choice' && task.answer.key === 0 ? '#2' : '#1');
+
+/** «Проценты и дроби» with two mistakes, as in frame 5б: a mark-up and a price cut twice. */
+const PERCENT_MISTAKES: readonly MistakeView[] = [
+  mistakeView({ number: 4, task: generateTask('p_discount', 3, 1150), given: '1260', reason: 'wrong' }),
+  mistakeView({ number: 9, task: generateTask('p_twice', 3, 1375), given: '135', reason: 'wrong' }),
+];
+
+/** «Слова» with three mistakes of the bank: a wrong option, another one, a task whose time ran out. */
+const WORDS_MISTAKES: readonly MistakeView[] = [
+  mistakeView({ number: 2, task: bankTaskFrom(FULL_BANKS, 'v_odd', 1, 1), given: wrongOption(bankTaskFrom(FULL_BANKS, 'v_odd', 1, 1)), reason: 'wrong' }),
+  mistakeView({ number: 5, task: bankTaskFrom(FULL_BANKS, 'v_antonym', 1, 1), given: wrongOption(bankTaskFrom(FULL_BANKS, 'v_antonym', 1, 1)), reason: 'wrong' }),
+  mistakeView({ number: 11, task: bankTaskFrom(FULL_BANKS, 'v_pair', 1, 1), given: null, reason: 'timeout' }),
+];
+
+/** «Счёт на бумаге» with a long multiplication and a long division: the written work under the steps. */
+const COLUMN_MISTAKES: readonly MistakeView[] = [generateTask('w_mul', 1, 1360), generateTask('w_div', 3, 1170)].map((task, i) =>
+  mistakeView({ number: i * 3 + 2, task, given: wrongNumber(task), reason: 'wrong' }),
+);
+
+/** The mistakes screen with its own flags, so the link works from the keyboard as in a session (the link of task i is pressed in `flagged`). */
+function MistakesDemo({ title, items, flagged = [] }: { title: string; items: readonly MistakeView[]; flagged?: readonly number[] }) {
+  const [keys, setKeys] = useState<ReadonlySet<string>>(() => new Set(flagged.flatMap((i) => (items[i] === undefined ? [] : [flagKey(items[i].flagRef)]))));
+  return (
+    <Mistakes
+      title={title}
+      items={items}
+      flagged={keys}
+      onFlag={(ref) => {
+        setKeys((k) => new Set([...k, flagKey(ref)]));
+      }}
+      backLabel={MISTAKES_BACK}
+      onBack={nothing}
+    />
+  );
+}
+
 export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
   'result-device-better': device(() => result(BETTER)),
   'result-device-worse-flag': device(() => result(WORSE)),
@@ -438,6 +483,11 @@ export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
       onHome={nothing}
     />
   )),
+  // The mistakes of a set (§8.8, frames 5б, 15б): a price task twice; the bank tasks with the first one flagged; the written work.
+  mistakes: paper(() => <MistakesDemo title={EXERCISES.percent.title} items={PERCENT_MISTAKES} />),
+  'mistakes-dark': { world: 'paper', theme: 'dark', render: () => <MistakesDemo title={EXERCISES.percent.title} items={PERCENT_MISTAKES} /> },
+  'mistakes-flagged': paper(() => <MistakesDemo title={EXERCISES.words.title} items={WORDS_MISTAKES} flagged={[0]} />),
+  'mistakes-column': paper(() => <MistakesDemo title={EXERCISES.written.title} items={COLUMN_MISTAKES} />),
   'card-done-device': device(() => (
     <CardDone
       view={cardDoneView(
@@ -480,7 +530,7 @@ export default function ScreenGallery({ name }: { name: string }) {
   const entry = Object.hasOwn(GALLERY, name) ? GALLERY[name] : undefined;
   useLayoutEffect(() => {
     document.documentElement.dataset.world = entry?.world ?? 'paper';
-    document.documentElement.dataset.theme = 'light';
+    document.documentElement.dataset.theme = entry?.theme ?? 'light';
   }, [entry]);
   return (
     <section className="session app-chrome" aria-label="Сессия">

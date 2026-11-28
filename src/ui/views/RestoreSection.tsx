@@ -183,10 +183,13 @@ export default function RestoreSection({ busy, onBusy, lead }: RestoreSectionPro
         disabled={busy}
         onChange={(e) => void readFile(e)}
       />
-      <p className="small">
-        {EXPLANATION}
-        {platform.kind === 'tauri' && BACKUP_NOTE}
-      </p>
+      {/* Only while a file can be chosen: beside the preview or the writing it would read as one of «Сохранить копию данных» (U-R46). */}
+      {choosing && (
+        <p className="small">
+          {EXPLANATION}
+          {platform.kind === 'tauri' && BACKUP_NOTE}
+        </p>
+      )}
       {body}
     </section>
   );
