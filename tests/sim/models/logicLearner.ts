@@ -1,20 +1,24 @@
 /**
- * The learner of the «Счёт и логика» simulations (spec §4.10) and the run that plays him through the app's own rules.
+ * The learner of the «Счёт и логика» simulations (spec §4.10) and the run that plays him through the session layer.
  * Strength θ(n) = 1000 + 500·(1 − e^(−n/400)) at the n-th task; a task is solved with probability expectedScore(θ, D) of
  * its structural D; the solving time is lognormal with median baseLimitMs·(0.30 + 0.35·e^(−n/300)) and σ = 0.35; a
  * success is a solved task within its limit. Parameters are those of the spec, expert judgement.
  */
-import { deriveExerciseStates, patternStats, type ExerciseState, type LogicDeriveItem, type SetBoundary } from '../../../src/engine/deriveLogic';
+import type { LogicItemRow } from '../../../src/data/rows';
+import { localDayNumber } from '../../../src/engine/dates';
+import { applySet, defaultExerciseState, type ExerciseState, type LogicDeriveItem, type SetBoundary } from '../../../src/engine/deriveLogic';
 import { expectedScore } from '../../../src/engine/elo';
-import { EXERCISE_D_RANGE, structTargetFor, taskEffectiveDifficulty, taskLimitMs } from '../../../src/engine/logicPace';
-import { composeSet, type PatternMeta, type SetSlot } from '../../../src/engine/logicSet';
-import { dueReviews, reviewChains, type ReviewInput } from '../../../src/engine/review';
-import { createRng, deriveSeed } from '../../../src/engine/rng';
-import { SET_SIZE, type LessonId, type LogicExerciseId, type PatternId } from '../../../src/engine/types';
-import { assembleSet } from '../../../src/modules/tasks/assemble';
-import { definitionOf, patternsOf } from '../../../src/modules/tasks/registry';
-import type { TaskItem } from '../../../src/modules/tasks/types';
+import { deriveSeed } from '../../../src/engine/rng';
+import { SET_SIZE, type LessonId, type LogicExerciseId, type PatternId, type SessionKind } from '../../../src/engine/types';
+import { encodeAnswer, encodeChoice } from '../../../src/modules/tasks/answer';
+import { rat, ratAdd } from '../../../src/modules/tasks/rational';
+import type { AnswerSpec } from '../../../src/modules/tasks/types';
+import type { TaskAnswer } from '../../../src/session/steps';
+import { buildSet, scoreSet, setDeriveItems, setRows } from '../../../src/session/taskSet';
 import { Rand } from './learner';
+
+/** The seeds of every logic simulation (§4.10). */
+export const SEEDS: readonly number[] = Array.from({ length: 10 }, (_, i) => i + 1);
 
 /** The exercises whose sets are composeSet and assembleSet (number series have composeSeriesSet). */
 export type TaskExercise = Exclude<LogicExerciseId, 'numseries'>;
@@ -28,14 +32,9 @@ const SOLVE_FLOOR = 0.3;
 const SOLVE_GAIN = 0.35;
 const SOLVE_ITEMS = 300;
 const SOLVE_SIGMA = 0.35;
-/** At most two lessons before a set (§4.8), as buildSet (src/session/taskSet.ts) shows them. */
-const MAX_LESSONS = 2;
 
-/** The simulated calendar: set k is played on day k + 1, its tasks one minute apart. */
-const START_MS = Date.UTC(2026, 0, 5, 9);
-const DAY_MS = 86_400_000;
-const MINUTE_MS = 60_000;
-const at = (day: number, minute: number): string => new Date(START_MS + day * DAY_MS + minute * MINUTE_MS).toISOString();
+/** Set k is played at local noon of the (k + 1)-th day, so its day number is the same on any time zone. */
+const setAt = (k: number): string => new Date(2026, 0, 5 + k, 12).toISOString();
 
 /** The strength of the learner at his n-th task. */
 export function learnerTheta(n: number): number {
@@ -60,125 +59,140 @@ export interface PlayedTask {
   targetD: number;
   difficulty: number;
   baseLimitMs: number;
+  /** The limit, D_eff and review number the session layer gave the task (buildSet, scoreSet). */
   limitMs: number;
   dEff: number;
   review: 1 | 2 | 3 | null;
-  /** The state the set was built from (deriveExerciseStates): rating, pace and window of accuracy. */
+  /** The state the set was built from: rating, pace and window of accuracy. */
   ratingBefore: number;
   pace: number;
   paceWindow: readonly boolean[];
-  /** The rating and the pace after the set. */
+  /** The rating and the pace after the set (applySet). */
   rating: number;
   paceAfter: number;
   solved: boolean;
   /** The time of the answer: the solving time, or the limit when the time ran out. */
   timeMs: number;
-  /** Solved within the limit — a success; out of time the task is wrong. */
+  /** scoreSet: correct (solved within the limit; out of time the task is wrong) and success. */
   correct: boolean;
+  success: boolean;
 }
 
 export interface Run {
   tasks: PlayedTask[];
-  /** The history as the app stores it for the state (counted sessions) and for the reviews. */
+  /** The rows setRows wrote, one per task in the order of `tasks`. */
+  history: LogicItemRow[];
+  /** The rows as applySet read them (setDeriveItems) and the set blocks. */
   items: LogicDeriveItem[];
   sets: SetBoundary[];
-  reviews: ReviewInput[];
   /** The state after the last set. */
   state: ExerciseState;
 }
 
-/** The review number of a place for the task that filled it: only a task of the place's kind (and record) carries it. */
-function reviewOf(slot: SetSlot | undefined, task: TaskItem): 1 | 2 | 3 | null {
-  if (slot?.review == null || task.pattern !== slot.pattern) return null;
-  return slot.bankSeed === null || task.seed === slot.bankSeed ? slot.review : null;
+/** The tasks of a run grouped by set, in order. */
+export function setsOf(run: Run): PlayedTask[][] {
+  const sets: PlayedTask[][] = [];
+  for (const t of run.tasks) (sets[t.set] ??= []).push(t);
+  return sets;
+}
+
+/** A wrong answer as the learner types it: the value plus one, or the next option. */
+function wrongAnswer(spec: AnswerSpec): string {
+  switch (spec.kind) {
+    case 'number':
+      return encodeAnswer({ ...spec, value: ratAdd(spec.value, rat(1)) });
+    case 'choice':
+      return encodeChoice([(spec.key + 1) % spec.options]);
+    case 'pick2':
+      return encodeChoice(spec.key[0] === 0 && spec.key[1] === 1 ? [0, 2] : [0, 1]);
+    case 'letter':
+      throw new RangeError('wrongAnswer: a letter answer belongs to a number series, not to a set of composeSet');
+  }
 }
 
 /**
- * `items` tasks of an exercise, one set a day, the sets strung as buildSet strings them (src/session/taskSet.ts): the
- * state is deriveExerciseStates of the history so far; the places are composeSet with SET_SIZE, structTargetFor within
- * EXERCISE_D_RANGE, the kinds of patternsOf, patternStats of the history, dueReviews of reviewChains on the day, the
- * lessons seen and rng = createRng(deriveSeed(blockSeed, 'set')); the tasks are assembleSet (no flagged tasks); each
- * task's limit is taskLimitMs at the pace of the state and its D_eff taskEffectiveDifficulty at that limit. The learner
- * answers (`solve` gives the probability to solve, by default expectedScore(θ, D)); a time over the limit is a timeout.
- * The rows are a logic session's: modern, unflagged, answered unless the time ran out.
+ * `items` tasks of an exercise, one set a day, played through the session chain of src/session/taskSet.ts: buildSet
+ * over the stored rows (sessions of kind 'logic', no flagged tasks) → the learner's answers → scoreSet → setRows (one
+ * timestamp a set) → setDeriveItems → applySet. The learner answers (`solve` gives the probability to solve, by default
+ * expectedScore(θ, D)): a solved task within its limit gets encodeAnswer of the key, an unsolved one the value plus one,
+ * a time over the limit is a timeout. The lessons buildSet shows are marked seen («Понятно»).
  */
 export function playExercise(exercise: TaskExercise, seed: number, o: { items: number; solve?: (theta: number, d: number) => number }): Run {
   const size = SET_SIZE[exercise];
   if (!Number.isInteger(o.items / size) || o.items <= 0) throw new RangeError(`playExercise: ${String(o.items)} tasks are not whole sets of ${String(size)}`);
   const solve = o.solve ?? expectedScore;
-  const defs = patternsOf(exercise);
-  const patterns: PatternMeta[] = defs.map((d) => ({ id: d.id, dMin: d.dMin, dMax: d.dMax, lesson: d.lesson }));
-  const ids = defs.map((d) => d.id);
   const rand = new Rand(deriveSeed(seed, 'learner'));
   const lessonsSeen = new Set<LessonId>();
-  const run: Run = { tasks: [], items: [], sets: [], reviews: [], state: deriveExerciseStates([], [])[exercise] };
+  const sessionKinds = new Map<string, SessionKind>();
+  const run: Run = { tasks: [], history: [], items: [], sets: [], state: defaultExerciseState(exercise) };
 
   for (let k = 0; k < o.items / size; k++) {
-    const day = k + 1;
+    const at = setAt(k);
     const before = run.state;
-    const blockSeed = deriveSeed(seed, 'block:' + String(k));
     const blockId = `set-${String(k)}`;
-    const structTarget = structTargetFor(before.rating, before.pace, EXERCISE_D_RANGE[exercise]);
-    const due = dueReviews(reviewChains(run.reviews), ids, day);
-    const rng = createRng(deriveSeed(blockSeed, 'set'));
-    const slots = composeSet({ size, structTarget, rng, patterns, stats: patternStats(run.items), due, lessonsSeen });
-    const tasks = assembleSet(slots, { blockSeed, lastShown: () => new Map(), flagged: [] });
+    const built = buildSet({
+      exercise,
+      size,
+      state: before,
+      ratings: new Map(),
+      history: run.history,
+      sessionKinds,
+      lessonsSeen,
+      flagged: [],
+      today: localDayNumber(at),
+      blockSeed: deriveSeed(seed, 'block:' + String(k)),
+    });
+    for (const lesson of built.lessons) lessonsSeen.add(lesson);
 
-    const played = tasks.map((task, i) => {
+    const learner = built.items.map(({ task, timeLimitMs }, i) => {
       const n = k * size + i + 1;
-      const limitMs = taskLimitMs(task.baseLimitMs, before.pace);
       const solved = rand.next() < solve(learnerTheta(n), task.difficulty);
-      const time = solveTimeMs(task.baseLimitMs, n, rand);
-      const correct = solved && time <= limitMs;
-      const timeMs = Math.min(time, limitMs);
-      const dEff = taskEffectiveDifficulty(task.difficulty, task.baseLimitMs, limitMs);
-      const review = reviewOf(slots[i], task);
-      const answeredAt = at(day, i + 1);
-      run.items.push({ blockId, exercise, family: task.pattern, difficulty: task.difficulty, dEff, correct, timeMs, timeLimitMs: limitMs, at: answeredAt });
-      run.reviews.push({
+      const time = Math.round(solveTimeMs(task.baseLimitMs, n, rand));
+      const answer: TaskAnswer =
+        time > timeLimitMs
+          ? { itemId: task.id, given: null, timeMs: timeLimitMs, reason: 'timeout' }
+          : { itemId: task.id, given: solved ? encodeAnswer(task.answer) : wrongAnswer(task.answer), timeMs: time };
+      return { n, solved, answer };
+    });
+    const results = scoreSet(built.items, learner.map((l) => l.answer));
+    const rows = setRows(blockId, results, at);
+    const set: SetBoundary = { blockId, exercise, startedAt: at };
+    const items = setDeriveItems(blockId, exercise, rows);
+    sessionKinds.set(blockId, 'logic');
+    run.history.push(...rows);
+    run.items.push(...items);
+    run.sets.push(set);
+    run.state = applySet(before, new Map(), set, items).state;
+
+    for (const [i, r] of results.entries()) {
+      const l = learner[i];
+      if (l === undefined) throw new RangeError(`playExercise: no answer for task ${String(i)}`);
+      // The session must read each answer as the learner meant it.
+      if (r.correct !== (l.solved && r.answer.reason === undefined)) throw new Error(`playExercise: ${r.item.task.id} read as ${String(r.correct)}`);
+      const { task } = r.item;
+      run.tasks.push({
+        n: l.n,
+        set: k,
+        day: k + 1,
         pattern: task.pattern,
         seed: task.seed,
+        targetD: task.targetD,
         difficulty: task.difficulty,
-        correct,
-        answered: time <= limitMs,
-        day,
-        kind: 'logic',
-        reviewStage: review,
-        modern: true,
-        flagged: false,
-        bank: definitionOf(task.pattern)?.source === 'bank',
-      });
-      return { n, day, task, limitMs, dEff, review, solved, timeMs, correct };
-    });
-    run.sets.push({ blockId, exercise, startedAt: at(day, 0) });
-    run.state = deriveExerciseStates(run.items, run.sets)[exercise];
-
-    for (const p of played) {
-      run.tasks.push({
-        n: p.n,
-        set: k,
-        day: p.day,
-        pattern: p.task.pattern,
-        seed: p.task.seed,
-        targetD: p.task.targetD,
-        difficulty: p.task.difficulty,
-        baseLimitMs: p.task.baseLimitMs,
-        limitMs: p.limitMs,
-        dEff: p.dEff,
-        review: p.review,
+        baseLimitMs: task.baseLimitMs,
+        limitMs: r.item.timeLimitMs,
+        dEff: r.dEff,
+        review: r.item.review,
         ratingBefore: before.rating,
         pace: before.pace,
         paceWindow: before.paceWindow,
         rating: run.state.rating,
         paceAfter: run.state.pace,
-        solved: p.solved,
-        timeMs: p.timeMs,
-        correct: p.correct,
+        solved: l.solved,
+        timeMs: r.answer.timeMs,
+        correct: r.correct,
+        success: r.success,
       });
     }
-    // The lessons shown before the set are marked seen («Понятно»): those of its kinds not seen yet, at most two.
-    const fresh = [...new Set(tasks.map((t) => definitionOf(t.pattern)?.lesson ?? null))].filter((l): l is LessonId => l !== null && !lessonsSeen.has(l));
-    for (const lesson of fresh.slice(0, MAX_LESSONS)) lessonsSeen.add(lesson);
   }
   return run;
 }

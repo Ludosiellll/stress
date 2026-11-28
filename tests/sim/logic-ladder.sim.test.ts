@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mean } from '../../src/engine/stats';
-import { playExercise, type PlayedTask, type Run } from './models/logicLearner';
+import { SEEDS, learnerTheta, playExercise, type PlayedTask, type Run } from './models/logicLearner';
 
-const SEEDS = Array.from({ length: 10 }, (_, i) => i + 1);
 /** 40 sets of 20 tasks of «Устный счёт», one a day. */
 const ITEMS = 800;
 
@@ -12,13 +11,13 @@ const allRuns = (): Run[] => (cached ??= SEEDS.map((seed) => playExercise('menta
 
 /** Tasks from..to of a run, numbered from 1. */
 const tasksOf = (run: Run, from: number, to: number): PlayedTask[] => run.tasks.filter((t) => t.n >= from && t.n <= to);
-const successShare = (tasks: readonly PlayedTask[]): number => mean(tasks.map((t) => (t.correct ? 1 : 0)));
+const successShare = (tasks: readonly PlayedTask[]): number => mean(tasks.map((t) => (t.success ? 1 : 0)));
 /** The rating of a task: the rating of its exercise once the task's set is counted. */
 const meanRating = (tasks: readonly PlayedTask[]): number => mean(tasks.map((t) => t.rating));
 
 describe('logic ladder on mental arithmetic (logic-ladder, §4.10)', () => {
   // Seeds 1–10: success over tasks 201–800 0.778–0.807 (mean 0.789); mean rating of tasks 201–400 1198–1303, of tasks
-  // 601–800 1449–1539; the pace first rises after task 180–280 and reaches 4–5.
+  // 601–800 1449–1539, against the learner's mean θ of 1412 there; the pace first rises after task 180–280 and reaches 4–5.
   it('success over tasks 201–800 averages 0.70–0.85 over seeds 1–10 and stays within 0.66–0.88 for each seed', () => {
     const shares = allRuns().map((run) => successShare(tasksOf(run, 201, 800)));
     shares.forEach((share, i) => {
@@ -36,6 +35,15 @@ describe('logic ladder on mental arithmetic (logic-ladder, §4.10)', () => {
       const late = meanRating(tasksOf(run, 601, 800));
       expect(late, label).toBeGreaterThan(meanRating(tasksOf(run, 201, 400)));
       expect(late, label).toBeGreaterThanOrEqual(1300);
+    }
+  });
+
+  it("the rating is in units of D_eff: over tasks 601–800 it is above the learner's strength θ", () => {
+    // The rating moves by D_eff, which counts the shortened limit (L-R51), and this learner becomes fast. A rating moved
+    // by the structural D could not pass θ: at the structural D the time limit can only lower his success.
+    for (const [i, run] of allRuns().entries()) {
+      const late = tasksOf(run, 601, 800);
+      expect(meanRating(late), `seed ${String(SEEDS[i])}`).toBeGreaterThan(mean(late.map((t) => learnerTheta(t.n))));
     }
   });
 });
