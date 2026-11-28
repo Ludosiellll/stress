@@ -12,6 +12,7 @@ import { useApp } from '../AppContext';
 import { buildReport, logEvent, safeAppVersion } from '../errorLog';
 import { localDate, localStamp } from '../format';
 import { collectFrameTimestamps } from '../frameSampler';
+import { revealAboveTabs } from '../phone/reveal';
 import { useProfile } from '../profile';
 import { dataScreen } from '../screenIds';
 import RestoreSection from '../views/RestoreSection';
@@ -170,6 +171,9 @@ export default function Settings({
   const [exportMessage, setExportMessage] = useState<{ ok: boolean; text: string; paths: string[] } | null>(null);
   const [reportMessage, setReportMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [licences, setLicences] = useState<Licences>({ kind: 'closed' });
+  // The lines a save leaves: on the phone each is scrolled above the tab bar as it appears (review A5, Minor 1).
+  const exportLine = useRef<HTMLDivElement>(null);
+  const reportLine = useRef<HTMLParagraphElement>(null);
   // Aborted when the screen closes, so a running measurement stops and saves nothing.
   const lifetime = useRef<AbortController | null>(null);
   // A restore writes history: nothing else on the screen may run or change, and the screen stays open.
@@ -222,6 +226,14 @@ export default function Settings({
       onNavLock?.(false);
     };
   }, [restoring, onNavLock]);
+
+  useEffect(() => {
+    if (phone && exportMessage !== null) revealAboveTabs(exportLine.current);
+  }, [phone, exportMessage]);
+
+  useEffect(() => {
+    if (phone && reportMessage !== null) revealAboveTabs(reportLine.current);
+  }, [phone, reportMessage]);
 
   /** Saves one setting; on failure puts the previous value back, shows the failure and logs it. */
   const save = async (what: string, patch: Partial<SettingsRow>, rollback: () => void): Promise<void> => {
@@ -484,7 +496,7 @@ export default function Settings({
     </button>
   );
   const exportResult = exportMessage !== null && (
-    <div role={exportMessage.ok ? 'status' : 'alert'} className="more-message">
+    <div ref={exportLine} role={exportMessage.ok ? 'status' : 'alert'} className="more-message">
       <p>{exportMessage.text}</p>
       {exportMessage.paths.length > 0 && (
         <ul>
@@ -510,7 +522,11 @@ export default function Settings({
           Сохранить отчёт об ошибке
         </button>
       </div>
-      {reportMessage !== null && <p role={reportMessage.ok ? 'status' : 'alert'}>{reportMessage.text}</p>}
+      {reportMessage !== null && (
+        <p ref={reportLine} role={reportMessage.ok ? 'status' : 'alert'}>
+          {reportMessage.text}
+        </p>
+      )}
     </>
   );
   const versionBlock = (

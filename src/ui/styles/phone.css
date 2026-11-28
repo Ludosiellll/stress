@@ -1997,3 +1997,12 @@
     padding-bottom: 4px;
   }
 }
+
+/* ---------- «Настройки»: the line a save or a restore leaves stands above the tabs (review A5, Minor 1) ---------- */
+
+/* revealAboveTabs (src/ui/phone/reveal.ts) scrolls such a line into the window; this margin keeps the fixed tab bar off it. */
+:root[data-profile="mobile"] .settings.is-phone [role="status"],
+:root[data-profile="mobile"] .settings.is-phone [role="alert"],
+:root[data-profile="mobile"] .settings.is-phone .restore > * {
+  scroll-margin-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+}

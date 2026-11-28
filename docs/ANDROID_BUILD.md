@@ -9,6 +9,13 @@ dialog and a copy is opened through the system file picker (the official `dialog
 registered for Android only; the files are content URIs the system hands over, so no storage permission
 is needed).
 
+The two text-file permissions of the `fs` plugin (`fs:allow-read-text-file`, `fs:allow-write-text-file` in
+`capabilities/mobile.json`) are not narrowed by a scope on Android: the plugin opens every URL path,
+`content://` and `file://` alike, without looking at a scope. So the app's own page code can read and write
+any file the app itself can open, its database included. This is accepted because the page is bundled with
+the app and shows no remote content; the rule that follows from it: never load remote content into the
+app's web view while these permissions stand.
+
 ## Toolchain
 
 You need a JDK 17 or newer, Node.js with `npm ci` done, and Rust installed with `rustup`. Then:
@@ -104,14 +111,27 @@ cp "$APK" "StressTrainer-$V.apk" && sha256sum "StressTrainer-$V.apk" > "StressTr
 
 The file goes to the phone first as a chat attachment. For a download link that needs no sign-in,
 `.github/workflows/release-android.yml` builds, signs, checks and attaches both files to a GitHub release.
-It runs only for a tag `v*` (the tag must name the version of `package.json`) or when started by hand
-from the Actions tab, never on an ordinary push. It stays dormant until the owner adds three repository
-secrets (Settings → Secrets and variables → Actions): `ANDROID_KEYSTORE_BASE64` (the keystore file in
-base64, `base64 -w0 <keystore>`), `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them a run
-prints «Подпись не настроена: выпуск не публикуется.» and ends green, having built nothing. The key
-itself stays outside this repository; the workflow writes it to the runner's temporary folder for the
-build only and removes it afterwards, and it refuses to publish an APK whose certificate is not the
-project's.
+It runs only for a tag `v*` or when started by hand from the Actions tab, never on an ordinary push, and
+it has two jobs:
+
+- `build` reads the repository only (`contents: read`, checkout without a kept token). It builds and
+  signs the APK and checks it as above: v2 and v3 with the project certificate and no other signer,
+  `versionName` equal to `version` of `package.json` and `versionCode` equal to
+  `major * 1000000 + minor * 1000 + patch` of it, both ARM kinds, no debug or test-only build, aligned
+  and complete. It keeps the APK and its `.sha256` as a workflow artifact.
+- `publish` (`contents: write`) only downloads that artifact and creates the release `v<version>`. It
+  never sees the key and runs no build code. It runs only when the run was started from the tag
+  `v<version>` that matches `package.json`: a tag that does not match fails the run, and a run started
+  by hand from a branch builds and checks but publishes nothing (its log says so).
+
+The workflow stays dormant until the owner adds three repository secrets (Settings → Secrets and
+variables → Actions): `ANDROID_KEYSTORE_BASE64` (the keystore file in base64, `base64 -w0 <keystore>`),
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them a run prints «Подпись не настроена:
+выпуск не публикуется.» and ends green, having built and published nothing. The key itself stays outside
+this repository: `build` writes it to the runner's temporary folder for the build only, with the alias
+and the password escaped for the Java properties format that Gradle reads (any character survives), and
+removes it afterwards; no step prints a secret. Third-party actions are pinned by commit, with their tag
+in a comment.
 
 ## Before and after an update
 

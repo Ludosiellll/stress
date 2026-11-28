@@ -76,11 +76,10 @@ pub fn backup_status(status: State<'_, BackupStatus>) -> BackupStatus {
 /// Writes an export file into the user's Downloads folder and returns its full path.
 /// `name` must be a plain file name (no separators, drive colon or "..").
 ///
-/// On Android `download_dir()` is the app's own folder on the shared storage
-/// (tauri 2.12 PathPlugin.kt `getDownloadDir`: `getExternalFilesDir(DIRECTORY_DOWNLOADS)`, i.e.
-/// `Android/data/<id>/files/Download`), which the app writes without any permission and Android
-/// creates on demand; when no shared storage is mounted the call fails with an error, not a crash.
-/// A save dialog replaces this on the phone later.
+/// The laptop's command: Android does not call it. The phone saves its files through the system
+/// «Сохранить» dialog (the `dialog` and `fs` plugins, `src/platform/androidFiles.ts`), because
+/// `download_dir()` there is the app's own folder on the shared storage
+/// (`Android/data/<id>/files/Download`), which file managers hide.
 #[tauri::command]
 pub async fn export_file<R: Runtime>(
     app: AppHandle<R>,

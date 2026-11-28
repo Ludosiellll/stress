@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exportBundle } from '../../data/export';
 import { MemoryRepository } from '../../data/memoryRepository';
 import type { Repository } from '../../data/repository';
@@ -136,5 +136,51 @@ describe('RestoreSection without a picker of the platform: the field, as before'
     fireEvent.click(button(CHOOSE));
     expect(clicked).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/Записи на этом телефоне/)).toBeTruthy();
+  });
+});
+
+describe('the preview, a refusal and the result stand above the tabs on the phone (review A5, Minor 1)', () => {
+  // jsdom has no scrollIntoView: the tests put a recorder in its place and take it away again.
+  const had = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+  afterEach(() => {
+    if (had === undefined) Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    else Object.defineProperty(Element.prototype, 'scrollIntoView', had);
+  });
+
+  it('each is scrolled into the window by its last line; the laptop scrolls nothing', async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(this);
+    });
+    const text = await copyText();
+    const { repo, platform } = phone(() => Promise.resolve(text));
+    renderSection({ platform, repo });
+    fireEvent.click(button(CHOOSE));
+    const restoreButton = await screen.findByRole('button', { name: 'Восстановить' });
+    expect(scrolled.some((el) => el.contains(restoreButton))).toBe(true);
+    fireEvent.click(restoreButton);
+    const done = await screen.findByText(/^Готово\./);
+    await settleUntil(() => scrolled.some((el) => el.contains(done)), 'the result scrolled');
+    cleanup();
+    scrolled.length = 0;
+    const laptopRepo = new MemoryRepository();
+    const laptop = createFakePlatform({ repo: laptopRepo, kind: 'tauri' });
+    renderSection({ platform: laptop, repo: laptopRepo, profile: 'desktop' });
+    const input = screen.getByLabelText<HTMLInputElement>('Файл копии');
+    fireEvent.change(input, { target: { files: [new File(['{"not":"a copy"}'], 'x.json', { type: 'application/json' })] } });
+    await screen.findByRole('alert');
+    expect(scrolled).toEqual([]);
+  });
+
+  it('a refusal on the phone is scrolled into the window', async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(this);
+    });
+    const { repo, platform } = phone(() => Promise.resolve('{"not":"a copy"}'));
+    renderSection({ platform, repo });
+    fireEvent.click(button(CHOOSE));
+    const alert = await screen.findByRole('alert');
+    await settleUntil(() => scrolled.includes(alert), 'the refusal scrolled');
   });
 });

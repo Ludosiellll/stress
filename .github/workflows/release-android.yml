@@ -1,8 +1,15 @@
 # The phone app as a public download (docs/ANDROID_BUILD.md, «Release»): a signed APK and its SHA-256 attached to a
 # GitHub release, which anyone can download without signing in. Runs only for a tag `v*` or when started by hand, never
 # on an ordinary push. Dormant until the owner adds the three signing secrets: without them the run says so in one step
-# and ends green, having built and published nothing. The secrets are never printed: they reach the build only as a
-# keystore file and a properties file in the runner's temporary folder, both removed at the end.
+# and ends green, having built and published nothing.
+#
+# Two jobs. `build` reads the repository only: it builds, signs and checks the APK and keeps it as a workflow artifact.
+# The secrets reach it only as a keystore file and a properties file in the runner's temporary folder, removed at the
+# end, and are never printed. `publish` is the only job that may write: it downloads that artifact and creates the
+# release. It never sees the keystore and runs no build code. It runs only when the run was started from the tag
+# `v<version>` of package.json; a run started by hand from a branch builds and checks, and publishes nothing.
+#
+# Third-party actions are pinned by commit (resolved with `git ls-remote` on 2026-11-28); the tag is in the comment.
 name: Release Android
 
 on:
@@ -18,13 +25,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      version: ${{ steps.version.outputs.version }}
     env:
       # The project's certificate (public: every APK carries it). An APK signed with any other key would not install over
-      # the user's app, so the run stops before publishing it.
+      # the user's app, so the run stops before keeping it.
       PROJECT_CERT_SHA256: 6062dc2948873c2fc0ef8450d46b812afa3b2b37877cc0cb8b39f9674cb3b5dd
     steps:
       - name: Are the signing secrets set?
@@ -47,31 +57,39 @@ jobs:
           echo "Подпись не настроена: выпуск не публикуется."
 
       - if: steps.signing.outputs.ready == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - if: steps.signing.outputs.ready == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
       - if: steps.signing.outputs.ready == 'true'
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 21
       - if: steps.signing.outputs.ready == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
-      - name: The version, and the tag that names it
+      - name: The version, and whether this run may publish
         if: steps.signing.outputs.ready == 'true'
         id: version
         shell: bash
         run: |
           version=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "::error::The tag ${GITHUB_REF_NAME} does not name the version ${version} of package.json"
-            exit 1
-          fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+              echo "::error::The tag ${GITHUB_REF_NAME} does not name the version ${version} of package.json"
+              exit 1
+            fi
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Запуск не с тега v${version}: APK собирается и проверяется, выпуск не публикуется."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
 
       # The SDK platform, build-tools, NDK and Rust targets of docs/ANDROID_BUILD.md; exports ANDROID_HOME and NDK_HOME.
       - if: steps.signing.outputs.ready == 'true'
@@ -79,6 +97,8 @@ jobs:
       - if: steps.signing.outputs.ready == 'true'
         run: npm ci
 
+      # The properties file is read by java.util.Properties (ISO-8859-1 with escapes), so every value is escaped for that
+      # format: a password with a backslash, a leading space or any non-ASCII letter reads back as it was written.
       - name: The signing files (temporary)
         if: steps.signing.outputs.ready == 'true'
         env:
@@ -91,11 +111,24 @@ jobs:
           dir="$RUNNER_TEMP/android-signing"
           mkdir -p "$dir"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$dir/release.jks"
-          {
-            printf 'storeFile=%s\n' "$dir/release.jks"
-            printf 'keyAlias=%s\n' "$KEY_ALIAS"
-            printf 'password=%s\n' "$KEY_PASSWORD"
-          } > "$dir/keystore.properties"
+          STORE_FILE="$dir/release.jks" OUT="$dir/keystore.properties" node -e '
+            const esc = (v) => [...v].map((c, i) => {
+              const code = c.charCodeAt(0);
+              if (c === "\\") return "\\\\";
+              if (c === "\n") return "\\n";
+              if (c === "\r") return "\\r";
+              if (c === "\t") return "\\t";
+              if (c === "\f") return "\\f";
+              if (c === " " && i === 0) return "\\ ";
+              if (c.length > 1 || code < 0x20 || code > 0x7e) {
+                return [...Array(c.length).keys()].map((k) => "\\u" + c.charCodeAt(k).toString(16).padStart(4, "0")).join("");
+              }
+              return c;
+            }).join("");
+            const e = process.env;
+            const lines = ["storeFile=" + esc(e.STORE_FILE), "keyAlias=" + esc(e.KEY_ALIAS), "password=" + esc(e.KEY_PASSWORD)];
+            require("fs").writeFileSync(e.OUT, lines.join("\n") + "\n", { mode: 0o600 });
+          '
           echo "ANDROID_KEYSTORE_PROPERTIES=$dir/keystore.properties" >> "$GITHUB_ENV"
 
       # Maven Central answers 429 to busy runners: a failed attempt is retried only on a download error, as in ci.yml.
@@ -123,7 +156,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/android-signing"
 
       # The checks of docs/ANDROID_BUILD.md: the project's certificate with schemes v2 and v3, a release build of this
-      # version for both ARM kinds, aligned and complete.
+      # version and of its version code (major·10⁶ + minor·10³ + patch) for both ARM kinds, aligned and complete.
       - name: Check the APK
         if: steps.signing.outputs.ready == 'true'
         shell: bash
@@ -134,6 +167,8 @@ jobs:
           B="$ANDROID_HOME/build-tools/36.0.0"
           src=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
           apk="StressTrainer-${VERSION}.apk"
+          IFS=. read -r major minor patch <<< "${VERSION%%-*}"
+          code=$(( 10#$major * 1000000 + 10#$minor * 1000 + 10#$patch ))
           cp "$src" "$apk"
           certs=$("$B/apksigner" verify --verbose --print-certs "$apk")
           echo "$certs"
@@ -143,7 +178,7 @@ jobs:
           [ "$(grep -c 'certificate SHA-256 digest' <<< "$certs")" -eq 1 ]
           badging=$("$B/aapt2" dump badging "$apk")
           grep "^package:\|^native-code:\|^application-label:" <<< "$badging"
-          grep -q "^package: name='com.ludosiellll.stresstrainer' .*versionName='${VERSION}'" <<< "$badging"
+          grep -q "^package: name='com.ludosiellll.stresstrainer' versionCode='${code}' versionName='${VERSION}'" <<< "$badging"
           grep -q "^native-code: 'arm64-v8a' 'armeabi-v7a'" <<< "$badging"
           if grep -qE 'application-debuggable|testOnly' <<< "$badging"; then echo "::error::a debug or test-only build"; exit 1; fi
           "$B/aapt2" dump permissions "$apk"
@@ -152,13 +187,31 @@ jobs:
           sha256sum "$apk" > "$apk.sha256"
           cat "$apk.sha256"
 
+      - if: steps.signing.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: StressTrainer-android-release
+          path: |
+            StressTrainer-${{ steps.version.outputs.version }}.apk
+            StressTrainer-${{ steps.version.outputs.version }}.apk.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: StressTrainer-android-release
       - name: Publish the release
-        if: steps.signing.outputs.ready == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           gh release create "v${VERSION}" "StressTrainer-${VERSION}.apk" "StressTrainer-${VERSION}.apk.sha256" \
-            --target "$GITHUB_SHA" --title "Тренажёр отбора ${VERSION}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Тренажёр отбора ${VERSION}" \
             --notes "Приложение для Android ${VERSION}. Установка — раздел «На телефоне» в docs/USER_GUIDE.md. SHA-256 — в файле .sha256."

@@ -1,8 +1,9 @@
-import { useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { parseExportBundle, type ExportBundle } from '../../data/bundleSchema';
 import { previewImport, reasonText, type ImportPreview, type ImportReport } from '../../data/importBundle';
 import { RESTORE_NOTE_PHONE } from '../../session/wording/phone';
 import { useApp } from '../AppContext';
+import { revealAboveTabs } from '../phone/reveal';
 import { useProfile } from '../profile';
 import { previewText, progressText, reportLines, RestoreBackupError, runRestore } from '../restore';
 
@@ -44,6 +45,7 @@ export default function RestoreSection({ busy, onBusy, lead }: RestoreSectionPro
   /** The system picker is open: a second tap opens no second one. */
   const [picking, setPicking] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const section = useRef<HTMLElement>(null);
   /** A restore is writing (set before the re-render that hides «Восстановить»). */
   const running = useRef(false);
 
@@ -129,6 +131,14 @@ export default function RestoreSection({ busy, onBusy, lead }: RestoreSectionPro
     }
   };
 
+  // On the phone the preview with its buttons, a refusal and the result are scrolled above the tab bar as they appear
+  // (review A5, Minor 1): the last line of the section is the one to see.
+  useEffect(() => {
+    if (phone && (state.kind === 'preview' || state.kind === 'invalid' || state.kind === 'failed' || state.kind === 'done')) {
+      revealAboveTabs(section.current?.lastElementChild ?? null);
+    }
+  }, [phone, state.kind]);
+
   // The file is chosen in the idle, reading, failed and done states; the preview and the writing have their own buttons.
   const choosing = state.kind !== 'preview' && state.kind !== 'running';
   const row = (
@@ -205,7 +215,7 @@ export default function RestoreSection({ busy, onBusy, lead }: RestoreSectionPro
   }
 
   return (
-    <section className="more-item restore">
+    <section ref={section} className="more-item restore">
       <h3>Копия данных</h3>
       {row}
       <input

@@ -1,5 +1,5 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRepository } from '../../data/memoryRepository';
 import { ExportCancelled } from '../../platform/errors';
 import { COPY_SAVED } from '../../session/wording/phone';
@@ -114,5 +114,56 @@ describe('the laptop keeps its copy (M-R10)', () => {
     expect(platform.exports.map((e) => e.name.replace(/\d{4}-\d{2}-\d{2}/, 'D'))).toEqual(['trainer-export-D.json', 'blocks-D.csv', 'trials-D.csv']);
     expect(screen.queryByText(COPY_SAVED)).toBeNull();
     expect(screen.getByText(`C:\\Downloads\\${platform.exports[0]?.name ?? ''}`)).toBeTruthy();
+  });
+});
+
+describe('the line of a save stands above the tabs (review A5, Minor 1)', () => {
+  // jsdom has no scrollIntoView: the tests put a recorder in its place and take it away again.
+  const had = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+  afterEach(() => {
+    if (had === undefined) Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    else Object.defineProperty(Element.prototype, 'scrollIntoView', had);
+  });
+
+  /** scrollIntoView recorded with the element it was called on (jsdom has none of its own). */
+  function recordScrolls(): { el: Element; o: unknown }[] {
+    const calls: { el: Element; o: unknown }[] = [];
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element, o?: unknown) {
+      calls.push({ el: this, o });
+    });
+    return calls;
+  }
+
+  it('the phone scrolls the copy line, the report line and an error line into the window, «nearest»', async () => {
+    const calls = recordScrolls();
+    const { platform } = await renderSettings('mobile');
+    fireEvent.click(screen.getByRole('button', { name: EXPORT }));
+    const saved = await screen.findByRole('status');
+    await waitFor(() => { expect(calls.map((c) => c.el)).toContain(saved); });
+    expect(calls.find((c) => c.el === saved)?.o).toEqual({ block: 'nearest' });
+    fireEvent.click(screen.getByRole('button', { name: REPORT }));
+    const report = await screen.findByText(/^Отчёт сохранён: /);
+    await waitFor(() => { expect(calls.map((c) => c.el)).toContain(report); });
+    platform.exportFile = () => Promise.reject(new Error('нет места'));
+    fireEvent.click(screen.getByRole('button', { name: EXPORT }));
+    const failed = await screen.findByRole('alert');
+    await waitFor(() => { expect(calls.map((c) => c.el)).toContain(failed); });
+  });
+
+  it('a closed dialog scrolls nothing; the laptop scrolls nothing either', async () => {
+    const calls = recordScrolls();
+    const { platform } = await renderSettings('mobile');
+    platform.exportFile = () => Promise.reject(new ExportCancelled());
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: EXPORT });
+    fireEvent.click(button);
+    await waitFor(() => { expect(button.disabled).toBe(false); });
+    await settle();
+    expect(calls).toEqual([]);
+    cleanup();
+    await renderSettings('desktop');
+    fireEvent.click(screen.getByRole('button', { name: EXPORT }));
+    await screen.findByText('Сохранено:');
+    await settle();
+    expect(calls).toEqual([]);
   });
 });
