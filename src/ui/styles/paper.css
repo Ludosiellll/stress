@@ -901,3 +901,395 @@
   font: 400 15px/1.5 var(--font-mono);
   white-space: pre-wrap;
 }
+
+/* ---------- a set on the squared sheet (§8.6, §9.4, §9.5; mockup frames 2–4б: .sess, .sheet, .choices, .note) ---------- */
+
+/* The 720 px column of a session in the notebook (30 cells). */
+:where(.app-chrome) .sess {
+  width: 720px;
+  max-width: calc(100% - 32px);
+  margin: 0 auto;
+  padding: 64px 0 24px;
+}
+
+/* The header and the seconds on one line, the time bar under them; the same height on the feedback, without the bar, so the sheet never moves. */
+:where(.app-chrome) .sess-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 24px auto;
+  align-items: baseline;
+  column-gap: 24px;
+  min-height: 42px;
+  margin-bottom: 16px;
+}
+
+:where(.app-chrome) .sess-head h2 {
+  margin: 0;
+  color: var(--text-soft);
+  font: 400 16px/24px var(--font-ui);
+}
+
+:where(.app-chrome) .sess-head h2 b {
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+:where(.app-chrome) .sess-head .time {
+  display: contents;
+}
+
+:where(.app-chrome) .time-left {
+  grid-row: 1;
+  grid-column: 2;
+  margin: 0;
+  color: var(--text-soft);
+  font: 500 16px/24px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  word-spacing: -0.18em;
+}
+
+/* Calm on purpose: the soft text colour on the grid colour, no transition, no colour change near the end. */
+:where(.app-chrome) .time-bar {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  height: 6px;
+  margin-top: 12px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--grid);
+}
+
+:where(.app-chrome) .time-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--text-soft);
+}
+
+/* The sheet: 1 px border + 23 / 47 px paddings make one and two cells; the lines of the cells meet the border. */
+:where(.app-chrome) .sheet {
+  padding: 23px 47px 47px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--surface);
+  background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px), linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: var(--grid-cell) var(--grid-cell);
+  background-position: -1px -1px;
+}
+
+/* A task closes with the row of the hint: it is the first of the two bottom cells. */
+:where(.app-chrome) .sheet.is-task {
+  padding-bottom: 23px;
+}
+
+:where(.app-chrome) .sheet.has-note {
+  padding-bottom: 23px;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+/* «Счёт на бумаге» after a mistake: the task and the answers on the left, the written work on the right (mockup 3б). */
+:where(.app-chrome) .sheet.has-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--grid-cell);
+}
+
+/* No margins of their own (the gaps below are the sheet's); zero specificity, so the gaps win. */
+:where(.app-chrome) :where(.sheet p) {
+  margin: 0;
+}
+
+/* One empty cell between the blocks of the sheet. */
+:where(.app-chrome) .sheet-main > * + *,
+:where(.app-chrome) .prompt > * + * {
+  margin-top: 24px;
+}
+
+/* A caption sits right over its expression; the title of the feedback, the answers and the hint keep their own empty cell inside. */
+:where(.app-chrome) .prompt > .ask + .expr,
+:where(.app-chrome) .sheet-main > .choices,
+:where(.app-chrome) .sheet-main > .fb-live,
+:where(.app-chrome) .sheet-main > .ans-pair,
+:where(.app-chrome) .sheet-main > .sheet-hint {
+  margin-top: 0;
+}
+
+:where(.app-chrome) .sheet .ask {
+  color: var(--text-soft);
+  font: 400 17px/24px var(--font-ui);
+}
+
+:where(.app-chrome) .sheet .task {
+  font: 400 22px/32px var(--font-ui);
+}
+
+/* An expression in a row of two cells, its figures standing in the lower one. */
+:where(.app-chrome) .sheet .expr {
+  position: relative;
+  top: 12px;
+  margin-bottom: 24px;
+  font: 500 24px/48px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.app-chrome) .answer {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: 48px;
+}
+
+:where(.app-chrome) .answer .ask {
+  flex: none;
+  width: 72px;
+}
+
+:where(.app-chrome) .answer .field {
+  width: 168px;
+  caret-color: var(--pen);
+}
+
+:where(.app-chrome) .answer .unit {
+  font: 500 20px/20px var(--font-mono);
+}
+
+/* The hint about the notation: always one cell high, so the sheet keeps its size; a long hint takes a second row. */
+:where(.app-chrome) .sheet-hint {
+  min-height: 24px;
+  color: var(--text);
+  font: 400 15px/24px var(--font-ui);
+}
+
+/* The numbered options: two cells a row, the text and its key in the lower one. */
+:where(.app-chrome) .choices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each option starts with an empty cell, so a two-line option never touches its neighbour; its key stands on its first line. */
+:where(.app-chrome) .choices li {
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+  min-height: 48px;
+  padding-top: 24px;
+  font: 400 22px/24px var(--font-ui);
+  cursor: pointer;
+}
+
+:where(.app-chrome) .choices li[data-mark],
+:where(.app-chrome) .taskset[data-phase='feedback'] .choices li {
+  cursor: default;
+}
+
+:where(.app-chrome) .choices kbd {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--text);
+  font: 500 15px/1 var(--font-mono);
+}
+
+/* The chosen option is ringed in the pen. */
+:where(.app-chrome) .choices li.is-chosen kbd {
+  background: var(--pen);
+  box-shadow: none;
+  color: var(--surface);
+}
+
+:where(.app-chrome) .choices li.is-chosen .opt {
+  color: var(--pen);
+  outline: 2px solid var(--pen);
+  outline-offset: 3px;
+  border-radius: var(--radius-small);
+}
+
+:where(.app-chrome) .choices li[data-mark='no'] .opt {
+  text-decoration: line-through;
+  text-decoration-color: var(--correction);
+  text-decoration-thickness: 2px;
+}
+
+:where(.app-chrome) .choices .opt-mark {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 8px;
+  color: var(--text-soft);
+  font: 400 15px/24px var(--font-ui);
+}
+
+/* Pairs: a row of one cell each, the number of the pair and the two columns (§2.12). */
+:where(.app-chrome) .pairs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: pair;
+  font: 500 20px/24px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.app-chrome) .pairs li {
+  display: grid;
+  grid-template-columns: 48px repeat(2, minmax(0, 288px));
+  counter-increment: pair;
+  white-space: nowrap;
+}
+
+:where(.app-chrome) .pairs li::before {
+  content: counter(pair) '.';
+  color: var(--text-soft);
+  font: 400 15px/24px var(--font-ui);
+}
+
+/* The feedback: the mark and the word in the lower cell of two, then the answers. */
+:where(.app-chrome) .fb-title {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  height: 48px;
+  font: 600 20px/24px var(--font-ui);
+}
+
+:where(.app-chrome) .ans-pair {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 48px;
+}
+
+:where(.app-chrome) .has-side .ans-pair {
+  flex-direction: column;
+}
+
+:where(.app-chrome) .ans {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  height: 48px;
+}
+
+:where(.app-chrome) .ans .ask {
+  flex: none;
+  width: 120px;
+}
+
+:where(.app-chrome) .ans .given,
+:where(.app-chrome) .ans .fix {
+  font: 500 24px/24px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  word-spacing: -0.18em;
+}
+
+/* The given answer struck out by the red pen, the right one written in it. */
+:where(.app-chrome) .given {
+  color: var(--pen);
+  text-decoration: line-through;
+  text-decoration-color: var(--correction);
+  text-decoration-thickness: 2px;
+}
+
+:where(.app-chrome) .given.is-none {
+  color: var(--text-soft);
+  text-decoration: none;
+}
+
+:where(.app-chrome) .fix {
+  color: var(--correction);
+}
+
+:where(.app-chrome) .sheet-side .ask {
+  padding-bottom: 24px;
+}
+
+/* The solution hangs under the sheet: one block with the sheet's border. */
+:where(.app-chrome) .note {
+  padding: 16px 48px 20px;
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--surface);
+}
+
+:where(.app-chrome) .note h3 {
+  margin: 0;
+  color: var(--text-soft);
+  font: 600 16px/1.5 var(--font-ui);
+}
+
+:where(.app-chrome) .steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+:where(.app-chrome) .steps li {
+  position: relative;
+  margin-top: 6px;
+  padding-left: 30px;
+}
+
+:where(.app-chrome) .steps li::before {
+  content: counter(step) '.';
+  position: absolute;
+  top: 2px;
+  left: 0;
+  counter-increment: step;
+  color: var(--text-soft);
+  font: 500 16px/1.6 var(--font-mono);
+}
+
+/* A bank explains in one line: no number for it. */
+:where(.app-chrome) .steps li:only-child {
+  padding-left: 0;
+}
+
+:where(.app-chrome) .steps li:only-child::before {
+  content: none;
+}
+
+:where(.app-chrome) .sess .actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 24px;
+  min-height: 52px;
+  margin: 24px 0 0;
+}
+
+:where(.app-chrome) .keys-line {
+  display: flex;
+  gap: 8px 24px;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 15px;
+}
+
+/* A lower window (1280 × 720) gives the top and the bottom of a set less air, so the longest task fits (§9.7 p. 5). */
+@media (max-height: 760px) {
+  :where(.app-chrome) .sess {
+    padding: 16px 0 0;
+  }
+
+  :where(.app-chrome) .sess .actions {
+    margin-top: 16px;
+  }
+
+  /* The feedback has no time bar: here its row gives its height to the solution. */
+  :where(.app-chrome) .sess-head {
+    margin-bottom: 12px;
+  }
+
+  :where(.app-chrome) .taskset[data-phase='feedback'] .sess-head {
+    min-height: 24px;
+  }
+
+  :where(.app-chrome) .note {
+    padding: 12px 48px 16px;
+  }
+}

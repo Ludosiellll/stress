@@ -7,15 +7,22 @@ import {
   ANSWER_BUTTON,
   ANSWER_LABEL,
   CHOOSE_OPTION_HINT,
+  COLUMN_LABEL,
   FEEDBACK_TITLES,
+  KEY_HINTS,
   LETTER_HINT,
   NEXT_LABEL,
+  OPTIONS_LABEL,
+  OPTION_WORDS,
   PICK_TWO_HINT,
+  SOLUTION_TITLE,
   givenLine,
   givenText,
   hintText,
   rightLine,
   rightText,
+  seriesQuestion,
+  sheetText,
   solutionSteps,
   taskHeader,
   timeLeftLine,
@@ -119,6 +126,14 @@ describe('givenText, rightText, solutionSteps (spec §2.4.4, §8.6, §8.8)', () 
     expect(givenText(task(), null)).toBe('—');
   });
 
+  it('an empty or all-space typed answer is «—», never an empty line (U-R36 a)', () => {
+    expect(givenText(task(), '')).toBe('—');
+    expect(givenText(task(), '   ')).toBe('—');
+    expect(givenText(task(), `${NBSP} `)).toBe('—');
+    expect(givenText(letter, '')).toBe('—');
+    expect(givenText(letter, ' ')).toBe('—');
+  });
+
   it('the right answer by showAnswer, with its unit; the options by their text', () => {
     expect(rightText(task())).toBe(nb('4~ч'));
     expect(rightText(choice)).toBe('берёза');
@@ -132,8 +147,51 @@ describe('givenText, rightText, solutionSteps (spec §2.4.4, §8.6, §8.8)', () 
     expect(solutionSteps(letter)).toEqual(['Через одну букву.']);
   });
 
+  it('the words the screen adds around a task: the series questions, the solution, the column, the marks, the keys', () => {
+    expect(seriesQuestion('next', false)).toBe('Какое число следующее?');
+    expect(seriesQuestion('next', true)).toBe('Какая буква следующая?');
+    // §2.11, the question of s_replace.
+    expect(seriesQuestion('replace', false)).toBe('В ряду одно число записано с ошибкой. Какое число должно стоять на его месте?');
+    expect([SOLUTION_TITLE, COLUMN_LABEL]).toEqual(['Решение', 'В столбик']);
+    expect(OPTION_WORDS).toEqual({ ok: 'верный ответ', no: 'твой ответ' });
+    expect(OPTIONS_LABEL).toBe('Варианты ответа');
+    expect(KEY_HINTS).toEqual({ skip: 'пропустить', choose: 'выбрать', space: 'Пробел' });
+  });
+
+  it('sheetText: a mixed number and the groups of a long number never break across lines', () => {
+    expect(sheetText('Запиши его дробью, например 33 1/3.')).toBe(nb('Запиши его дробью, например 33~1/3.'));
+    expect(sheetText('куски по 2 1/2 м, а не 1 7/4')).toBe(nb('куски по 2~1/2~м, а не 1~7/4'));
+    expect(sheetText('Площадь: 160 000 м², 1 500 руб.')).toBe(nb('Площадь: 160~000~м², 1~500~руб.'));
+    expect(sheetText('через 1,5 ч? 75 км/ч, 20 г, 15 %, 2 1/2 м')).toBe(nb('через 1,5~ч? 75~км/ч, 20~г, 15~%, 2~1/2~м'));
+    // A word that starts like a unit is not one.
+    expect(sheetText('3 года, 2 мальчика, 4 тетради')).toBe('3 года, 2 мальчика, 4 тетради');
+    expect(sheetText('Тысячи пиши без точки: 1500 или 1 500.')).toBe(nb('Тысячи пиши без точки: 1500 или 1~500.'));
+    // Numbers in a list, a time, a count before a word stay as they are.
+    expect(sheetText('15, 16, 10 и 23 км; 4 одинаковых самосвала за 9 часов; 1/7; 6/7')).toBe(nb('15, 16, 10 и 23~км; 4 одинаковых самосвала за 9 часов; 1/7; 6/7'));
+  });
+
   it('every word of the screen is clean (§12.4)', () => {
-    const strings = [taskHeader('details', 2, 8), timeLeftLine(5000), ANSWER_LABEL, ANSWER_BUTTON, NEXT_LABEL, CHOOSE_OPTION_HINT, PICK_TWO_HINT, LETTER_HINT, ...Object.values(FEEDBACK_TITLES), givenLine('1'), rightLine('2')];
+    const strings = [
+      taskHeader('details', 2, 8),
+      timeLeftLine(5000),
+      ANSWER_LABEL,
+      ANSWER_BUTTON,
+      NEXT_LABEL,
+      CHOOSE_OPTION_HINT,
+      PICK_TWO_HINT,
+      LETTER_HINT,
+      ...Object.values(FEEDBACK_TITLES),
+      givenLine('1'),
+      rightLine('2'),
+      seriesQuestion('next', false),
+      seriesQuestion('next', true),
+      seriesQuestion('replace', false),
+      SOLUTION_TITLE,
+      COLUMN_LABEL,
+      OPTIONS_LABEL,
+      ...Object.values(OPTION_WORDS),
+      ...Object.values(KEY_HINTS),
+    ];
     expect(strings.filter((x) => findForbidden(x).length > 0)).toEqual([]);
   });
 });

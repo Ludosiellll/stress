@@ -1,5 +1,5 @@
 import type { Expected, TrialCond, TrialResult, TrialSpec } from '../engine/reaction/types';
-import type { ReactionModuleId } from '../engine/types';
+import { isPatternId, type PatternId, type ReactionModuleId } from '../engine/types';
 import type { FrameClock } from '../runtime/frameClock';
 import type { StimulusRenderer } from '../runtime/reactionRunner';
 
@@ -7,7 +7,8 @@ import type { StimulusRenderer } from '../runtime/reactionRunner';
  * Hooks for the Playwright tests (Task 17), active only with `?e2e=1` in the address. Then
  * `window.__trainer` lets a test follow the stimuli and read the last block's results, `&scale=0.02`
  * shrinks segment budgets and block sizes, `&probe=pzmr` opens the timing probe instead of the app, and
- * `&probe=gallery:{name}` one screen of the screen gallery (src/testing/ScreenGallery.tsx).
+ * `&probe=gallery:{name}` one screen of the screen gallery (src/testing/ScreenGallery.tsx), and
+ * `&probe=task:{pattern}:{seed}:{targetD}` the set screen with that one task (TaskProbe in the same file).
  * In normal use nothing is exposed and every call is a no-op.
  */
 
@@ -21,6 +22,13 @@ export interface StimulusEvent {
   onset: number;
   /** The trial's condition (e.g. `noisy`), for modules that compare two kinds of trials. */
   cond?: TrialCond;
+}
+
+/** The task of the set probe: a generator's pattern, seed and target; a bank's pattern and record (seed). */
+export interface TaskProbeId {
+  pattern: PatternId;
+  seed: number;
+  targetD: number;
 }
 
 /** `window.__trainer`. */
@@ -51,6 +59,8 @@ export interface E2eHooks {
   readonly probe: ProbeId | null;
   /** The gallery screen to open instead of the app (e2e mode with `probe=gallery:{name}`); null otherwise. */
   readonly gallery: string | null;
+  /** The one task of the set probe (e2e mode with `probe=task:{pattern}:{seed}:{targetD}`); null otherwise. */
+  readonly task: TaskProbeId | null;
   emitStimulus(e: StimulusEvent): void;
   setLastResults(results: TrialResult[]): void;
 }
@@ -60,6 +70,7 @@ const DISABLED: E2eHooks = {
   scale: 1,
   probe: null,
   gallery: null,
+  task: null,
   emitStimulus: () => undefined,
   setLastResults: () => undefined,
 };
@@ -73,6 +84,14 @@ function parseGallery(raw: string | null): string | null {
   if (raw?.startsWith(GALLERY_PREFIX) !== true) return null;
   const name = raw.slice(GALLERY_PREFIX.length);
   return name === '' ? null : name;
+}
+
+/** `task:{pattern}:{seed}:{targetD}` with a known pattern and two whole numbers; null otherwise. */
+function parseTask(raw: string | null): TaskProbeId | null {
+  const m = /^task:([a-z_]+):(\d+):(\d+)$/u.exec(raw ?? '');
+  if (m === null) return null;
+  const [, pattern = '', seed = '', targetD = ''] = m;
+  return isPatternId(pattern) ? { pattern, seed: Number(seed), targetD: Number(targetD) } : null;
 }
 
 function parseScale(raw: string | null): number {
@@ -102,6 +121,7 @@ export function installE2eHooks(host: E2eHost): E2eHooks {
     scale: trainer.scale,
     probe: params.get('probe') === 'pzmr' ? 'pzmr' : null,
     gallery: parseGallery(params.get('probe')),
+    task: parseTask(params.get('probe')),
     emitStimulus(e) {
       for (const cb of listeners) {
         try {

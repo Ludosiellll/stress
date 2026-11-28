@@ -32,6 +32,12 @@ if (hooks.probe === 'pzmr') {
   void import('./testing/ScreenGallery').then(({ default: ScreenGallery }) => {
     show(<ScreenGallery name={name} />);
   });
+} else if (hooks.task !== null) {
+  // The set probe (task I2b1): one task on the set screen, from the gallery's chunk.
+  const id = hooks.task;
+  void import('./testing/ScreenGallery').then(({ TaskProbe }) => {
+    show(<TaskProbe id={id} />);
+  });
 } else {
   show(<App />);
 }

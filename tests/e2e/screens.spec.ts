@@ -1487,3 +1487,185 @@ test('screens: «Упражнения» and «Настройки», light and da
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pen').trim())).toBe('#e8e8e8');
   await endSession(page, 'exercises');
 });
+
+/** Opens the set probe (`?e2e=1&probe=task:{pattern}:{seed}:{targetD}`, task I2b1) and waits for its task. */
+async function openTask(page: Page, task: string): Promise<void> {
+  await page.goto(`/?e2e=1&probe=task:${task}`);
+  await expect(page.locator('.session.app-chrome > [data-screen="taskset"][data-phase="task"]')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-world', 'paper');
+}
+
+/**
+ * Presses `key` until `done` holds: the set screen listens to the window from the task after it came up (useKeyDown),
+ * so a key sent at once can be lost. Only for keys a further press does not undo once `done` holds (the check runs
+ * before every press).
+ */
+async function pressUntil(page: Page, key: string, done: () => Promise<boolean>): Promise<void> {
+  await expect(async () => {
+    if (!(await done())) await page.keyboard.press(key);
+    expect(await done()).toBe(true);
+  }).toPass({ timeout: 10_000 });
+}
+
+/** Types into the answer field and confirms with Enter (the field handles both itself). */
+async function answerField(page: Page, text: string): Promise<void> {
+  const field = page.getByRole('textbox', { name: 'Ответ' });
+  await expect(field).toBeFocused();
+  await field.fill(text);
+  await field.press('Enter');
+}
+
+const phaseIs = (page: Page, phase: 'task' | 'feedback') => expect(page.locator(`[data-screen="taskset"]`)).toHaveAttribute('data-phase', phase);
+
+/** The lines of the cells meet the baselines of the figures (§9.5): the expression's figures stand on a grid line. */
+async function expectOnGrid(page: Page, what: string): Promise<void> {
+  const offset = await page.locator('.sheet .expr').first().evaluate((expr) => {
+    const sheet = expr.closest('.sheet');
+    if (sheet === null) return NaN;
+    // The baseline of a line box: a zero-height inline-block sits on it.
+    const probe = document.createElement('span');
+    probe.style.display = 'inline-block';
+    expr.appendChild(probe);
+    const baseline = probe.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top;
+    probe.remove();
+    return baseline % 24;
+  });
+  // On the line or at most 4 px above it, as the figures of the written work stand in their cells (ColumnWork: 5 px).
+  expect(Math.min(offset, 24 - offset), `${what}: baseline ${String(offset)} px past a grid line`).toBeLessThanOrEqual(4);
+}
+
+test('screens: a set on the squared sheet — every kind of task, the hint, the feedback (mockup frames 2–4б)', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const root = page.locator('[data-screen="taskset"]');
+
+  // A problem with its unit after the field (frame 2); 1280 × 720 fits.
+  await openTask(page, 't_towards:12:1200');
+  await expect(root).toHaveAttribute('data-answer-kind', 'number');
+  await expect(page.locator('.answer .unit')).toHaveText('км');
+  await expect(page.locator('.sess-head h2')).toHaveText('Задачи · задание 1 из 8');
+  await expect(page.locator('.time-left')).toContainText('Осталось:');
+  await shot(page, 'taskset-number');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await shot(page, 'taskset-number-720');
+  await expectFitsViewport(page, 'a problem');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // An entry that does not read: the hint under the field, the task stays.
+  await answerField(page, '4,,5');
+  await expect(page.locator('.answer + .sheet-hint')).toHaveText(/^Введи число\./u);
+  await phaseIs(page, 'task');
+  await shot(page, 'taskset-hint');
+
+  // Right: «Верно» with the tick.
+  await answerField(page, (await root.getAttribute('data-e2e-answer')) ?? '');
+  await expect(page.locator('.fb-live')).toHaveText('Верно');
+  await shot(page, 'feedback-correct');
+
+  // Wrong: «Неверно», the answer struck out, the right one with its unit, the steps; «Дальше» focused (frame 3а).
+  await openTask(page, 't_towards:12:1200');
+  await answerField(page, '7,5');
+  await expect(page.locator('.fb-live')).toHaveText('Неверно');
+  await expect(page.locator('.ans .given')).toHaveText('7,5');
+  await expect(page.locator('.ans .fix')).toContainText('км');
+  await expect(page.locator('[data-action="primary"]')).toBeFocused();
+  await shot(page, 'feedback-wrong');
+  // Enter on «Дальше» ends the probe's one-task set: the feedback stays, nothing breaks.
+  await page.keyboard.press('Enter');
+
+  // A series (number), its figures on the grid lines.
+  await openTask(page, 'second:4:1000');
+  await expect(page.locator('.prompt .ask')).toHaveText('Какое число следующее?');
+  await expectOnGrid(page, 'a series');
+  await shot(page, 'taskset-series');
+
+  // One of five (frame 4а): a key rings the option.
+  await openTask(page, 'v_antonym:138:0');
+  await expect(root).toHaveAttribute('data-answer-kind', 'choice');
+  await pressUntil(page, '3', async () => (await page.locator('.choices li').nth(2).getAttribute('aria-checked')) === 'true');
+  await shot(page, 'taskset-choice5');
+
+  // One of three: the longest syllogism its generator gives (frame 4б), at 1280 × 720 too.
+  await openTask(page, 'l_cat:485:1050');
+  await expect(page.locator('.sheet .context p')).toHaveCount(4);
+  await shot(page, 'taskset-choice3');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await shot(page, 'taskset-choice3-720');
+  await expectFitsViewport(page, 'the longest syllogism');
+  // Enter without a choice asks for one; a wrong choice is crossed, the right one ticked.
+  await pressUntil(page, 'Enter', async () => (await page.locator('.sheet-hint').textContent()) === 'Выбери вариант.');
+  const right = Number((await root.getAttribute('data-e2e-answer')) ?? '1');
+  const wrong = right === 1 ? 2 : 1;
+  await page.keyboard.press(String(wrong));
+  await expect(page.locator('.choices li').nth(wrong - 1)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.fb-live')).toHaveText('Неверно');
+  await expect(page.locator('.choices li').nth(right - 1)).toHaveAttribute('data-mark', 'ok');
+  await expect(page.locator('.choices li').nth(wrong - 1)).toHaveAttribute('data-mark', 'no');
+  await shot(page, 'feedback-wrong-choice-720');
+  await expectFitsViewport(page, 'the feedback of the longest syllogism');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Two of five: one marked asks for two, the longest phrases fit 1280 × 720.
+  await openTask(page, 'pr_two:69:0');
+  await expect(root).toHaveAttribute('data-answer-kind', 'pick2');
+  await pressUntil(page, '2', async () => (await page.locator('.choices li').nth(1).getAttribute('aria-checked')) === 'true');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.sheet-hint')).toHaveText('Отметь две фразы.');
+  await page.keyboard.press('4');
+  await expect(page.locator('.choices li[aria-checked="true"]')).toHaveCount(2);
+  await shot(page, 'taskset-pick2');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expectFitsViewport(page, 'the longest «two of five»');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Pairs: the most and the longest names in two columns, at 1280 × 720 too; Space skips.
+  await openTask(page, 'd_names:1:1300');
+  await expect(page.locator('.pairs li')).toHaveCount(8);
+  await shot(page, 'taskset-pairs');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await shot(page, 'taskset-pairs-720');
+  await expectFitsViewport(page, 'the longest pairs');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByRole('textbox', { name: 'Ответ' })).toBeFocused();
+  await pressUntil(page, ' ', async () => (await root.getAttribute('data-phase')) === 'feedback');
+  await expect(page.locator('.fb-live')).toHaveText('Пропущено');
+  // Space on the feedback does not press «Дальше».
+  await page.keyboard.press(' ');
+  await phaseIs(page, 'feedback');
+
+  // «Счёт на бумаге» after a mistake: the written work beside the task (frame 3б); the division fits 1280 × 720.
+  await openTask(page, 'w_div:1:1440');
+  await expectOnGrid(page, 'a division');
+  await answerField(page, '1');
+  await expect(page.getByRole('img', { name: 'Запись в столбик: деление' })).toBeVisible();
+  await shot(page, 'feedback-wrong-column-division');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await shot(page, 'feedback-wrong-column-division-720');
+  await expectFitsViewport(page, 'a division after a mistake');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openTask(page, 'w_mul:1:1360');
+  await answerField(page, '1');
+  await expect(page.getByRole('img', { name: 'Запись в столбик: умножение' })).toBeVisible();
+  await shot(page, 'feedback-wrong-column-multiplication');
+
+  // The gallery's longest tasks, the last of their sets: they fit 1280 × 720.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  for (const name of ['taskset-longest-syllogism', 'taskset-longest-pairs']) {
+    await page.goto(`/?e2e=1&probe=gallery:${name}`);
+    await expect(page.locator('.session.app-chrome > [data-screen="taskset"]')).toBeVisible();
+    await expectFitsViewport(page, name);
+  }
+});
+
+test('screens: a set — the time runs out (spec §8.6)', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install();
+  await openTask(page, 'd_numbers:3:850');
+  await page.getByRole('textbox', { name: 'Ответ' }).fill('2');
+  // The window losing focus does not stop the task; its time runs out.
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.clock.runFor(31_000);
+  await expect(page.locator('.fb-live')).toHaveText('Время вышло');
+  await expect(page.locator('.ans .ask')).toHaveText(['Верный ответ']);
+  await shot(page, 'feedback-timeout');
+});

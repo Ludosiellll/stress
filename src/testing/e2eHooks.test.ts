@@ -26,6 +26,7 @@ describe('e2e hooks', () => {
     expect(hooks.scale).toBe(1);
     expect(hooks.probe).toBeNull();
     expect(hooks.gallery).toBeNull();
+    expect(hooks.task).toBeNull();
     expect(window.__trainer).toBeUndefined();
     expect(e2eHooks()).toBe(hooks);
     expect(() => {
@@ -82,6 +83,17 @@ describe('e2e hooks', () => {
     expect(installE2eHooks(host('?e2e=1')).gallery).toBeNull();
     expect(installE2eHooks(host('?e2e=1&probe=gallery:')).gallery).toBeNull();
     expect(installE2eHooks(host('?probe=gallery:result-device-better')).gallery).toBeNull();
+  });
+
+  it('read one task of a set only in e2e mode (`probe=task:{pattern}:{seed}:{targetD}`, task I2b1)', () => {
+    const hooks = installE2eHooks(host('?e2e=1&probe=task:t_towards:12:1200'));
+    expect(hooks.task).toEqual({ pattern: 't_towards', seed: 12, targetD: 1200 });
+    expect([hooks.probe, hooks.gallery]).toEqual([null, null]);
+    expect(installE2eHooks(host('?e2e=1&probe=task:letters:3:900')).task).toEqual({ pattern: 'letters', seed: 3, targetD: 900 });
+    for (const bad of ['task:', 'task:nope:1:1000', 'task:t_towards:x:1000', 'task:t_towards:1', 'task:t_towards:1:1000:5', 'task:t_towards:1.5:1000']) {
+      expect(installE2eHooks(host(`?e2e=1&probe=${bad}`)).task, bad).toBeNull();
+    }
+    expect(installE2eHooks(host('?probe=task:t_towards:12:1200')).task).toBeNull();
   });
 
   it('remove __trainer when reinstalled without e2e', () => {

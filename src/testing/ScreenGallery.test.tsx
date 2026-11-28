@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { findForbidden } from '../session/wording/glossary';
-import ScreenGallery, { GALLERY } from './ScreenGallery';
+import ScreenGallery, { GALLERY, TaskProbe, probeTask } from './ScreenGallery';
 
 afterEach(() => {
   cleanup();
@@ -17,11 +17,11 @@ function linted(): string {
 }
 
 describe('ScreenGallery (`?e2e=1&probe=gallery:{name}`)', () => {
-  it.each(Object.keys(GALLERY))('%s: one session screen, in the device world, in plain words', (name) => {
+  it.each(Object.keys(GALLERY))('%s: one session screen, in the world of its entry, in plain words', (name) => {
     render(<ScreenGallery name={name} />);
     const roots = document.querySelectorAll('.session.app-chrome > [data-screen]');
     expect(roots).toHaveLength(1);
-    expect(document.documentElement.dataset.world).toBe('device');
+    expect(document.documentElement.dataset.world).toBe(GALLERY[name]?.world);
     expect(findForbidden(linted())).toEqual([]);
   });
 
@@ -105,8 +105,46 @@ describe('ScreenGallery (`?e2e=1&probe=gallery:{name}`)', () => {
     expect([...document.querySelectorAll('.day-verdict')].map((v) => v.textContent)).toEqual(['Как обычно', 'Лучше обычного', 'Слабее обычного', 'Первый результат']);
   });
 
+  it('the longest tasks of task I2b1: the last task of a set, in the notebook', () => {
+    render(<ScreenGallery name="taskset-longest-syllogism" />);
+    expect(document.querySelector('[data-screen="taskset"] h2')?.textContent).toBe('Логические выводы · задание 12 из 12');
+    expect(document.querySelectorAll('.sheet .context p')).toHaveLength(4);
+    cleanup();
+    render(<ScreenGallery name="taskset-longest-pairs" />);
+    expect(document.querySelector('[data-screen="taskset"] h2')?.textContent).toBe('Внимание к деталям · задание 8 из 8');
+    expect(document.querySelectorAll('.pairs li')).toHaveLength(8);
+  });
+
   it('an unknown name says so', () => {
     render(<ScreenGallery name="nothing-like-it" />);
     expect(screen.getByRole('alert').textContent).toBe('Нет такого экрана в галерее: nothing-like-it');
+  });
+});
+
+describe('TaskProbe (`?e2e=1&probe=task:{pattern}:{seed}:{targetD}`)', () => {
+  it('a generator, a series family and a bank: one task on the set screen, its answer exposed, in the notebook', () => {
+    for (const [id, kind] of [
+      [{ pattern: 't_towards', seed: 12, targetD: 1200 }, 'number'],
+      [{ pattern: 'letters', seed: 3, targetD: 1000 }, 'letter'],
+      [{ pattern: 'v_odd', seed: 65, targetD: 0 }, 'choice'],
+      [{ pattern: 'pr_two', seed: 69, targetD: 0 }, 'pick2'],
+    ] as const) {
+      render(<TaskProbe id={id} />);
+      const root = document.querySelector('.session.app-chrome > [data-screen="taskset"]');
+      expect(root?.getAttribute('data-answer-kind'), id.pattern).toBe(kind);
+      expect(root?.getAttribute('data-e2e-answer'), id.pattern).not.toBe('');
+      expect(document.documentElement.dataset.world).toBe('paper');
+      expect(findForbidden(linted())).toEqual([]);
+      cleanup();
+    }
+    expect(probeTask({ pattern: 't_towards', seed: 12, targetD: 1200 })).toEqual(probeTask({ pattern: 't_towards', seed: 12, targetD: 1200 }));
+  });
+
+  it('a task the sets do not have («Как на тесте» only, a missing record) says so', () => {
+    render(<TaskProbe id={{ pattern: 'k_fact', seed: 34, targetD: 0 }} />);
+    expect(screen.getByRole('alert').textContent).toBe('В наборах нет такого задания.');
+    cleanup();
+    render(<TaskProbe id={{ pattern: 'v_analogy', seed: 1, targetD: 0 }} />);
+    expect(screen.getByRole('alert').textContent).toBe('В наборах нет такого задания.');
   });
 });

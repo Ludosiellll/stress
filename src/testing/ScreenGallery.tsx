@@ -1,17 +1,27 @@
-import { useLayoutEffect, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, type ReactNode } from 'react';
 import type { Segment } from '../engine/planner';
 import type { BlockRow, SessionRow } from '../data/rows';
-import type { BlockFlag, LayoutId, ModuleId, ReactionModuleId } from '../engine/types';
+import { SET_SIZE, type BlockFlag, type LayoutId, type LogicExerciseId, type ModuleId, type ReactionModuleId } from '../engine/types';
+import { TRAINING_FAMILIES } from '../modules/numseries/families';
+import { generateItem } from '../modules/numseries/generate';
+import { seriesTask } from '../modules/numseries/tasks';
 import { reactionModules } from '../modules/registry';
+import { definitionOf } from '../modules/tasks/registry';
+import { generateTask } from '../modules/tasks/select';
+import type { TaskItem } from '../modules/tasks/types';
+import { bankTask } from '../modules/verbal/build';
 import { cardDone, warmupToday } from '../session/cardDone';
 import { planBlock, type BlockPlan, type PlanContext } from '../session/blocks';
 import { instructionView, type InstructionOptions } from '../session/instructionView';
 import { buildResultHistory, exerciseOutcome, type ExerciseOutcome, type WarmupToday } from '../session/resultModel';
 import { cardDoneView } from '../session/wording/cardDone';
+import type { StepOf } from '../session/steps';
 import { resultCard } from '../session/wording/result';
 import CardDone from '../ui/views/CardDone';
 import Instruction from '../ui/views/Instruction';
 import ResultCard from '../ui/views/ResultCard';
+import TaskSetView from '../ui/views/TaskSetView';
+import type { TaskProbeId } from './e2eHooks';
 
 /**
  * The screen gallery for the e2e screenshots (`?e2e=1&probe=gallery:{name}`): one session screen drawn from a prepared
@@ -237,6 +247,35 @@ const MOUSE: PlanContext = { ...CTX, layout: 'mouse' };
 const boosted = (plan: BlockPlan): BlockPlan => (plan.kind === 'reaction' ? { ...plan, overload: true } : plan);
 
 const device = (render: () => ReactNode): GalleryEntry => ({ world: 'device', render });
+const paper = (render: () => ReactNode): GalleryEntry => ({ world: 'paper', render });
+
+/**
+ * The task of the set probe (`probe=task:{pattern}:{seed}:{targetD}`, task I2b1): a generator's task by generateTask, a
+ * number-series family's by seriesTask, a bank's record `seed` (its options shuffled by the same number) by bankTask.
+ * RangeError for a pattern or a record that has no task.
+ */
+export function probeTask({ pattern, seed, targetD }: TaskProbeId): TaskItem {
+  if (definitionOf(pattern)?.source === 'bank') return bankTask(pattern, seed, seed);
+  const family = TRAINING_FAMILIES.find((f) => f === pattern);
+  return family === undefined ? generateTask(pattern, seed, targetD) : seriesTask(generateItem(family, targetD, seed), targetD);
+}
+
+/** A set at task `from` of its `of` with this one task, on its base time. */
+function setOf(task: TaskItem, from?: number, of?: number): StepOf<'task_set'> | null {
+  if (task.exercise === 'mock') return null;
+  const exercise: LogicExerciseId = task.exercise;
+  const size = of ?? SET_SIZE[exercise];
+  return { kind: 'task_set', exercise, items: [{ task, timeLimitMs: task.baseLimitMs, review: null }], from: from ?? 1, of: size };
+}
+
+function taskSet(step: StepOf<'task_set'> | null): ReactNode {
+  if (step === null) return <p role="alert">В наборах нет такого задания.</p>;
+  return <TaskSetView step={step} exposeAnswer busy={false} onProgress={nothing} onSubmit={nothing} />;
+}
+
+/** The longest tasks their generators give (a search over seeds): with them the sheet must still fit 1280 × 720 (§9.7 p. 5). */
+const LONGEST_SYLLOGISM: TaskProbeId = { pattern: 'l_cat', seed: 485, targetD: 1050 };
+const LONGEST_PAIRS: TaskProbeId = { pattern: 'd_names', seed: 1, targetD: 1300 };
 
 export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
   'result-device-better': device(() => result(BETTER)),
@@ -255,6 +294,9 @@ export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
   'instruction-three-keys-part': device(() => rule(boosted(planBlock(free('stroop'), 4, 0, MOUSE)), { part: { k: 3, n: 7 } }, 'mouse')),
   // A table: no keycaps, the line about the keys instead.
   'instruction-table': device(() => rule(planBlock(free('gorbov'), 0, 0, CTX), { parts: 3, minutes: null })),
+  // The last task of a set with the longest syllogism and the most and longest pairs (task I2b1).
+  'taskset-longest-syllogism': paper(() => taskSet(setOf(probeTask(LONGEST_SYLLOGISM), 12, 12))),
+  'taskset-longest-pairs': paper(() => taskSet(setOf(probeTask(LONGEST_PAIRS), 8, 8))),
   'card-done-device': device(() => (
     <CardDone
       view={cardDoneView(
@@ -271,6 +313,26 @@ export const GALLERY: Readonly<Record<string, GalleryEntry>> = {
     />
   )),
 };
+
+/** The set probe: the set screen with the one task of the address, in the notebook, its answer exposed. */
+export function TaskProbe({ id }: { id: TaskProbeId }) {
+  const step = useMemo(() => {
+    try {
+      return setOf(probeTask(id));
+    } catch {
+      return null;
+    }
+  }, [id]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.world = 'paper';
+    document.documentElement.dataset.theme = 'light';
+  }, []);
+  return (
+    <section className="session app-chrome" aria-label="Сессия">
+      {taskSet(step)}
+    </section>
+  );
+}
 
 /** One gallery screen in the session window of its world; an unknown name says so. */
 export default function ScreenGallery({ name }: { name: string }) {
