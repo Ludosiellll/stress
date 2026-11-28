@@ -133,12 +133,14 @@ const anyAAmongC = ({ A, B, C }: GroupNouns): string => `Неизвестно, �
 const chainABC = ({ A, B, C }: GroupNouns): string => `Все ${A.nomPl} — среди ${B.genPl}, а все ${B.nomPl} — среди ${C.genPl}.`;
 const cAmongBNotA = ({ A, B, C }: GroupNouns): string => `${cap(C.nomPl)} могут оказаться среди тех ${B.genPl}, которые не ${A.nomPl}.`;
 /** The trap of L-R39: both groups inside the middle one say nothing about each other. */
-const bothInsideB = ({ A, B, C }: GroupNouns): string => `И ${A.nomPl}, и ${C.nomPl} — ${B.nomPl}, но друг с другом могут не пересекаться.`;
+const notOnlyAInB = ({ A, B, C }: GroupNouns): string => `Среди ${B.genPl} могут быть не только ${A.nomPl}, но и ${C.nomPl}.`;
+const bothInsideB = ({ A, B, C }: GroupNouns): string => `И ${A.nomPl}, и ${C.nomPl} — ${B.nomPl}, но это могут быть совсем разные люди.`;
 
 /**
  * The table of L-R31 with the forms of L-R37 (C10, F11–F13, U12–U20: every quantifier combination that can hold two
- * verdicts holds both) and of L-R41 (C11, U21–U26: the trap «все A — B, все C — B ⇒ некоторые A — C?» at every D of the
- * «верно» forms of its cell, and the rows that keep the cells it shares a D with), in its order (stage = the row
+ * verdicts holds both) and of L-R41 (C11, U21–U26: the trap «все A — B, все C — B ⇒ некоторые A — C?» at 1200, 1250
+ * and 1300, where the «верно» forms of its cell stand — not at 1350, where C8 stands alone —, and the rows that keep the cells it shares a D with) and of L-R47 (U27, U28:
+ * «неопределённо» rows of «Ни | Все + Ни», which held «верно» 75 % at integer targets), in its order (stage = the row
  * number): every verdict has a form at dMin 1050 and at dMax 1350, its forms at most 100 apart, so each verdict comes
  * equally at every target.
  */
@@ -147,7 +149,7 @@ export const CAT_FORMS: readonly CatForm[] = [
   catForm('C2', [all('A', 'B'), none('B', 'C')], none('A', 'C'), 'true', 1050, noneOfCInB),
   catForm('C3', [some('A', 'B'), all('B', 'C')], some('A', 'C'), 'true', 1050, ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, входят и в число ${C.genPl}.`),
   catForm('C9', [all('A', 'B'), none('B', 'C')], none('C', 'A'), 'true', 1100, noneOfCInB),
-  catForm('C10', [all('A', 'B'), none('B', 'C')], someNot('C', 'A'), 'true', 1100, ({ A, C }) => `Ни один из ${C.genPl} не может входить в число ${A.genPl}.`),
+  catForm('C10', [all('A', 'B'), none('B', 'C')], someNot('C', 'A'), 'true', 1100, ({ A, C }) => `Ни один из ${C.genPl} не входит в число ${A.genPl}, а ${C.nomPl} в посёлке есть.`),
   catForm('C4', [some('A', 'B'), none('B', 'C')], someNot('A', 'C'), 'true', 1150, ({ A, B, C }) => `Те ${A.nomPl}, что входят в число ${B.genPl}, не могут быть среди ${C.genPl}.`),
   catForm('C7', [all('A', 'B'), none('C', 'B')], none('A', 'C'), 'true', 1150, ({ A, B, C }) => `Все ${A.nomPl} — среди ${B.genPl}, а из ${C.genPl} там никого нет.`),
   catForm('C6', [all('A', 'B'), all('B', 'C')], some('A', 'C'), 'true', 1200, ({ A, C }) => `Все ${A.nomPl} входят в число ${C.genPl}, значит, некоторые — тем более.`),
@@ -174,6 +176,7 @@ export const CAT_FORMS: readonly CatForm[] = [
   catForm('U7', [some('A', 'B'), all('B', 'C')], all('A', 'C'), 'unknown', 1100, ({ A }) => `Про остальных ${A.genPl} ничего не известно.`),
   catForm('U15', [all('B', 'A'), none('B', 'C')], all('C', 'A'), 'unknown', 1100, onlyNoBInC),
   catForm('U16', [all('B', 'A'), none('C', 'B')], none('A', 'C'), 'unknown', 1100, restOfA),
+  catForm('U27', [all('A', 'B'), none('C', 'A')], none('B', 'C'), 'unknown', 1100, notOnlyAInB),
   catForm('U17', [all('A', 'B'), some('C', 'B')], none('A', 'C'), 'unknown', 1150, anyAAmongC),
   catForm('U1', [all('A', 'B'), all('C', 'B')], all('A', 'C'), 'unknown', 1200, bothInB),
   catForm('U3', [all('A', 'B'), all('B', 'C')], all('C', 'A'), 'unknown', 1200, ({ A, C }) => `Все ${A.nomPl} — ${C.nomPl}, но среди ${C.genPl} могут быть и другие.`),
@@ -192,7 +195,8 @@ export const CAT_FORMS: readonly CatForm[] = [
   catForm('U23', [all('C', 'B'), all('A', 'B')], some('C', 'A'), 'unknown', 1300, bothInsideB),
   catForm('U6', [none('A', 'B'), none('B', 'C')], none('A', 'C'), 'unknown', 1300, ({ A, C }) => `О связи ${A.genPl} и ${C.genPl} не сказано ничего.`),
   catForm('U9', [some('A', 'B'), all('B', 'C')], someNot('A', 'C'), 'unknown', 1300, ({ A, C }) => `Остальные ${A.nomPl} могут тоже входить в число ${C.genPl}, а могут и нет.`),
-  catForm('U8', [all('A', 'B'), none('C', 'A')], none('C', 'B'), 'unknown', 1350, ({ A, B, C }) => `Среди ${B.genPl} могут быть не только ${A.nomPl}, но и ${C.nomPl}.`),
+  catForm('U28', [all('A', 'B'), none('A', 'C')], none('C', 'B'), 'unknown', 1300, notOnlyAInB),
+  catForm('U8', [all('A', 'B'), none('C', 'A')], none('C', 'B'), 'unknown', 1350, notOnlyAInB),
 ];
 
 /** Region r (1…7) of the diagram of three sets: its people are in A when r & 1, in B when r & 2, in C when r & 4. */
@@ -501,7 +505,8 @@ const relForm = (name: string, premises: RelForm['premises'], conclusion: RelSta
 const said = (v: RelLetters): string => `Сказано только про соседей ${v.X} и ${v.Y} и про ${v.Y} и ${v.Z}.`;
 const nothingOfXZ = (v: RelLetters): string => `${said(v)} Про ${v.X} и ${v.Z} — ничего.`;
 const nothingOfZX = (v: RelLetters): string => `${said(v)} Про ${v.Z} и ${v.X} — ничего.`;
-const notTheOtherWay = (v: RelLetters): string => `${said(v)} Обратного не сказано.`;
+/** The conclusion runs the other way of a stated pair: «В обратную сторону, от Б к А, — ничего.» */
+const notTheOtherWay = (a: RelVar, b: RelVar) => (v: RelLetters): string => `${said(v)} В обратную сторону, от ${v[a]} к ${v[b]}, — ничего.`;
 const againstTheFirst = (): string => 'Это прямо противоречит первому утверждению.';
 const againstTheSecond = (): string => 'Это прямо противоречит второму утверждению.';
 const againstTheFirstReversed = (): string => 'Это противоречит первому утверждению, слова только переставлены.';
@@ -526,21 +531,21 @@ export const REL_FORMS: readonly RelForm[] = [
   relForm('R11', P2, relReversed('X', 'Y', false), 'false', 1100, againstTheFirstReversed),
   relForm('R15', P2, relReversed('Y', 'Z', true), 'false', 1100, () => 'Это противоречит второму утверждению, слова только переставлены.'),
   relForm('R6', P1, rel('Z', 'X', true), 'unknown', 900, nothingOfZX),
-  relForm('R18', P1, rel('Y', 'X', false), 'unknown', 900, notTheOtherWay),
+  relForm('R18', P1, rel('Y', 'X', false), 'unknown', 900, notTheOtherWay('Y', 'X')),
   relForm('R9', P2, rel('Z', 'X', false), 'unknown', 1000, nothingOfZX),
-  relForm('R14', P1, relReversed('Z', 'Y', true), 'unknown', 1000, notTheOtherWay),
+  relForm('R14', P1, relReversed('Z', 'Y', true), 'unknown', 1000, notTheOtherWay('Z', 'Y')),
   relForm('R19', P1, relReversed('Z', 'X', true), 'unknown', 1000, nothingOfZX),
-  relForm('R20', P1, relReversed('Y', 'X', true), 'unknown', 1000, notTheOtherWay),
+  relForm('R20', P1, relReversed('Y', 'X', true), 'unknown', 1000, notTheOtherWay('Y', 'X')),
   relForm('R21', P1, relReversed('X', 'Z', true), 'unknown', 1000, nothingOfXZ),
   relForm('R22', P2, rel('X', 'Z', true), 'unknown', 1000, nothingOfXZ),
   relForm('R23', P2, rel('X', 'Z', false), 'unknown', 1000, nothingOfXZ),
   relForm('R24', P2, rel('Z', 'X', true), 'unknown', 1000, nothingOfZX),
   relForm('R1', P1, rel('X', 'Z', true), 'unknown', 1100, nothingOfXZ),
   relForm('R2', P1, rel('X', 'Z', false), 'unknown', 1100, nothingOfXZ),
-  relForm('R3', P1, rel('Y', 'X', true), 'unknown', 1100, notTheOtherWay),
-  relForm('R12', P2, relReversed('Y', 'X', true), 'unknown', 1100, notTheOtherWay),
+  relForm('R3', P1, rel('Y', 'X', true), 'unknown', 1100, notTheOtherWay('Y', 'X')),
+  relForm('R12', P2, relReversed('Y', 'X', true), 'unknown', 1100, notTheOtherWay('Y', 'X')),
   relForm('R25', P2, relReversed('Z', 'X', false), 'unknown', 1100, nothingOfZX),
-  relForm('R26', P2, relReversed('Z', 'Y', false), 'unknown', 1100, notTheOtherWay),
+  relForm('R26', P2, relReversed('Z', 'Y', false), 'unknown', 1100, notTheOtherWay('Z', 'Y')),
 ];
 
 /** «Сосед А (не) позвонил соседу Б.»; reversed, «Соседу Б (не) позвонил сосед А.» */
