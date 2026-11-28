@@ -208,6 +208,20 @@ async function expectPlainScreen(page: Page, what: string): Promise<void> {
   expect(text, what).not.toMatch(/Enter|Пробел|Esc/u);
 }
 
+/** The question of a task with statements («Логические выводы») is in sight on the sheet, above the options (review A3 m1). */
+async function expectQuestionInSight(page: Page, what: string): Promise<void> {
+  const at = await page.evaluate(() => {
+    const sheet = document.querySelector('.taskset .sheet');
+    const question = sheet?.querySelector('.prompt > .context + .task');
+    const options = sheet?.querySelector('.choices');
+    if (sheet == null || question == null || options == null) return null;
+    const s = sheet.getBoundingClientRect();
+    const q = question.getBoundingClientRect();
+    return { inSheet: q.top >= s.top - 0.5 && q.bottom <= s.top + sheet.clientHeight + 0.5, aboveOptions: q.bottom <= options.getBoundingClientRect().top + 0.5 };
+  });
+  expect.soft(at, `${what}: the question in sight, above the options`).toEqual({ inSheet: true, aboveOptions: true });
+}
+
 test('the longest task of every kind: no scroll at 390 × 844, everything at hand at 360 × 640', async ({ page }) => {
   const tasks = longestTasks();
   for (const { kind, probe } of tasks) {
@@ -225,6 +239,40 @@ test('the longest task of every kind: no scroll at 390 × 844, everything at han
     expect.soft(small.page, `${what} at 360 × 640: the page does not scroll`).toEqual({ v: false, h: false });
     await expectTouchTargets(page, `${what} at 360 × 640`, true);
     if (kind === 'problems') await shot(page, 'phone-a-task-long-640-360');
+    if (kind === 'inference') {
+      await expectQuestionInSight(page, `${what} at 360 × 640`);
+      await shot(page, 'phone-a-task-syllogism-360');
+      await page.setViewportSize(PHONE);
+      await expectQuestionInSight(page, `${what} at 390 × 844`);
+    }
+  }
+});
+
+test('the hint covers nothing: the sheet gives it the room, the keys and the buttons stay where they were (review A3 m2)', async ({ page }) => {
+  const tasks = longestTasks().filter((t) => t.kind === 'problems' || t.kind === 'inference' || t.kind === 'pairs-names');
+  for (const { kind, probe } of tasks) {
+    for (const size of [PHONE, SMALL]) {
+      await page.setViewportSize(size);
+      await open(page, `task:${probe.id}`);
+      const root = page.locator('[data-screen="taskset"][data-phase="task"]');
+      const answer = root.locator('[data-action="primary"]');
+      const before = await answer.boundingBox();
+      // «Ответить» with nothing given: the hint of the field, or «Выбери вариант.».
+      await answer.tap();
+      const hint = root.locator('.ph-dock .sheet-hint');
+      await expect(hint).not.toBeEmpty();
+      const what = `${kind} (${probe.id}) at ${String(size.width)} × ${String(size.height)} with its hint`;
+      const at = await page.evaluate(() => {
+        const sheet = document.querySelector('.taskset .sheet')?.getBoundingClientRect();
+        const line = document.querySelector('.ph-dock .sheet-hint')?.getBoundingClientRect();
+        return sheet === undefined || line === undefined ? null : { below: line.top >= sheet.bottom - 0.5 };
+      });
+      expect.soft(at, `${what}: the hint is under the sheet, over nothing`).toEqual({ below: true });
+      expect.soft(await answer.boundingBox(), `${what}: «Ответить» did not move`).toEqual(before);
+      expect.soft((await scrolls(page)).page, `${what}: the page does not scroll`).toEqual({ v: false, h: false });
+      await expectTouchTargets(page, what, true);
+      if (kind === 'inference' && size === SMALL) await shot(page, 'phone-a-task-hint-360');
+    }
   }
 });
 

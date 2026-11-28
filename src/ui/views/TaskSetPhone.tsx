@@ -140,6 +140,8 @@ export default function TaskSetPhone({
     review ? null : 'is-task',
     promptLength(task.prompt) > LONG_TASK ? 'is-long' : null,
     task.pattern === 'd_names' ? 'is-names' : null,
+    // «Логические выводы»: the question over its statements, read first and never under the options (review A3 m1).
+    task.exercise === 'inference' && task.prompt.kind === 'choice' && task.prompt.context.length > 0 ? 'is-ask-first' : null,
     steps.length > 0 ? 'has-note' : null,
     side ? 'has-side' : null,
   ]
@@ -240,7 +242,8 @@ export default function TaskSetPhone({
         ) : (
           <>
             {typed ? (
-              <PhoneField spec={task.answer} value={text} hint={hint} disabled={off} onChange={onType} onSubmit={onAnswer} verdict={verdict} />
+              // A fresh field for each kind of input: the system keyboard opens for a letter and closes for the keypad.
+              <PhoneField key={input} spec={task.answer} value={text} hint={hint} disabled={off} onChange={onType} onSubmit={onAnswer} verdict={verdict} />
             ) : (
               <p className="sheet-hint" aria-live="polite">
                 {hint ?? ''}

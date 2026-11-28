@@ -339,6 +339,32 @@ describe('the set on the phone: a letter, options, the row «0…N» (phone spec
     expect(answersOf(v.onProgress)[0]?.given).toBe('ж');
   });
 
+  it('a fresh field for each kind of input (review A3 m3): number → letter → letter → number', () => {
+    const LETTERS2 = task({ ...LETTERS, id: 'letters:6', seed: 6 });
+    show(step([NUMBER, LETTERS, LETTERS2, SECOND]));
+    const first = field();
+    tapKeys('4');
+    tap(action('primary'));
+    pass(600);
+    // The keypad's field (no system keyboard) is replaced by a field of the system keyboard.
+    const letter = field();
+    expect(letter).not.toBe(first);
+    expect(first.isConnected).toBe(false);
+    expect(letter.getAttribute('inputmode')).toBe('text');
+    expect(document.activeElement).toBe(letter);
+    fireEvent.change(letter, { target: { value: 'Ж' } });
+    tap(action('primary'));
+    pass(600);
+    // Two letters in a row keep the one field (the keyboard stays open).
+    expect(field()).toBe(letter);
+    expect(field().value).toBe('');
+    fireEvent.change(field(), { target: { value: 'Ж' } });
+    tap(action('primary'));
+    pass(600);
+    expect(field()).not.toBe(letter);
+    expect(field().getAttribute('inputmode')).toBe('none');
+  });
+
   it('a letter: a space of the system keyboard in the field never skips', () => {
     const v = show(step([LETTERS]));
     pass(1);

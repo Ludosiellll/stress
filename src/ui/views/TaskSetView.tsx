@@ -135,6 +135,8 @@ export default function TaskSetView({ step, exposeAnswer, busy, onProgress, onSu
   /** Stores the answer to the task on screen and shows its feedback. */
   const record = (answer: Omit<TaskAnswer, 'itemId' | 'timeMs'>, outcome: Outcome, shownChoice: readonly number[] = []): void => {
     if (task === undefined || feedback !== null || finished.current) return;
+    // One answer per task: a skip and the time out in the same moment, before the feedback shows, store the first only.
+    if (answers.current.length > index) return;
     // Never above the limit (U-R44): a timeout reports the limit itself, an answer in the last tick is capped at it.
     const elapsed = answer.reason === 'timeout' ? limitMs : performance.now() - itemStart.current;
     answers.current.push({ itemId: task.id, ...answer, timeMs: Math.min(Math.max(0, elapsed), limitMs) });
