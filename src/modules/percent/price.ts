@@ -195,8 +195,9 @@ const REVERSE_ROWS: readonly ReverseRow[] = [
 
 /**
  * «После скидки 20 % осталось 80 % цены.», then through a convenient part of the old price, so that every number is
- * whole (L-R44): 10 % for p of 10, 20, 50 and 25 % for p of 25, 75 — «80 % — это 1152, значит 10 % — 1152 : 8 = 144, а
- * вся цена — 144 × 10 = 1440.»; a discount of 75 % leaves that part itself («25 % — это 505, а вся цена — 505 × 4 =
+ * whole (L-R44): 10 % for p of 10, 20; 25 % for p of 25, 75; the half for p of 50 — «80 % — это 1152, значит 10 % —
+ * 1152 : 8 = 144, а вся цена — 144 × 10 = 1440.», «150 % — это 4380, значит 50 % — 4380 : 3 = 1460, а прежняя цена —
+ * 1460 × 2 = 2920.»; a discount of 75 % or 50 % leaves that part itself («25 % — это 505, а вся цена — 505 × 4 =
  * 2020.»), a rise of 100 % doubles the price («200 % — это 5800, а прежняя цена — 5800 : 2 = 2900.»). A fractional p
  * through the share: «7/8 цены — это 763, значит 1/8 — 763 : 7 = 109, а вся цена — 109 × 8 = 872.»
  */
@@ -205,7 +206,7 @@ function reverseSteps(p: Rational, down: boolean, Y: Rational, X: number): strin
   if (p.d === 1) {
     const left = down ? ratSub(HUNDRED, p) : ratAdd(HUNDRED, p);
     const first = down ? `После скидки ${show(p)} % осталось ${show(left)} % цены.` : `После повышения на ${show(p)} % цена — это ${show(left)} % прежней.`;
-    const s = p.n % 50 === 25 ? 25 : 10;
+    const s = p.n === 50 ? 50 : p.n % 50 === 25 ? 25 : 10;
     const times = ratDiv(HUNDRED, rat(s));
     if (left.n === s) return [first, `${show(left)} % — это ${show(Y)}, ${whole} — ${show(Y)} × ${show(times)} = ${show(X)}.`];
     if (left.n === 200) return [first, `${show(left)} % — это ${show(Y)}, ${whole} — ${show(Y)} : 2 = ${show(X)}.`];
