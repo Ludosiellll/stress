@@ -11,8 +11,8 @@
  */
 
 @layer legacy {
-  /* «Сегодня» lays out its own column (paper.css). */
-  :where(.app-chrome):is(main):not(:has(> [data-screen='home'])) {
+  /* «Сегодня» and «Результаты» lay out their own column (paper.css). */
+  :where(.app-chrome):is(main):not(:has(> [data-screen='home'])):not(:has(> [data-screen='results'])):not(:has(> [data-screen='results-exercise'])) {
     max-width: 880px;
     margin: 0 auto;
     padding: 24px 24px 48px;

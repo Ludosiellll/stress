@@ -12,6 +12,7 @@ import {
   freshPage,
   goTo,
   lineCount,
+  openProgress,
   pauseWithEscape,
   postponeCheck,
   primary,
@@ -302,8 +303,9 @@ test('a check writes results, Home shows the card done; two weeks later the next
   await screenIs(next, 'home');
   await expect(dayCard(next, 'reaction')).toHaveAttribute('data-state', 'done');
 
-  // The readiness index of the two checks is on «Результаты» (until task U8a the 0.3.0 Progress screen).
+  // The readiness index of the two checks is in «Подробнее» of «Результаты»: the 0.3.0 Progress screen (U-R38).
   await goTo(next, 'results');
+  await openProgress(next);
   const readiness = next.locator('.readiness');
   await expect(readiness).toBeVisible();
   for (const ability of ['Реакция', 'Внимание', 'Переключение', 'Память', 'Логика']) {
@@ -648,12 +650,19 @@ test('in a diagnostic the second Esc is ignored and the results say «да»', a
 test('progress shows charts after a diagnostic', async ({ page }) => {
   await openApp(page, E2E_URL);
   await goTo(page, 'results');
+  await openProgress(page);
   await expect(page.getByText('Сессий пока нет')).toBeVisible();
   await goTo(page, 'home');
 
   await runDiagnostic(page);
   await primary(page);
   await goTo(page, 'results');
+  // The check is a row of «Проверки»; it opens «Подробнее», where the old «Прогресс» shows it (U-R38).
+  const checks = page.locator('[data-screen="results"] [data-check]');
+  await expect(checks).toHaveCount(1);
+  await expect(checks).toHaveText(/^Проверка 1 · \d+ [а-я]+$/u);
+  await checks.click();
+  await openProgress(page);
   const diagnostics = page.getByRole('region', { name: 'Контрольные диагностики' });
   await expect(diagnostics.locator('.chart-card').first()).toBeVisible();
   const cards = await diagnostics.locator('.chart-card').all();

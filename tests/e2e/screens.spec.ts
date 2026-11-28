@@ -23,6 +23,7 @@ import {
   freshPage,
   goTo,
   lineCount,
+  openProgress,
   pauseWithEscape,
   postponeCheck,
   primary,
@@ -521,9 +522,10 @@ test('screens: home, settings, exercises, a diagnostic with every block view, re
   await shot(page, 'home-one-done');
 
   await goTo(page, 'results');
+  // «Результаты» after a check: its row opens «Подробнее» with the 0.3.0 Progress screen (U-R38).
+  await page.locator('[data-screen="results"] [data-check]').click();
+  await openProgress(page);
   await expect(page.locator('.chart-point').first()).toBeVisible();
-  // «Результаты»: until task U8a the 0.3.0 Progress screen under the top bar.
-  await shot(page, 'results');
   await shot(page, 'progress-full', true);
   // The W2 diagnostic charts: Помехоустойчивость, Струп, Переключение правил, Память.
   const pomehChart = page.locator('.chart-card').filter({ hasText: 'Помехоустойчивость: разница, мс' });
@@ -608,6 +610,108 @@ test('screens: «Сегодня» — the first day, the taper, a training day, 
   await shot(page, 'home-all-done');
 });
 
+/**
+ * A month of the card «Реакция и внимание» for «Результаты»: «Реакция с выбором» better than two weeks ago, «Простая
+ * реакция» only recently (no data then), «Цвет и слово» on another band then, «Поймай момент», the table and «Память».
+ * Every part has a band (a training's first «Простая реакция» without one would be an old warm-up, U-R13).
+ */
+function resultsHistory(): { daysAgo: number; blocks: Partial<BlockRow>[] }[] {
+  const counts = { hit: 20, wrong: 0, miss: 0, late: 0, false_start: 0, commission: 0, correct_reject: 0, early: 0, timing_late: 0 };
+  const reaction = (module: ModuleId, medianRt: number, band = 1): Partial<BlockRow> => ({
+    module,
+    lBefore: 6,
+    lAfter: 6,
+    paramsJson: JSON.stringify({ windowMs: 600, band, bandLabel: `полоса ${String(band)}`, layout: 'keyboard' }),
+    summaryJson: JSON.stringify({ n: 20, medianRt, meanRt: medianRt + 12, counts }),
+  });
+  const rdo = (miss: number): Partial<BlockRow> => ({
+    module: 'rdo',
+    paramsJson: JSON.stringify({ periodMs: 2000, toleranceMs: 55, layout: 'keyboard' }),
+    summaryJson: JSON.stringify({ n: 20, counts, meanAbsErrorMs: miss, meanSignedErrorMs: -4 }),
+  });
+  const gorbov = (seconds: number): Partial<BlockRow> => ({
+    module: 'gorbov',
+    paramsJson: JSON.stringify({ task: 'alternate', timeLimitMs: 240_000 }),
+    summaryJson: JSON.stringify({ task: 'alternate', timeMs: seconds * 1000, errors: 1 }),
+  });
+  const memory = (positions: number): Partial<BlockRow> => ({
+    module: 'memory',
+    paramsJson: JSON.stringify({ mode: 'digits', length: 6 }),
+    summaryJson: JSON.stringify({ mode: 'digits', length: 6, positionsCorrect: positions, exact: 4, answers: Array.from({ length: 10 }, () => ({ given: [] })) }),
+  });
+  const days = [20, 16, 12, 9, 6, 4, 2, 1];
+  const szmr = [330, 325, 320, 312, 305, 300, 298, 301];
+  const miss = [40, 38, 35, 30, 28, 26, 25, 24];
+  const table = [130, 128, 125, 120, 118, 115, 112, 110];
+  const positions = [48, 48, 49, 50, 51, 51, 52, 51];
+  return days.map((daysAgo, i) => ({
+    daysAgo,
+    blocks: [
+      reaction('szmr', szmr[i] as number),
+      ...(daysAgo <= 6 ? [reaction('pzmr', 240 - i)] : []),
+      ...(daysAgo === 20 ? [reaction('stroop', 640, 0)] : daysAgo <= 4 ? [reaction('stroop', 612)] : []),
+      rdo(miss[i] as number),
+      gorbov(table[i] as number),
+      memory(positions[i] as number),
+    ],
+  }));
+}
+
+test('screens: «Результаты» — the rows, the page of an exercise, «Подробнее» (mockup frame 8; spec §7.11, §8.1)', async ({ page }) => {
+  await openApp(page, E2E_URL);
+  await restoreBundle(page, await historyBundle(page, { sessions: resultsHistory() }));
+  await goTo(page, 'results');
+  const results = page.locator('[data-screen="results"]');
+  const row = (exercise: string) => results.locator(`button[data-exercise="${exercise}"]`);
+  const cells = async (exercise: string): Promise<string[]> => (await row(exercise).locator('span').allInnerTexts()).map((t) => t.trim());
+  await expect(results.locator('button[data-exercise]')).toHaveCount(10);
+  expect(await cells('szmr')).toEqual(['Реакция с выбором', '309\u00a0мс', '328\u00a0мс', 'лучше']);
+  expect(await cells('pzmr')).toEqual(['Простая реакция', '235\u00a0мс', 'нет данных', '']);
+  expect(await cells('stroop')).toEqual(['Цвет и слово', '612\u00a0мс', 'сравнить пока не с чем']);
+  expect(await cells('rdo')).toEqual(['Поймай момент', 'мимо на 29\u00a0мс', 'на 39\u00a0мс', 'лучше']);
+  expect(await cells('gorbov')).toEqual(['Красно-чёрная таблица', '1\u00a0мин 59\u00a0с', '2\u00a0мин 09\u00a0с', 'лучше']);
+  expect(await cells('memory')).toEqual(['Память', 'запоминаешь 84\u00a0%', '80\u00a0%', 'так же']);
+  expect(await cells('gonogo')).toEqual(['Нажать или удержаться', 'ещё не тренировал', '', '']);
+  await expectFitsWidth(page.locator('html'), 'the page');
+  await shot(page, 'results');
+  await shot(page, 'results-full', true);
+
+  // The keyboard: after the last item of the bar, Tab reaches the rows in order.
+  await page.locator('[data-nav="settings"]').focus();
+  await page.keyboard.press('Tab');
+  await expect(row('pzmr')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(row('szmr')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await screenIs(page, 'results-exercise');
+  const exercise = page.locator('[data-screen="results-exercise"]');
+  await expect(exercise.getByRole('heading', { level: 1 })).toHaveText('Реакция с выбором');
+  await expect(exercise.locator('.chart-point')).toHaveCount(8);
+  await expect(exercise.getByText(/^Обычно: 309\sмс$/u)).toBeVisible();
+  await expect(exercise.getByText(/^Лучший: 298\sмс \(\d+ [а-я]+\)$/u)).toBeVisible();
+  await expect(page.locator('[data-nav="results"]')).toHaveAttribute('aria-current', 'page');
+  await shot(page, 'results-exercise-device');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const fits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight);
+  expect(fits, 'the page of an exercise fits 1280×720 without a scrollbar').toBe(true);
+  await shot(page, 'results-exercise-device-720');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Esc goes back to the section, the focus on the row it came from.
+  await page.keyboard.press('Escape');
+  await screenIs(page, 'results');
+  await expect(row('szmr')).toBeFocused();
+
+  // «Подробнее»: folded; open, the old «Прогресс» inside, up to 880 px wide; nothing sticks out sideways.
+  await expect(page.getByRole('region', { name: 'Прогресс' })).toHaveCount(0);
+  await openProgress(page);
+  await expect(page.getByRole('table', { name: 'История сессий' }).locator('tbody tr')).toHaveCount(8);
+  const width = await page.locator('.results-more > .progress').evaluate((el) => el.getBoundingClientRect().width);
+  expect(width).toBeLessThanOrEqual(880);
+  await expectFitsWidth(page.locator('html'), 'the page with «Подробнее» open');
+  await page.locator('[data-screen="results"] > details > summary').evaluate((el) => { el.scrollIntoView({ block: 'start' }); });
+  await shot(page, 'results-details-open');
+});
+
 test('screens: a training session with pause, result cards and the end of the card; schulte', async ({ page }) => {
   await openApp(page, E2E_URL);
   await startTraining(page);
@@ -681,6 +785,7 @@ test('screens: a training session with pause, result cards and the end of the ca
   expect(grids[0]).toBe(5);
   const n = String(Math.max(...grids));
   await goTo(page, 'results');
+  await openProgress(page);
   const schulte = page.getByRole('table', { name: 'Оценка по модулям' }).getByRole('row', { name: new RegExp(`^Поиск чисел — ${n}×${n} `) });
   await expect(schulte.getByRole('cell').filter({ hasText: /^\d+,\d\sс \/ \d+,\d\sс$/ })).toHaveCount(1);
   // Trained and untrained modules side by side: the right-aligned column («282 мс / 282 мс», «ещё не
@@ -958,6 +1063,7 @@ test('screens: the 0.3.0 training screens: run, warm-up, errors and floor, marks
 
   // «Прогресс»: each new section on its own, then the page; nothing sticks out sideways.
   await goTo(page, 'results');
+  await openProgress(page);
   await expect(page.locator('.chart-point').first()).toBeVisible();
   await expectFitsWidth(page.locator('html'), 'the page');
   const section = (heading: string) => page.locator('section').filter({ has: page.getByRole('heading', { name: heading, exact: true }) }).last();

@@ -14,6 +14,7 @@ import {
   type BlockModuleId,
   type ExerciseId,
   type PatternId,
+  type SessionKind,
 } from '../engine/types';
 import { EPS, higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf, whole, type KeyKind, type VerdictId } from '../engine/verdict';
 import { TRAINING_SERIES_PATTERNS } from '../modules/numseries/tasks';
@@ -411,7 +412,8 @@ const UNITS: Readonly<Record<KeyKind, KeyUnit>> = {
   set_correct: 'count',
 };
 
-function kindOf(exercise: ExerciseId): KeyKind {
+/** The kind of an exercise's key number (§7.2): what it measures, how it is rounded, which way is better. */
+export function kindOf(exercise: ExerciseId): KeyKind {
   if (isLogicExerciseId(exercise)) return 'set_correct';
   switch (exercise) {
     case 'rdo':
@@ -506,13 +508,32 @@ function measure(exercise: ExerciseId, identity: ResultIdentity, kind: KeyKind, 
   }
 }
 
+/**
+ * Ruling U-R13: 0.1.0 and 0.2.0 stored the warm-up of a training without the `warmup` flag — its first segment,
+ * «Простая реакция» without a band (a band is stored from 0.3.0 on, also when that exercise is a main one). Read as
+ * the warm-up it was, it never enters «обычно», the charts or «Лучший результат» of the exercise, and has no card.
+ */
+function oldWarmup(segment: readonly BlockRow[], kind: SessionKind, index: number): boolean {
+  const first = segment[0];
+  return (
+    kind === 'training' &&
+    index === 0 &&
+    first?.module === 'pzmr' &&
+    classOf(first) === 'play' &&
+    segment.every((b) => !b.flags.includes('overload') && storedBand(b.paramsJson) === null)
+  );
+}
+
+/** The kind of play of the segment at `index` of a session of `kind`. */
+const classIn = (segment: readonly BlockRow[], kind: SessionKind, index: number): SegmentClass =>
+  oldWarmup(segment, kind, index) ? 'warmup' : classOf(segment[0] as BlockRow);
+
 /** A segment of an exercise (isExercise); «Как на тесте» has no result here (its result is mockResult). */
-function select(segment: readonly BlockRow[]): Selection {
+function select(segment: readonly BlockRow[], cls: SegmentClass = classOf(segment[0] as BlockRow)): Selection {
   const parts = segment.map(readBlock);
   const first = parts[0] as Read;
   const exercise = first.row.module;
   if (!isExercise(exercise)) throw new RangeError(`no result of a block of ${exercise}`);
-  const cls = classOf(first.row);
   const played = parts.filter((r) => !has(r, 'overload'));
   const identity: ResultIdentity =
     cls === 'set' ? 'set' : cls === 'warmup' ? 'warmup' : cls === 'long_run' ? 'long_run' : played.length > 0 ? 'main' : 'boosted';
@@ -585,9 +606,10 @@ export function buildResultHistory(blocks: readonly BlockRow[], sessions: readon
   }
   const history = new Map<string, HistoryEntry[]>();
   for (const [sessionId, rows] of bySession) {
-    for (const segment of segmentsOf(inTimeOrder(rows))) {
+    const kind = kinds.get(sessionId) as SessionKind;
+    for (const [index, segment] of segmentsOf(inTimeOrder(rows)).entries()) {
       if (!isExercise((segment[0] as BlockRow).module)) continue;
-      const s = select(segment);
+      const s = select(segment, classIn(segment, kind, index));
       const entry: HistoryEntry = { at: s.at, sessionId, value: s.value, of: s.of };
       const key = historyKey(s);
       const entries = history.get(key);
@@ -1191,9 +1213,9 @@ export function sessionOutcomes(
     const session = byId.get(id);
     if (session === undefined || !isCountedSession(session.kind)) continue;
     const reference = now ?? new Date(session.startedAt);
-    for (const segment of segmentsOf(inTimeOrder(blocks.filter((b) => b.sessionId === id)))) {
+    for (const [index, segment] of segmentsOf(inTimeOrder(blocks.filter((b) => b.sessionId === id))).entries()) {
       const first = segment[0] as BlockRow;
-      if (!isExercise(first.module) || classOf(first) === 'warmup') continue;
+      if (!isExercise(first.module) || classIn(segment, session.kind, index) === 'warmup') continue;
       out.push(exerciseOutcome({ blocks: segment, items: [], history, now: reference }));
     }
   }

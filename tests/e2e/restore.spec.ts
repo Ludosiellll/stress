@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { ModuleId } from '../../src/engine/types';
 import { chooseExportFile, exportedFile, openApp, playSession } from './bot';
-import { E2E_URL, expect, freshPage, goTo, screenIs, startExercise, test } from './fixtures';
+import { E2E_URL, expect, freshPage, goTo, openProgress, screenIs, startExercise, test } from './fixtures';
 
 /**
  * Restore from an export file in the web build (Task 14): the file a page saved with «Экспорт данных» is loaded
@@ -21,6 +21,7 @@ async function freeTraining(page: Page, module: ModuleId): Promise<void> {
 /** The rows of «История сессий» as [date, type, blocks], or [] when there are none. */
 async function sessionLines(page: Page): Promise<string[][]> {
   await goTo(page, 'results');
+  await openProgress(page);
   await expect(page.getByRole('heading', { name: 'История сессий' })).toBeVisible();
   const rows = page.getByRole('table', { name: 'История сессий' }).locator('tbody tr');
   const lines: string[][] = [];

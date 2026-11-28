@@ -171,3 +171,13 @@ export function lineCount(element: Locator): Promise<number> {
     return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
   });
 }
+
+/**
+ * On «Результаты»: opens «Подробнее» (a click on its summary, unless it is open), where the 0.3.0 «Прогресс» lives
+ * (spec §7.11, section 6; ruling U-R38), and waits for it.
+ */
+export async function openProgress(page: Page): Promise<void> {
+  const more = page.locator('[data-screen="results"] > details');
+  if (!(await more.evaluate((el) => (el as HTMLDetailsElement).open))) await more.locator('summary').click();
+  await expect(page.getByRole('region', { name: 'Прогресс' })).toBeVisible();
+}

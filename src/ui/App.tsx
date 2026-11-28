@@ -9,19 +9,22 @@ import { bootstrap } from './bootstrap';
 import { dataAction, dataScreen } from './screenIds';
 import Free from './screens/Free';
 import Home from './screens/Home';
-import Progress from './screens/Progress';
+import Results from './screens/Results';
+import ResultsExercise from './screens/ResultsExercise';
+import type { ResultsExerciseId } from './resultsModel';
 import Session from './screens/Session';
 import Settings from './screens/Settings';
 import TopBar, { type Section } from './TopBar';
 
 /**
- * Current screen (spec §8.1): a section of the top bar, or a session with the section it was started from. Until task
- * U8a «Результаты» shows the 0.3.0 Progress screen, until U9 «Упражнения» the 0.3.0 free training; U8a and I4b add the
- * nested pages.
+ * Current screen (spec §8.1): a section of the top bar, a nested page, or a session with the section it was started
+ * from. Until U9 «Упражнения» shows the 0.3.0 free training; I4b adds the lesson page. «Результаты» back from the page of
+ * an exercise puts the focus on its row (`focus`).
  */
 type Route =
   | { screen: 'home' }
-  | { screen: 'results' }
+  | { screen: 'results'; focus?: ResultsExerciseId }
+  | { screen: 'results-exercise'; exercise: ResultsExerciseId }
   | { screen: 'exercises' }
   | { screen: 'settings' }
   | { screen: 'session'; plan: SessionPlan; from: 'home' | 'exercises'; otherCard?: PartId | null };
@@ -61,7 +64,18 @@ function Screens({ route, go, lock }: { route: Route; go: (next: Route) => void;
     case 'exercises':
       return <Free onStart={(plan) => { go({ screen: 'session', plan, from: 'exercises' }); }} />;
     case 'results':
-      return <Progress />;
+      return <Results {...(route.focus === undefined ? {} : { focus: route.focus })} onOpen={(exercise) => { go({ screen: 'results-exercise', exercise }); }} />;
+    case 'results-exercise': {
+      const { exercise } = route;
+      return (
+        <ResultsExercise
+          key={exercise}
+          exercise={exercise}
+          onBack={() => { go({ screen: 'results', focus: exercise }); }}
+          onStart={(plan) => { go({ screen: 'session', plan, from: 'exercises' }); }}
+        />
+      );
+    }
     case 'settings':
       return <Settings onNavLock={lock} />;
   }
@@ -111,7 +125,9 @@ export default function App({ platform: given }: AppProps) {
   // session, once the sections can load (the app's name is in the window title only, §7.13).
   return (
     <>
-      {boot.status === 'ready' && route.screen !== 'session' && <TopBar current={route.screen} onGo={goSection} locked={navLocked} />}
+      {boot.status === 'ready' && route.screen !== 'session' && (
+        <TopBar current={route.screen === 'results-exercise' ? 'results' : route.screen} onGo={goSection} locked={navLocked} />
+      )}
       <main className={route.screen === 'session' ? undefined : 'app-chrome'}>
         {boot.status === 'loading' && <p {...dataScreen('loading')}>Загрузка…</p>}
         {boot.status === 'failed' && (

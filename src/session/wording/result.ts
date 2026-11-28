@@ -86,7 +86,7 @@ export function dayMonth(d: Date): string {
  * « (12 ноября)» — the local day of `iso`; « (сегодня)» on the day of `today`; another year than `today`'s carries the
  * year, « (4 ноября 2025)» (ruling U-R23). Nothing for an unreadable date.
  */
-function dated(iso: string | null, today: Date): string {
+export function dated(iso: string | null, today: Date): string {
   const t = iso === null ? NaN : Date.parse(iso);
   if (Number.isNaN(t)) return '';
   const d = new Date(t);

@@ -239,12 +239,13 @@ describe('the variant (spec §7.2)', () => {
     const old = outcome([reaction('pzmr', { band: null, medianRt: 260 }), reaction('pzmr', { band: null, medianRt: 270 })]);
     expect(old.variant).toBe('none');
     expect(old.key?.value).toBe(265);
+    // «Реакция с выбором»: a training's first «Простая реакция» without a band is an old warm-up (U-R13).
     const history = historyOf([
-      [1, reaction('pzmr', { band: null, medianRt: 240 })],
-      [2, reaction('pzmr', { band: 0, medianRt: 300 })],
+      [1, reaction('szmr', { band: null, medianRt: 240 })],
+      [2, reaction('szmr', { band: 0, medianRt: 300 })],
     ]);
-    expect(history.get('pzmr|main|none')?.map((e) => e.value)).toEqual([240]);
-    expect(history.get('pzmr|main|band0')?.map((e) => e.value)).toEqual([300]);
+    expect(history.get('szmr|main|none')?.map((e) => e.value)).toEqual([240]);
+    expect(history.get('szmr|main|band0')?.map((e) => e.value)).toEqual([300]);
   });
 
   it('«Поиск чисел» (U-R11): the size of the most counted blocks, whatever was played', () => {
@@ -1209,24 +1210,24 @@ describe('the pinned export files of 0.2.0 and 0.3.0 (Review Focus 1, U-R13)', (
     expect([...checked].map((k) => k.split('|')[1])).toEqual(expect.arrayContaining(['main', 'boosted', 'long_run', 'set']));
   });
 
-  it('the 0.2.0 file: its blocks have no band — a variant of their own; its warm-ups, without a flag, are results of that variant (U-R13)', () => {
+  it('the 0.2.0 file: its blocks have no band — a variant of their own; its warm-ups, without a flag, are warm-ups (U-R13)', () => {
     const file = pinnedExport('export-0.2.0.json');
     const history = buildResultHistory(file.blocks, file.sessions);
     const keys = [...history.keys()];
     // 0.2.0 had no warm-up flag and no long runs.
-    expect(keys.filter((k) => k.includes('|warmup|') || k.includes('|long_run|'))).toEqual([]);
+    expect(keys.filter((k) => k.includes('|long_run|'))).toEqual([]);
     for (const m of BAND_MODULES) expect(keys.filter((k) => k.startsWith(`${m}|main|`)), m).toEqual([`${m}|main|none`]);
-    // Today: the warm-up of a 0.2.0 training (its first part, «Простая реакция» without a flag) enters «обычно» of the
-    // exercise as a separate part of pzmr|main|none, next to the free ones, and gets a card of its own.
-    // This pins what the stored rows give today. Task U8a must change it (ruling U-R13): an old unflagged warm-up may
-    // not enter the charts or «Лучший результат» of the exercise.
+    // The warm-up of a 0.2.0 training (its first part, «Простая реакция» without a flag and without a band) is read as the
+    // warm-up it was (ruling U-R13, task U8a): it is no result of pzmr|main|none — not in «обычно», the charts or
+    // «Лучший результат» — and gets no card; the free «Простая реакция» stays a main result.
     const trainings = file.sessions.filter((s) => s.kind === 'training');
     for (const s of trainings) {
       const first = file.blocks.find((b) => b.sessionId === s.id);
       expect(first?.module).toBe('pzmr');
       expect(first?.flags.includes('warmup')).toBe(false);
-      expect(history.get('pzmr|main|none')?.some((e) => e.sessionId === s.id), s.id).toBe(true);
-      expect(sessionOutcomes(file.blocks, file.sessions, [s.id])[0]).toMatchObject({ exercise: 'pzmr', identity: 'main', variant: 'none' });
+      expect(history.get('pzmr|main|none')?.some((e) => e.sessionId === s.id) ?? false, s.id).toBe(false);
+      expect(history.get('pzmr|warmup|all')?.some((e) => e.sessionId === s.id), s.id).toBe(true);
+      expect(sessionOutcomes(file.blocks, file.sessions, [s.id]).map((o) => o.exercise)).not.toContain('pzmr');
     }
     const later = Date.parse(file.blocks.at(-1)?.startedAt ?? '') + DAY_MS;
     const free = file.blocks.filter((b) => b.module === 'pzmr' && file.sessions.find((s) => s.id === b.sessionId)?.kind === 'free');
@@ -1241,6 +1242,29 @@ describe('the pinned export files of 0.2.0 and 0.3.0 (Review Focus 1, U-R13)', (
       now: new Date(later),
     });
     expect(banded).toMatchObject({ variant: 'band0', usual: null, verdict: 'first' });
+  });
+});
+
+describe('an old warm-up without its flag (ruling U-R13)', () => {
+  const old = (day: number, sessionId: string): BlockRow[] =>
+    onDay([reaction('pzmr', { band: null, medianRt: 250 }), reaction('pzmr', { band: null, medianRt: 252 }), reaction('szmr', { band: null, medianRt: 400 })], day, sessionId);
+
+  it('the first «Простая реакция» of a training, without a band, is the warm-up: no main result, no card', () => {
+    const blocks = old(1, 'A');
+    const history = buildResultHistory(blocks, [session('A', t(1))]);
+    expect([...history.keys()].sort()).toEqual(['pzmr|warmup|all', 'szmr|main|none']);
+    expect(sessionOutcomes(blocks, [session('A', t(1))], ['A']).map((o) => o.exercise)).toEqual(['szmr']);
+  });
+
+  it('a free «Простая реакция» without a band, a banded one first in a training and one later in it stay main results', () => {
+    const free = old(1, 'F');
+    const banded = onDay([reaction('pzmr', { band: 0, medianRt: 250 }), reaction('szmr', { medianRt: 400 })], 2, 'B');
+    const later = onDay([reaction('szmr', { band: null, medianRt: 400 }), reaction('pzmr', { band: null, medianRt: 250 })], 3, 'C');
+    const sessions = [session('F', t(1), { kind: 'free' }), session('B', t(2)), session('C', t(3))];
+    const history = buildResultHistory([...free, ...banded, ...later], sessions);
+    expect(history.get('pzmr|main|none')?.map((e) => e.sessionId)).toEqual(['F', 'C']);
+    expect(history.get('pzmr|main|band0')?.map((e) => e.sessionId)).toEqual(['B']);
+    expect(history.has('pzmr|warmup|all')).toBe(false);
   });
 });
 

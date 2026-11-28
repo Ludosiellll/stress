@@ -370,7 +370,11 @@ function History({ model }: { model: ProgressModel }) {
   );
 }
 
-export default function Progress() {
+/**
+ * The 0.3.0 «Прогресс». `embedded`: shown inside «Подробнее» of «Результаты» (spec §7.11, section 6; ruling U-R38) —
+ * the same screen without its own `data-screen`, which belongs to the page around it.
+ */
+export default function Progress({ embedded = false }: { embedded?: boolean } = {}) {
   const { repo } = useApp();
   const [model, setModel] = useState<ProgressModel | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -399,7 +403,7 @@ export default function Progress() {
     <section
       aria-label="Прогресс"
       className="progress"
-      {...dataScreen(error !== null && model === null ? 'load-error' : model === null ? 'loading' : 'results')}
+      {...(embedded ? {} : dataScreen(error !== null && model === null ? 'load-error' : model === null ? 'loading' : 'results'))}
     >
       <h2>Прогресс</h2>
       {error !== null && model === null ? (

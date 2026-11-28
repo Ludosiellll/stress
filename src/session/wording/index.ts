@@ -7,3 +7,4 @@ export * from './rest';
 export * from './result';
 export * from './service';
 export * from './task';
+export * from './results';

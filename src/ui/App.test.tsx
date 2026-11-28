@@ -70,8 +70,7 @@ describe('App', () => {
   it('the bar goes to each of the four sections and marks it; the section is the one of §8.1', async () => {
     await renderApp();
     go('Результаты');
-    expect(screen.getByRole('region', { name: 'Прогресс' })).toBeTruthy();
-    expect(await screen.findByRole('heading', { name: 'Контрольные диагностики' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Реакция и внимание' })).toBeTruthy();
     expect(current()).toBe('results');
     go('Упражнения');
     expect(await screen.findByRole('region', { name: 'Свободная тренировка' })).toBeTruthy();
@@ -125,6 +124,35 @@ describe('App', () => {
     await leaveSession();
     expect(shownScreen()).toBe('home');
     expect(current()).toBe('home');
+  });
+
+  it('«Результаты»: a row opens the page of its exercise, the bar still on «Результаты»; Esc goes back to the row (spec §8.1)', async () => {
+    await renderApp();
+    go('Результаты');
+    fireEvent.click(await screen.findByRole('button', { name: 'Поймай момент: ещё не тренировал' }));
+    await settleUntil(() => shownScreen() === 'results-exercise', 'the exercise page');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Поймай момент');
+    expect(current()).toBe('results');
+    await nextTask();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await settleUntil(() => shownScreen() === 'results', 'Results');
+    expect(document.activeElement?.getAttribute('data-exercise')).toBe('rdo');
+    // «Назад» does the same; the bar goes back to «Результаты» too.
+    fireEvent.click(screen.getByRole('button', { name: 'Поймай момент: ещё не тренировал' }));
+    await settleUntil(() => shownScreen() === 'results-exercise', 'the exercise page');
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+    await settleUntil(() => shownScreen() === 'results', 'Results');
+  });
+
+  it('«Тренировать отдельно» on the page of an exercise opens its free training; leaving it returns to «Упражнения»', async () => {
+    await renderApp();
+    go('Результаты');
+    fireEvent.click(await screen.findByRole('button', { name: 'Память: ещё не тренировал' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Тренировать отдельно (Enter)' }));
+    expect(await screen.findByRole('region', { name: 'Сессия' })).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Разделы' })).toBeNull();
+    await leaveSession();
+    expect(await screen.findByRole('region', { name: 'Свободная тренировка' })).toBeTruthy();
   });
 
   it('a module chosen in «Упражнения» opens the session screen without the bar; leaving it returns to «Упражнения»', async () => {
@@ -208,6 +236,7 @@ describe('worldOf (spec §9.2)', () => {
 
   it('every section outside a session is paper', () => {
     for (const screen of ['home', 'results', 'exercises', 'settings'] as const) expect(worldOf({ screen })).toBe('paper');
+    expect(worldOf({ screen: 'results-exercise', exercise: 'pzmr' })).toBe('paper');
   });
 });
 

@@ -440,3 +440,169 @@
   font: inherit;
   cursor: pointer;
 }
+
+/* ---------- «Результаты» (§7.11, §9.5; mockup frame 8: .sec, .row, .rows-2, .rows-link, .sec-note) ---------- */
+
+/* The 640 px column of the sections. */
+:where(.app-chrome) .results-page {
+  width: 640px;
+  max-width: calc(100% - 32px);
+  margin: 0 auto;
+  padding-bottom: 40px;
+}
+
+:where(.app-chrome) .results-page .sec {
+  margin-top: 36px;
+}
+
+:where(.app-chrome) .results-page .sec h2 {
+  margin: 0 0 10px;
+  font: 600 20px/1.3 var(--font-ui);
+}
+
+/* A row is a button (Tab reaches it, Enter opens its page) drawn as the line of a table. */
+:where(.app-chrome) .results-page .row {
+  display: grid;
+  grid-template-columns: 1fr auto 138px;
+  gap: 20px;
+  align-items: baseline;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 9px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font: 400 17px/1.55 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+:where(.app-chrome) .results-page .row:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+:where(.app-chrome) .results-page button.row:hover > :first-child {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+:where(.app-chrome) .results-page .row .num {
+  font: 500 16px/1.55 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  word-spacing: -0.18em;
+}
+
+/* «ещё не тренировал», «давно не тренировал» in the column of numbers. */
+:where(.app-chrome) .results-page .rows-2 .row:not(.is-head) > :nth-child(2):not(.num) {
+  color: var(--text-soft);
+  font-size: 16px;
+}
+
+:where(.app-chrome) .results-page .row > :last-child {
+  text-align: right;
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .results-page .row.is-head {
+  padding: 0 0 6px;
+  border: 0;
+  font-size: 14px;
+  color: var(--text-soft);
+  cursor: default;
+}
+
+:where(.app-chrome) .results-page .rows-2 .row {
+  grid-template-columns: 1fr 168px 138px 58px;
+  gap: 16px;
+}
+
+:where(.app-chrome) .results-page .rows-2 .row > :nth-child(n + 2) {
+  text-align: right;
+}
+
+:where(.app-chrome) .results-page .rows-2 .row > :nth-child(3) {
+  color: var(--text-soft);
+}
+
+/* «сравнить пока не с чем»: no number two weeks ago, the word takes both last columns. */
+:where(.app-chrome) .results-page .rows-2 .row > .is-wide {
+  grid-column: 3 / -1;
+}
+
+:where(.app-chrome) .results-page .rows-link .row {
+  display: block;
+}
+
+:where(.app-chrome) .results-page .rows-link .row > span {
+  display: block;
+  text-align: left;
+  color: var(--text);
+}
+
+:where(.app-chrome) .results-page .sec-note {
+  margin: 8px 0 0;
+  font-size: 16px;
+  color: var(--text-soft);
+}
+
+/* «Подробнее»: the old «Прогресс», up to 880 px wide around the centre of the column (§9.5). */
+:where(.app-chrome) .results-more {
+  margin-top: 36px;
+}
+
+:where(.app-chrome) .results-more > .progress {
+  width: min(880px, 100vw - 32px);
+  margin-left: calc(50% - min(440px, 50vw - 16px));
+}
+
+/* The page of an exercise: the name, the alias, one chart, «Обычно», «Лучший», «Тренировать отдельно». */
+:where(.app-chrome) .results-exercise {
+  padding-top: 16px;
+  padding-bottom: 24px;
+}
+
+:where(.app-chrome) .results-exercise .back {
+  font-size: 16px;
+}
+
+:where(.app-chrome) .results-exercise .t-title {
+  margin: 16px 0 0;
+}
+
+:where(.app-chrome) .results-exercise .alias {
+  margin: 6px 0 0;
+  color: var(--text-soft);
+  font-size: 16px;
+}
+
+:where(.app-chrome) .results-exercise .ex-chart {
+  margin-top: 24px;
+  padding: 16px 24px;
+}
+
+:where(.app-chrome) .results-exercise .ex-chart .chart svg {
+  max-width: 400px;
+  margin: 0 auto;
+}
+
+:where(.app-chrome) .results-exercise .chart-note {
+  margin: 0;
+  color: var(--text-soft);
+}
+
+:where(.app-chrome) .results-exercise .ex-lines {
+  margin-top: 16px;
+}
+
+:where(.app-chrome) .results-exercise .ex-lines p {
+  margin: 0 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.app-chrome) .results-exercise .btn {
+  margin-top: 20px;
+}
