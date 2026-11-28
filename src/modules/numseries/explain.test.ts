@@ -134,12 +134,13 @@ const EXPECTED: Readonly<Record<Exclude<FamilyId, 'powstep' | 'twostep' | 'digit
       // The generated second-order letters grow by one place a step.
       const shifts = d.slice(0, -1);
       expect(constant(diffs(d)) && at(diffs(d), 0) === 1).toBe(true);
-      const line = `Буквы сдвигаются по алфавиту на ${shifts.join(', ')} ${places(at(shifts, shifts.length - 1))} — каждый раз на одно больше. Следующий сдвиг — на ${String(d.at(-1))}: после ${last} — ${answer}.`;
+      const line = `Сдвиг по алфавиту растёт на одно: ${shifts.join(', ')} ${places(at(shifts, shifts.length - 1))}. Следующий — на ${String(d.at(-1))}: после ${last} — ${answer}.`;
       return { line, rule: 'second' };
     }
     expect(constant(diffs(evens(t))) && constant(diffs(odds(t)))).toBe(true);
     const shown = t.slice(0, -1).map(letter);
-    return { line: `Здесь два ряда букв через одну: ${evens(shown).join(', ')} и ${odds(shown).join(', ')}. Нужная буква — из второго: ${answer}.`, rule: 'alt' };
+    const sameSeries = letter(at(t, t.length - 3));
+    return { line: `Здесь два ряда букв через одну: ${evens(shown).join(', ')} и ${odds(shown).join(', ')}. Нужная буква — из второго: после ${sameSeries} — ${answer}.`, rule: 'alt' };
   },
   addsub: (t) => {
     const d = diffs(t);
@@ -246,7 +247,7 @@ describe('explainSeries', () => {
 
   it('says which of two series through one the answer belongs to: the first when it stands at an even place', () => {
     expect(explainSeries('alt', [1, 10, 3, 20, 5, 30], 7)).toEqual(['Здесь два ряда через один: 1, 3, 5 и 10, 20, 30. Нужное число — из первого: 5 + 2 = 7.', 'Ответ: 7.']);
-    expect(explainSeries('letters', [1, 10, 3, 12, 5, 14], 7)).toEqual(['Здесь два ряда букв через одну: А, В, Д и Й, Л, Н. Нужная буква — из первого: Ж.', 'Ответ: Ж.']);
+    expect(explainSeries('letters', [1, 10, 3, 12, 5, 14], 7)).toEqual(['Здесь два ряда букв через одну: А, В, Д и Й, Л, Н. Нужная буква — из первого: после Д — Ж.', 'Ответ: Ж.']);
   });
 
   it('counts the letters skipped by a long letter step', () => {
@@ -267,9 +268,9 @@ describe('explainSeries', () => {
     expect(explainSeries('powers', [10, 17, 26, 37, 50], 65)).toEqual(['Это квадраты чисел подряд, к каждому прибавлено 1: 8² + 1 = 65.', 'Ответ: 65.']);
     expect(explainSeries('opcycle', [2, 5, 10, 13, 26, 29], 58)).toEqual(['Действия чередуются: +3, ×2. Сейчас очередь ×2: 29 × 2 = 58.', 'Ответ: 58.']);
     expect(explainSeries('letters', [5, 4, 3, 2], 1)).toEqual(['Буквы идут подряд, назад по алфавиту: после Б — А.', 'Ответ: А.']);
-    expect(explainSeries('letters', [2, 4, 7, 11, 16, 22], 29)).toEqual(['Буквы сдвигаются по алфавиту на 2, 3, 4, 5, 6 мест — каждый раз на одно больше. Следующий сдвиг — на 7: после Х — Ь.', 'Ответ: Ь.']);
-    expect(explainSeries('letters', [1, 2, 5, 10], 17)).toEqual(['Буквы сдвигаются по алфавиту на 1, 3, 5 мест — каждый раз на 2 больше. Следующий сдвиг — на 7: после Й — Р.', 'Ответ: Р.']);
-    expect(explainSeries('letters', [1, 5, 8, 10], 11)).toEqual(['Буквы сдвигаются по алфавиту на 4, 3, 2 места — каждый раз на одно меньше. Следующий сдвиг — на 1: после Й — К.', 'Ответ: К.']);
+    expect(explainSeries('letters', [2, 4, 7, 11, 16, 22], 29)).toEqual(['Сдвиг по алфавиту растёт на одно: 2, 3, 4, 5, 6 мест. Следующий — на 7: после Х — Ь.', 'Ответ: Ь.']);
+    expect(explainSeries('letters', [1, 2, 5, 10], 17)).toEqual(['Сдвиг по алфавиту растёт на 2: 1, 3, 5 мест. Следующий — на 7: после Й — Р.', 'Ответ: Р.']);
+    expect(explainSeries('letters', [1, 5, 8, 10], 11)).toEqual(['Сдвиг по алфавиту уменьшается на одно: 4, 3, 2 места. Следующий — на 1: после Й — К.', 'Ответ: К.']);
     expect(explainSeries('addsub', [10, 15, 12, 17, 14, 19], 16)).toEqual(['Шаги повторяются: +5, −3. Следующий шаг −3: 19 − 3 = 16.', 'Ответ: 16.']);
     expect(explainSeries('primes', [4, 6, 8, 12, 14], 18)).toEqual(['Это простые числа подряд, к каждому прибавлено 1: 17 + 1 = 18.', 'Ответ: 18.']);
     expect(explainSeries('primes', [2, 5, 11, 17], 23)).toEqual(['Это простые числа через одно: после 17 пропускаем 19, дальше 23.', 'Ответ: 23.']);

@@ -312,7 +312,9 @@ const CANDIDATES: Readonly<Record<Kind, (rng: Rng) => Candidate>> = {
 
 /**
  * A candidate near `targetD`, or null: the spoiled term repeats another shown term (the solution names it by its value),
- * or the series has not exactly one place and one value that a rule of the four classes restores (soleRepair).
+ * or the series has not exactly one place and one value that a rule restores (soleRepair): a rule of the four classes of
+ * the table or of the two classes trained elsewhere (L-R30) — steps repeating in a cycle of two and the sums
+ * t_{i−1} + k·t_{i−2} + c, k ∈ {1, 2}.
  */
 function build(rng: Rng, targetD: number): TaskDraft | null {
   const { stage, d, kind } = pickStage(STAGES, targetD, rng);

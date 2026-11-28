@@ -179,12 +179,12 @@ const EXPLAIN: Readonly<Partial<Record<FamilyId, Explain>>> = {
     if (t.length >= 5 && follows(d, 2, (i) => at(d, i - 1) + e)) {
       const shifts = d.slice(0, -1);
       const places = plural(Math.abs(at(shifts, shifts.length - 1)), 'место', 'места', 'мест');
-      const growth = `каждый раз на ${Math.abs(e) === 1 ? 'одно' : ruInt(Math.abs(e))} ${e > 0 ? 'больше' : 'меньше'}`;
-      return `Буквы сдвигаются по алфавиту на ${list(shifts)} ${places} — ${growth}. Следующий сдвиг — на ${ruInt(at(d, d.length - 1))}: ${after}.`;
+      const growth = `${e > 0 ? 'растёт' : 'уменьшается'} на ${Math.abs(e) === 1 ? 'одно' : ruInt(Math.abs(e))}`;
+      return `Сдвиг по алфавиту ${growth}: ${list(shifts)} ${places}. Следующий — на ${ruInt(at(d, d.length - 1))}: ${after}.`;
     }
     if (t.length >= 7 && arithmetic(evens(t)) && arithmetic(odds(t))) {
       const shown = t.slice(0, -1).map(letter);
-      return `Здесь два ряда букв через одну: ${evens(shown).join(', ')} и ${odds(shown).join(', ')}. Нужная буква — из ${whichSeries(t)}: ${letter(answerOf(t))}.`;
+      return `Здесь два ряда букв через одну: ${evens(shown).join(', ')} и ${odds(shown).join(', ')}. Нужная буква — из ${whichSeries(t)}: после ${letter(before(t, 2))} — ${letter(answerOf(t))}.`;
     }
     return null;
   },

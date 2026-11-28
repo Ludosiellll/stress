@@ -21,7 +21,9 @@ const pow = (x: Frac, k: number): Frac => Array.from({ length: k }, () => x).red
 // ---------------------------------------------------------------------------------------------------------------
 // The test's own exhaustive check (G5), on BigInt fractions: the four classes of the table of §2.11 — an arithmetic
 // progression, a repeating triple, fractions 1/n with denominators in an arithmetic progression, a geometric
-// progression or a series with second differences — with any rational parameters.
+// progression or a series with second differences — and the two rejection-only classes the user trains elsewhere
+// (L-R30): steps repeating in a cycle of two and t_i = t_{i−1} + k·t_{i−2} + c with k ∈ {1, 2} and any c; all with
+// any rational parameters.
 
 interface Pt {
   i: number;
