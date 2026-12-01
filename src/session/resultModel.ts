@@ -18,7 +18,7 @@ import {
 } from '../engine/types';
 import { EPS, higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf, whole, type KeyKind, type VerdictId } from '../engine/verdict';
 import { targetDifficulty } from '../engine/elo';
-import { EXERCISE_D_RANGE, structTargetFor } from '../engine/logicPace';
+import { EXERCISE_D_RANGE, PACE_STEP_D, structTargetFor } from '../engine/logicPace';
 import { SERIES_KIND_D_MIN, TRAINING_SERIES_PATTERNS } from '../modules/numseries/tasks';
 import { definitionOf } from '../modules/tasks/registry';
 import type { TaskItem } from '../modules/tasks/types';
@@ -837,21 +837,20 @@ function setTarget(exercise: ExerciseId, rating: number, pace: number): number {
 }
 
 /**
- * §7.5, sets: what the next set will ask against this one (0.5.1) — the target of the set (setTarget) and the time (the
- * pace) of the rating and the pace before the first block of the result and after its last (summaryJson). Harder: the
- * target rose by 15 or more or the pace rose (less time), and neither the target fell by 15 nor the pace; easier the
- * mirror; else — the floors included, where neither moves — the same, with no reason. None for a block without them
- * (number series of 0.3.0).
+ * §7.5, sets: what the next set will ask against this one (0.5.1) — one number for the structure and the time: the target
+ * of the set (setTarget) plus PACE_STEP_D per step of the pace (a step of the pace is that much D_eff: the time × 2^(−1/4)),
+ * of the rating and the pace before the first block of the result and after its last (summaryJson). Harder when it rose by
+ * 15 or more, easier when it fell by 15 or more, else the same, with no reason — at the floors, where neither moves, too;
+ * less time with a structure 50 lower is the same. None for a block without them (number series of 0.3.0).
  */
 function setDifficulty(s: Selection, verdict: Verdict | null): ExerciseOutcome['difficulty'] {
   const first = s.result[0]?.summary ?? null;
   const last = s.result.at(-1)?.summary ?? null;
   const [rb, ra, pb, pa] = [num(first, 'ratingBefore'), num(last, 'ratingAfter'), num(first, 'paceBefore'), num(last, 'paceAfter')];
   if (rb === null || ra === null || pb === null || pa === null) return null;
-  const moved = setTarget(s.exercise, ra, pa) - setTarget(s.exercise, rb, pb);
-  const up = moved >= TARGET_STEP - EPS || pa > pb;
-  const down = moved <= -TARGET_STEP + EPS || pa < pb;
-  const change = up && !down ? 'harder' : down && !up ? 'easier' : 'same';
+  const ask = (rating: number, pace: number): number => setTarget(s.exercise, rating, pace) + PACE_STEP_D * pace;
+  const moved = ask(ra, pa) - ask(rb, pb);
+  const change = moved >= TARGET_STEP - EPS ? 'harder' : moved <= -TARGET_STEP + EPS ? 'easier' : 'same';
   // A set's «сложнее» while worse speaks of the recent sets, never of today's count (U-R35): no tip is passed.
   return { change, reason: reasonOf(s, change, verdict, false, null) };
 }

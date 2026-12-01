@@ -1431,7 +1431,7 @@ describe('«Счёт и логика» sets: the tip (spec §7.4)', () => {
 describe('«Счёт и логика» sets: the difficulty in words (spec §7.5)', () => {
   const change = (state: Parameters<typeof logicSet>[2], history: ResultHistory = new Map()): ExerciseOutcome['difficulty'] => outcome([logicSet('mental', ALL_RIGHT(10), state)], history).difficulty;
 
-  it('harder: the target of the next set rose by 15 or more or the pace rose, and neither fell; easier the mirror; otherwise the same', () => {
+  it('harder: what the next set asks (its target + 50 per step of the pace) rose by 15 or more; easier the mirror; otherwise the same', () => {
     // The target is structTargetFor(rating, pace, range) (0.5.1): at pace 0 it moves with the rating.
     expect(change({ ratingBefore: 1000, ratingAfter: 1015 })).toEqual({ change: 'harder', reason: null });
     expect(change({ ratingBefore: 1000, ratingAfter: 1014.9 })).toEqual({ change: 'same', reason: null });
@@ -1440,7 +1440,10 @@ describe('«Счёт и логика» sets: the difficulty in words (spec §7.5
     expect(change({ paceBefore: 1, paceAfter: 2, ratingBefore: 1000, ratingAfter: 985 })).toEqual({ change: 'same', reason: null });
     expect(change({ ratingBefore: 1000, ratingAfter: 985 })?.change).toBe('easier');
     expect(change({ paceBefore: 2, paceAfter: 1, ratingBefore: 1000, ratingAfter: 950 })?.change).toBe('easier');
-    expect(change({ paceBefore: 2, paceAfter: 1, ratingBefore: 1000, ratingAfter: 1020 })).toEqual({ change: 'same', reason: null });
+    // More time (pace 2 → 1) but a structure 70 higher (709 → 779): it asks 20 more than before (809 → 829).
+    expect(change({ paceBefore: 2, paceAfter: 1, ratingBefore: 1000, ratingAfter: 1020 })).toEqual({ change: 'harder', reason: null });
+    // A pace rise with a small rating rise (the review's case): less time, a structure 20 lower, 30 more in all — harder.
+    expect(change({ paceBefore: 1, paceAfter: 2, ratingBefore: 1000, ratingAfter: 1030 })).toEqual({ change: 'harder', reason: null });
   });
 
   it('what the next set asks (0.5.1): less time with a target 50 lower, or more time with a target 50 higher, is the same', () => {
