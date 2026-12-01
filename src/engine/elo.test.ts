@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   R0,
+  TARGET_GAP,
   expectedScore,
   familyWeights,
   pickWeighted,
@@ -33,6 +34,11 @@ describe('expectedScore', () => {
 describe('targetDifficulty', () => {
   it('sits 400·log10(3) below the rating', () => {
     expect(targetDifficulty(1000)).toBeCloseTo(1000 - 400 * Math.log10(3), 12);
+  });
+
+  it('the gap is exported as TARGET_GAP: the start rating of an exercise is its lowest D + TARGET_GAP (0.5.1, G2)', () => {
+    expect(TARGET_GAP).toBeCloseTo(400 * Math.log10(3), 12);
+    expect(targetDifficulty(700 + TARGET_GAP)).toBeCloseTo(700, 9);
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { deriveModuleStates, MODULE_IDS, storedBand } from '../engine/derive';
 import type { ExerciseState } from '../engine/deriveLogic';
-import type { Rating } from '../engine/elo';
+import { TARGET_GAP, type Rating } from '../engine/elo';
 import type { ModuleState } from '../engine/planner';
 import { LOG_LIMIT, type Repository } from './repository';
 import { LOGIC_EXERCISE_IDS, type FlaggedItem, type LogicExerciseId, type SeriesRatingKey } from '../engine/types';
@@ -612,12 +612,13 @@ export function repositoryContract(make: () => Promise<Repository>): void {
       expect([...(await repo.getRatings()).keys()]).toEqual(['s_replace', 'letters']);
     });
 
-    it('exercise states: without a cache each of the nine is at 1000, n 0, pace 0, an empty window, never trained, no sets (spec §10.4)', async () => {
+    it('exercise states: without a cache each of the nine is at its start — pace −4, 1000 («Устный счёт» 700 + TARGET_GAP), n 0, an empty window, never trained, no sets (spec §10.4, 0.5.1 G1–G2)', async () => {
       const repo = await make();
       const states = await repo.getExerciseStates();
       expect(Object.keys(states)).toEqual([...LOGIC_EXERCISE_IDS]);
       for (const exercise of LOGIC_EXERCISE_IDS) {
-        expect(states[exercise], exercise).toEqual({ exercise, rating: 1000, n: 0, pace: 0, paceWindow: [], lastTrainedAt: null, sets: 0 });
+        const rating = exercise === 'mental' ? 700 + TARGET_GAP : 1000;
+        expect(states[exercise], exercise).toEqual({ exercise, rating, n: 0, pace: -4, paceWindow: [], lastTrainedAt: null, sets: 0 });
       }
     });
 

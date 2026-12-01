@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { expectedScore } from '../../src/engine/elo';
-import { EXERCISE_D_RANGE, desiredPace } from '../../src/engine/logicPace';
+import { EXERCISE_D_RANGE, PACE_MIN, desiredPace } from '../../src/engine/logicPace';
 import { SEEDS, playExercise, setsOf, type Run } from './models/logicLearner';
 
 /** The run of logic-ladder: 40 sets of 20 tasks of «Устный счёт». */
 const ITEMS = 800;
 /** The inaccurate learner never solves more than 65 % of the tasks. */
 const INACCURATE_CAP = 0.65;
-/** From this task on the inaccurate learner plays at pace 0. */
+/** From this task on the inaccurate learner plays below pace 0, mostly at PACE_MIN (0.5.1). */
 const SETTLED_AFTER = 100;
+/** The accurate learner leaves PACE_MIN and reaches pace 0 within his first 8 sets (160 tasks). */
+const PACE_ZERO_BY_SET = 8;
 /** §4.3: the window holds the successes since the last change of the pace, at most the last 20. */
 const WINDOW = 20;
 
@@ -53,9 +55,10 @@ function judged(run: Run): { pace: number; paceAfter: number; rating: number; se
 }
 
 describe('logic pace on mental arithmetic: the limit shortens only at high accuracy (logic-pace, §4.10)', () => {
-  // Seeds 1–10: the pace rises 93 times and falls 52 times; 48 sets (1–11 a seed) stand below the desired pace at a window
-  // accuracy under 0.85 and do not rise; the highest pace 4–5, the shortest limit 4.2 s. The inaccurate learner's rating
-  // stays below 1030.
+  // Seeds 1–10 (0.5.1, from pace −4): the pace rises 139 times and falls 58 times; it reaches 0 in set 5–8 and first
+  // passes it at task 201–301; 50 sets (2–7 a seed) stand below the desired pace at a window accuracy under 0.85 and do
+  // not rise; the highest pace 4–5, the shortest limit 4.2 s. The inaccurate learner's rating stays below 850; after task
+  // 100 his pace is −4 on 91 % of his tasks and never above −1.
   it('every rise of the pace comes at window accuracy ≥ 0.85, and a set below the desired pace under 0.85 never rises', () => {
     let rises = 0;
     let blocked = 0;
@@ -94,11 +97,11 @@ describe('logic pace on mental arithmetic: the limit shortens only at high accur
 
   it('every limit the session layer gives is max(4000, round100(base · 2^(−pace/4))) at the pace of its set', () => {
     for (const [i, run] of runs('accurate').entries()) {
-      let pace = 0;
+      let pace = PACE_MIN;
       for (const set of setsOf(run)) {
         for (const t of set) {
           const label = `seed ${String(SEEDS[i])}, task ${String(t.n)}`;
-          // The pace of the set is the pace the set before it left (0 for the first set).
+          // The pace of the set is the pace the set before it left (PACE_MIN for the first set, 0.5.1).
           expect(t.pace, label).toBe(pace);
           expect(t.limitMs, label).toBe(specLimitMs(t.baseLimitMs, pace));
           // The stored row carries the same limit and the D_eff of §4.3: D + 200·log2(base / limit).
@@ -112,20 +115,41 @@ describe('logic pace on mental arithmetic: the limit shortens only at high accur
         pace = set[0]?.paceAfter ?? pace;
       }
     }
-    // The check is not empty: some limits are shortened.
+    // The check is not empty: some limits are shortened, and the first ones are twice the base.
     expect(runs('accurate').some((run) => run.tasks.some((t) => t.limitMs < t.baseLimitMs))).toBe(true);
+    expect(runs('accurate').every((run) => run.tasks.filter((t) => t.set === 0).every((t) => t.limitMs === 2 * t.baseLimitMs))).toBe(true);
   });
 
-  it('an inaccurate learner (solves at most 65 %) stays below the rating where the pace could rise and keeps the full limits after task 100', () => {
+  it('the accurate learner starts at twice the time, reaches pace 0 within his first 8 sets and later the desired pace of his rating (0.5.1)', () => {
+    for (const [i, run] of runs('accurate').entries()) {
+      const label = `seed ${String(SEEDS[i])}`;
+      const sets = judged(run);
+      expect(sets[0]?.pace, label).toBe(PACE_MIN);
+      const zero = sets.findIndex((s) => s.pace >= 0);
+      expect(zero, label).toBeGreaterThan(0);
+      expect(zero, label).toBeLessThan(PACE_ZERO_BY_SET);
+      // The gentle start does not hold him back: a set later on plays at the pace his rating asks for, above 0.
+      expect(sets.some((s) => s.pace > 0 && s.pace >= desiredAt(s.rating)), label).toBe(true);
+    }
+  });
+
+  it('an inaccurate learner (solves at most 65 %) stays below the rating where the pace could rise and keeps more than the base time after task 100', () => {
     // This shows the limits at a low rating, not the accuracy gate: below rating 1191 the desired pace is 0 whatever the
-    // accuracy. The gate is the first test of this file.
+    // accuracy. The gate is the first test of this file. Below 70 % the pace falls to PACE_MIN, twice the base time
+    // (0.5.1); a lucky window lifts it a step or two, the next falls back.
+    let atMin = 0;
+    let after = 0;
     for (const [i, run] of runs('inaccurate').entries()) {
       for (const t of run.tasks.filter((x) => x.n > SETTLED_AFTER)) {
         const label = `seed ${String(SEEDS[i])}, task ${String(t.n)}`;
         expect(desiredAt(t.rating), label).toBe(0);
-        expect(t.pace, label).toBe(0);
-        expect(t.limitMs, label).toBe(t.baseLimitMs);
+        expect(t.pace, label).toBeLessThan(0);
+        expect(t.limitMs, label).toBe(specLimitMs(t.baseLimitMs, t.pace));
+        expect(t.limitMs, label).toBeGreaterThan(t.baseLimitMs);
+        after++;
+        if (t.pace === PACE_MIN) atMin++;
       }
     }
+    expect(atMin / after).toBeGreaterThan(0.8);
   });
 });

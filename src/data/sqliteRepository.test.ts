@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { TARGET_GAP } from '../engine/elo';
 import { applyMigrations, openSqlJs, sqlJsExecutor } from '../testing/sqlJsExecutor';
 import { repositoryContract, block, session, trial, item } from './repository.contract';
 import { SqliteRepository } from './sqliteRepository';
@@ -208,7 +209,8 @@ describe('SqliteRepository (sql.js)', () => {
       sets: 1,
       updated: 'text',
     });
-    expect(rows[0]).toMatchObject({ rating: 1000, n: 0, pace: 0, pace_window_json: '[]', last_trained_at: null, sets: 0 });
+    // «Устный счёт» at its start (0.5.1): 700 + TARGET_GAP and pace −4, a negative pace in the INTEGER column as it is.
+    expect(rows[0]).toMatchObject({ rating: 700 + TARGET_GAP, n: 0, pace: -4, pace_window_json: '[]', last_trained_at: null, sets: 0 });
     await exec.execute(
       "INSERT INTO exercise_state (exercise, rating, n, pace, pace_window_json, last_trained_at, sets, updated_at) VALUES ('figures', 1, 1, 1, '[]', NULL, 1, 'x')",
     );

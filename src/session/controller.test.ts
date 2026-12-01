@@ -20,7 +20,7 @@ import {
 import { localDayNumber } from '../engine/dates';
 import { planMock, type PartId } from '../engine/dayPlan';
 import { applySet, defaultExerciseState, type ExerciseState } from '../engine/deriveLogic';
-import { EXERCISE_D_RANGE, structTargetFor, taskLimitMs } from '../engine/logicPace';
+import { EXERCISE_D_RANGE, PACE_MIN, structTargetFor, taskLimitMs } from '../engine/logicPace';
 import { MOCK_E2E_SLOTS, mockLimitMs, mockSlotNumbers } from '../engine/mockPlan';
 import { currentPhase, type PhaseInfo } from '../engine/phases';
 import { planFree, planFreeSet, planTraining, type ModuleState, type Segment, type SessionPlan, type TestFormatId } from '../engine/planner';
@@ -4870,8 +4870,11 @@ describe('SessionController — sets of «Счёт и логика» (§11.4, ta
     // The rows of the tasks as setRows makes them, and the JSON of §10.3.
     expect(first.items.map((i) => [i.family, i.seed, i.correct])).toEqual(mental.items.map((it, k) => [it.task.pattern, it.task.seed, k !== 2 && k !== 7]));
     expect(first.items.every((i) => i.answerText !== null && i.dEff !== null)).toBe(true);
-    expect(JSON.parse(first.row.paramsJson)).toEqual({ exercise: 'mental', items: 20, structTarget: structTargetFor(1000, 0, EXERCISE_D_RANGE.mental), pace: 0, limits: mental.items.map((i) => i.timeLimitMs) });
-    expect(JSON.parse(first.row.summaryJson)).toMatchObject({ correct: 18, total: 20, timeouts: 0, skipped: 2, ratingBefore: 1000, paceBefore: 0 });
+    // A new «Устный счёт» (0.5.1): its start rating, target 700, pace PACE_MIN.
+    const start = defaultExerciseState('mental').rating;
+    expect(JSON.parse(first.row.paramsJson)).toEqual({ exercise: 'mental', items: 20, structTarget: structTargetFor(start, PACE_MIN, EXERCISE_D_RANGE.mental), pace: PACE_MIN, limits: mental.items.map((i) => i.timeLimitMs) });
+    expect(structTargetFor(start, PACE_MIN, EXERCISE_D_RANGE.mental)).toBeCloseTo(700, 9);
+    expect(JSON.parse(first.row.summaryJson)).toMatchObject({ correct: 18, total: 20, timeouts: 0, skipped: 2, ratingBefore: start, paceBefore: PACE_MIN });
     // The caches are those of applySet over the stored rows (§4.9).
     const after = applySet(defaultExerciseState('mental'), new Map(), { blockId: first.row.id, exercise: 'mental', startedAt: first.row.startedAt }, setDeriveItems(first.row.id, 'mental', first.items));
     expect((await repo.getExerciseStates()).mental).toEqual(after.state);
@@ -4884,7 +4887,7 @@ describe('SessionController — sets of «Счёт и логика» (§11.4, ta
 
   it('a set from «Упражнения» moves the rating and the pace of its exercise (§4.7): ten successes after nine raise the pace', async () => {
     const repo = new MemoryRepository();
-    const before: ExerciseState = { ...defaultExerciseState('percent'), rating: 1500, n: 40, paceWindow: Array<boolean>(9).fill(true), sets: 4 };
+    const before: ExerciseState = { ...defaultExerciseState('percent'), rating: 1500, n: 40, pace: 0, paceWindow: Array<boolean>(9).fill(true), sets: 4 };
     await repo.saveExerciseStates({ ...(await repo.getExerciseStates()), percent: before });
     const h = await begin(planFreeSet('percent', 3), { repo });
     h.c.ackInstruction();

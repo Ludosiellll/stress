@@ -6,7 +6,7 @@ import type { LogicItemRow } from '../data/rows';
 import { localDayNumber } from '../engine/dates';
 import { applySet, defaultExerciseState, deriveExerciseStates, patternStats, type ExerciseState, type LogicDeriveItem, type SetBoundary } from '../engine/deriveLogic';
 import { R0, targetDifficulty, updateRating, type Rating } from '../engine/elo';
-import { EXERCISE_D_RANGE, PACE_MAX, PACE_MAX_SERIES, desiredPace, paceAfterSet, structTargetFor, taskEffectiveDifficulty, taskLimitMs } from '../engine/logicPace';
+import { EXERCISE_D_RANGE, PACE_MAX, PACE_MAX_SERIES, PACE_MIN, desiredPace, paceAfterSet, structTargetFor, taskEffectiveDifficulty, taskLimitMs } from '../engine/logicPace';
 import { composeSet } from '../engine/logicSet';
 import { dueReviews, reviewChains } from '../engine/review';
 import { createRng, deriveSeed } from '../engine/rng';
@@ -52,7 +52,7 @@ afterEach(() => {
   setActiveBanks(null);
 });
 
-/** A context of `exercise` with no history: rating 1000, pace 0, nothing seen, nothing flagged. */
+/** A context of `exercise` with no history: its start state (pace −4; rating 1000, «Устный счёт» ≈ 891), nothing seen, nothing flagged. */
 function ctxOf(exercise: LogicExerciseId, over: Partial<SetContext> = {}): SetContext {
   return {
     exercise,
@@ -317,9 +317,13 @@ describe('buildSet (spec §4.4, §4.6, U-R32)', () => {
   });
 
   it('lessons: the lessons of the kinds of the set not yet seen, in the order the kinds appear, at most two', () => {
+    // m_chain (dMin 850) waits until the target of «Устный счёт» is 800 or more (G3, 0.5.1): from rating 1000 at pace 0
+    // (target ≈ 809) it can come; a new learner (target 700) has no lesson yet.
+    for (let blockSeed = 1; blockSeed <= 6; blockSeed++) expect(buildSet(ctxOf('mental', { size: 20, blockSeed })).lessons).toEqual([]);
+    const state: ExerciseState = { ...defaultExerciseState('mental'), rating: 1000, pace: 0 };
     let found = false;
     for (let blockSeed = 1; blockSeed <= 30 && !found; blockSeed++) {
-      const ctx = ctxOf('mental', { size: 20, blockSeed });
+      const ctx = ctxOf('mental', { size: 20, blockSeed, state });
       const built = buildSet(ctx);
       const hasChain = built.items.some((i) => i.task.pattern === 'm_chain');
       expect(built.lessons).toEqual(hasChain ? ['chain'] : []);
@@ -396,12 +400,52 @@ describe('buildSet (spec §4.4, §4.6, U-R32)', () => {
     const ctx = ctxOf('numseries', { size: 10, ratings, state, history, sessionKinds, blockSeed: 9 });
     const due = dueReviews(reviewChains(reviewInputs(history, sessionKinds, [])), TRAINING_SERIES_PATTERNS, TODAY);
     expect(due).toHaveLength(1);
-    const expected = composeSeriesSet({ size: 10, rng: createRng(deriveSeed(9, 'set')), ratings, pace: 3, due });
+    // The exercise target of G4 (0.5.1) is targetDifficulty of the exercise's rating.
+    const expected = composeSeriesSet({ size: 10, rng: createRng(deriveSeed(9, 'set')), ratings, pace: 3, due, target: targetDifficulty(1100) });
     const built = buildSet(ctx);
     expect(built.items).toEqual(expected);
     expect(built.items[0]).toMatchObject({ review: 1, task: { pattern: 'geom' } });
     expect(built.structTarget).toBe(targetDifficulty(1100));
     expect(built.lessons).toEqual([]);
+  });
+});
+
+describe('buildSet for a new learner: the gentle start (0.5.1, G1–G4)', () => {
+  /** The kinds of the first sets of a fresh exercise over a few block seeds. */
+  const firstKinds = (exercise: LogicExerciseId, size: number): Set<PatternId> => {
+    const seen = new Set<PatternId>();
+    for (let seed = 1; seed <= 6; seed++) for (const item of buildSet(ctxOf(exercise, { size, blockSeed: seed })).items) seen.add(item.task.pattern);
+    return seen;
+  };
+
+  it('«Устный счёт» starts at its lowest stage: target 700, addition and subtraction and multiplication only, twice the base time', () => {
+    for (let seed = 1; seed <= 6; seed++) {
+      const built = buildSet(ctxOf('mental', { size: 20, blockSeed: seed }));
+      expect(built.structTarget).toBeCloseTo(700, 9);
+      for (const item of built.items) {
+        // A place asks for at most 700 + 50 and a task is taken up to 50 above its place (TASK_WINDOW).
+        expect(item.task.difficulty).toBeLessThanOrEqual(800);
+        expect(item.timeLimitMs).toBe(taskLimitMs(item.task.baseLimitMs, -4));
+        expect(item.timeLimitMs).toBe(2 * item.task.baseLimitMs);
+      }
+    }
+    expect(firstKinds('mental', 20)).toEqual(new Set(['m_addsub', 'm_mul']));
+  });
+
+  it('«Проценты и дроби» start with «найди процент» and the smallest or largest; «Задачи» with price, motion and units', () => {
+    expect(buildSet(ctxOf('percent', { size: 10 })).structTarget).toBe(850);
+    expect(firstKinds('percent', 10)).toEqual(new Set(['p_of', 'p_smallest']));
+    expect(buildSet(ctxOf('problems', { size: 8 })).structTarget).toBe(850);
+    expect(firstKinds('problems', 8)).toEqual(new Set(['t_price', 't_motion', 't_units']));
+  });
+
+  it('«Числовые ряды» start with arith only, 60 s a series', () => {
+    for (let seed = 1; seed <= 4; seed++) {
+      const built = buildSet(ctxOf('numseries', { size: 10, blockSeed: seed }));
+      expect(built.structTarget).toBe(targetDifficulty(R0));
+      expect(new Set(built.items.map((i) => i.task.pattern))).toEqual(new Set(['arith']));
+      for (const item of built.items) expect(item.timeLimitMs).toBe(60_000);
+    }
   });
 });
 
@@ -554,7 +598,9 @@ describe('setDeriveItems and applySet (spec §4.9, §10.7, Р11)', () => {
     expect(after.seriesRatings.get('geom')).toEqual(updateRating({ rating: R0, n: 0 }, taskEffectiveDifficulty(960, 40_000, 25_000), true));
     expect(after.seriesRatings.get('arith')).toEqual(updateRating({ rating: R0, n: 0 }, taskEffectiveDifficulty(960, 40_000, 30_000), false));
     expect(after.state.sets).toBe(1);
-    expect(after.state.pace).toBe(paceAfterSet({ pace: 0, window: [] }, [true, false], PACE_MAX_SERIES, PACE_MAX_SERIES).pace);
+    // A new exercise starts at PACE_MIN (0.5.1, G1).
+    expect(after.state.pace).toBe(paceAfterSet({ pace: PACE_MIN, window: [] }, [true, false], PACE_MAX_SERIES, PACE_MAX_SERIES).pace);
+    expect(after.state.pace).toBe(PACE_MIN);
   });
 
   it('a row of another block or of another exercise is a RangeError', () => {

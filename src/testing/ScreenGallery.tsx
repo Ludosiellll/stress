@@ -284,7 +284,7 @@ function setBlock(
     return { itemId: item.task.id, given: kind === 'right' ? encodeAnswer(item.task.answer) : wrongGiven(item.task.answer), timeMs };
   });
   const results = scoreSet(items, answers);
-  const before: ExerciseState = { ...defaultExerciseState(exercise), rating: 1000, sets: 4 };
+  const before: ExerciseState = { ...defaultExerciseState(exercise), rating: 1000, pace: 0, sets: 4 };
   const after: ExerciseState = { ...before, rating: 1000 + (o.ratingStep ?? 0), sets: 5 };
   const correct = results.filter((r) => r.correct).length;
   const row: BlockRow = {

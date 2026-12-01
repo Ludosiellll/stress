@@ -48,8 +48,8 @@ cp "$APK" "StressTrainer-$(node -p "require('./package.json').version")-$(git re
 ```
 
 The version name is `version` of `tauri.conf.json`. The version code is derived from it as
-`major * 1000000 + minor * 1000 + patch` (0.4.0 gives 4000, 0.5.0 gives 5000). Android installs an APK over the app only
-if its version code is not lower, so every release raises the version; a rebuild of the same version
+`major * 1000000 + minor * 1000 + patch` (0.4.0 gives 4000, 0.5.0 gives 5000, 0.5.1 gives 5001). Android installs an
+APK over the app only if its version code is not lower, so every release raises the version; a rebuild of the same version
 keeps the same code and installs over it. The Tauri CLI writes both values into
 `app/tauri.properties` (git-ignored) on every build. Gradle run on its own, without that file (a fresh
 checkout built with `./gradlew`), falls back to version code 1 and version name 1.0, and such an APK

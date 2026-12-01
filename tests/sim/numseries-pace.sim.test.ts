@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { R0, expectedScore, targetDifficulty, updateRating, type Rating } from '../../src/engine/elo';
 import { itemEffectiveDifficulty } from '../../src/engine/itemLimit';
-import { PACE_MAX_SERIES, paceAfterSet, seriesLimitMs, type PaceState } from '../../src/engine/logicPace';
+import { PACE_MAX_SERIES, PACE_MIN, paceAfterSet, seriesLimitMs, type PaceState } from '../../src/engine/logicPace';
 import { mean } from '../../src/engine/stats';
 import { generateTrainingItem } from '../../src/modules/numseries/generate';
 import { Rand } from './models/learner';
@@ -39,7 +39,8 @@ interface PlayedSet {
 function learner(seed: number): PlayedSet[] {
   const r = new Rand(seed);
   let rating: Rating = { rating: R0, n: 0 };
-  let pace: PaceState = { pace: 0, window: [] };
+  // A new exercise starts at PACE_MIN, 60 s a series (0.5.1).
+  let pace: PaceState = { pace: PACE_MIN, window: [] };
   const sets: PlayedSet[] = [];
   for (let first = 0; first < LEARNER_ITEMS; first += SET_SIZE) {
     const targetD = targetDifficulty(rating.rating);
@@ -62,8 +63,11 @@ function learner(seed: number): PlayedSet[] {
   return sets;
 }
 
-/** The floor a pace puts under a limit, as §4.3 and §4.10 write it: min(30 000, round100(30 000 · 2^(−pace/4))). */
-const paceFloorMs = (pace: number): number => Math.min(30000, Math.round((30000 * 2 ** (-pace / 4)) / 100) * 100);
+/**
+ * The floor a pace puts under a limit: round100(30 000 · 2^(−pace/4)), at most 30 s from pace 0 (§4.3, §4.10) and above
+ * it below pace 0, up to 60 s at PACE_MIN (0.5.1).
+ */
+const paceFloorMs = (pace: number): number => Math.round((30000 * 2 ** (-pace / 4)) / 100) * 100;
 
 let cached: PlayedSet[][] | null = null;
 /** Every set of every seed; each run is simulated once per file. */
@@ -71,8 +75,9 @@ const allRuns = (): PlayedSet[][] => (cached ??= SEEDS.map(learner));
 
 describe('number series: the time limit shortens only at high accuracy (numseries-pace, §4.10)', () => {
 
-  // Seeds 1–10: success over items 301–600 0.750–0.777 (mean 0.766); the pace stays 0 over the first 120–210 items (the
-  // solving time starts above 30 s), then 124 rises and 73 falls, ending at pace 4–7; the shortest limit 11.3 s.
+  // Seeds 1–10 (0.5.1, from pace −4): success over items 301–600 0.743–0.780 (mean 0.765); the pace climbs from −4 to 0
+  // over the first 90–140 items and first passes 0 at item 160–220 (the solving time starts above 30 s); 189 rises and
+  // 99 falls, ending at pace 3–7; the shortest limit 11.3 s.
   it('success over items 301–600 averages 0.70–0.85 over seeds 1–10', () => {
     const late = allRuns().map((sets) => mean(sets.flatMap((s) => s.successes).slice(LATE_ITEMS).map((x) => (x ? 1 : 0))));
     const success = mean(late);
@@ -81,6 +86,8 @@ describe('number series: the time limit shortens only at high accuracy (numserie
   });
 
   it('no limit is below the floor of the pace of its set', () => {
+    // The first set of a new learner is at PACE_MIN: every series gets 60 s (0.5.1).
+    for (const sets of allRuns()) expect(sets[0]?.limitsMs).toEqual(Array<number>(SET_SIZE).fill(60_000));
     for (const [i, sets] of allRuns().entries()) {
       for (const s of sets) {
         for (const limitMs of s.limitsMs) expect(limitMs, `seed ${String(SEEDS[i])}, pace ${String(s.pace)}`).toBeGreaterThanOrEqual(paceFloorMs(s.pace));

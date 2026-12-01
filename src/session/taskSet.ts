@@ -245,8 +245,9 @@ function onDevice<T extends { items: SetItem[] }>(ctx: SetContext, set: T): T {
  * reviews of the open chains whose bank records still exist and lessonsSeen; rng = createRng(deriveSeed(blockSeed, 'set')).
  * The tasks: assembleSet with blockSeed, lastShown over the history of every session and ctx.shown, and the flagged
  * tasks with ctx.shown left out; each with taskLimitMs(baseLimitMs, pace) and the review number of its place (U-R32 c). Number series: composeSeriesSet as it is,
- * with the same rng, the ratings, the pace and the due reviews of TRAINING_SERIES_PATTERNS; its structTarget is
- * targetDifficulty of the exercise's rating (the series have no range: each kind asks for the target of its own rating).
+ * with the same rng, the ratings, the pace, the due reviews of TRAINING_SERIES_PATTERNS and the target of the exercise;
+ * its structTarget is that target, targetDifficulty of the exercise's rating (the series have no range: it only lets the
+ * kinds in, G4, and each kind asks for the target of its own rating).
  * `lessons`: lessonsOf the tasks. On the phone the typed tasks get a quarter more time (onDevice). The same context gives
  * the same set.
  */
@@ -255,8 +256,9 @@ export function buildSet(ctx: SetContext): { items: SetItem[]; structTarget: num
   const chains = liveChains(ctx);
   if (ctx.exercise === 'numseries') {
     const due = dueReviews(chains, TRAINING_SERIES_PATTERNS, ctx.today);
-    const items: SetItem[] = composeSeriesSet({ size: ctx.size, rng, ratings: ctx.ratings, pace: ctx.state.pace, due });
-    return onDevice(ctx, { items, structTarget: targetDifficulty(ctx.state.rating), lessons: lessonsOf(items, ctx.lessonsSeen) });
+    const target = targetDifficulty(ctx.state.rating);
+    const items: SetItem[] = composeSeriesSet({ size: ctx.size, rng, ratings: ctx.ratings, pace: ctx.state.pace, due, target });
+    return onDevice(ctx, { items, structTarget: target, lessons: lessonsOf(items, ctx.lessonsSeen) });
   }
   const structTarget = structTargetFor(ctx.state.rating, ctx.state.pace, EXERCISE_D_RANGE[ctx.exercise]);
   const defs = patternsOf(ctx.exercise);

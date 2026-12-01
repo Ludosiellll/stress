@@ -2,9 +2,9 @@
  * The state of each «Счёт и логика» exercise (spec §4.9): a pure function of the history. One set at a time (applySet)
  * is the only rule of the rating and the pace, both for the controller after a set and for the full rebuild (Р11).
  */
-import { R0, updateRating, type Rating } from './elo';
+import { R0, TARGET_GAP, updateRating, type Rating } from './elo';
 import { itemEffectiveDifficulty } from './itemLimit';
-import { EXERCISE_D_RANGE, PACE_MAX, PACE_MAX_SERIES, desiredPace, paceAfterSet, type PaceState } from './logicPace';
+import { EXERCISE_D_RANGE, PACE_MAX, PACE_MAX_SERIES, PACE_MIN, desiredPace, paceAfterSet, type PaceState } from './logicPace';
 import { LOGIC_EXERCISE_IDS, patternOwner, type LogicExerciseId, type PatternId, type SeriesRatingKey } from './types';
 
 export interface ExerciseState {
@@ -52,8 +52,14 @@ export interface PatternStat {
 /** A series key enters the exercise's rating from this many items on (as meanFamilyRating). */
 const MIN_RATED_ITEMS = 10;
 
+/**
+ * The state before the first set (0.5.1, G1–G2): pace PACE_MIN, twice the time; the rating min(R0, lowest D of the
+ * exercise + TARGET_GAP), so the first target is the lowest D of the exercise when R0 would ask for more («Устный счёт»:
+ * ≈ 890.85, target 700). Number series have no range and start at R0, as their rating without a kind of 10 tasks.
+ */
 export function defaultExerciseState(exercise: LogicExerciseId): ExerciseState {
-  return { exercise, rating: R0, n: 0, pace: 0, paceWindow: [], lastTrainedAt: null, sets: 0 };
+  const rating = exercise === 'numseries' ? R0 : Math.min(R0, EXERCISE_D_RANGE[exercise].min + TARGET_GAP);
+  return { exercise, rating, n: 0, pace: PACE_MIN, paceWindow: [], lastTrainedAt: null, sets: 0 };
 }
 
 /** Chronological order of ISO strings by instant; text order if either does not parse. */

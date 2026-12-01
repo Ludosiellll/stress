@@ -16,8 +16,9 @@ const successShare = (tasks: readonly PlayedTask[]): number => mean(tasks.map((t
 const meanRating = (tasks: readonly PlayedTask[]): number => mean(tasks.map((t) => t.rating));
 
 describe('logic ladder on mental arithmetic (logic-ladder, §4.10)', () => {
-  // Seeds 1–10: success over tasks 201–800 0.778–0.807 (mean 0.789); mean rating of tasks 201–400 1198–1303, of tasks
-  // 601–800 1449–1539, against the learner's mean θ of 1412 there; the pace first rises after task 180–280 and reaches 4–5.
+  // Seeds 1–10 (0.5.1: «Устный счёт» from 700 + TARGET_GAP at pace −4): success over tasks 201–800 0.780–0.810 (mean
+  // 0.791); mean rating of tasks 201–400 1225–1307, of tasks 601–800 1449–1539, against the learner's mean θ of 1412
+  // there; the pace climbs from −4 to 0 in the first 5–8 sets, first passes 0 at task 201–301 and reaches 4–5.
   it('success over tasks 201–800 averages 0.70–0.85 over seeds 1–10 and stays within 0.66–0.88 for each seed', () => {
     const shares = allRuns().map((run) => successShare(tasksOf(run, 201, 800)));
     shares.forEach((share, i) => {

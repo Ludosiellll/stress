@@ -11,8 +11,8 @@ export interface Rating {
 const K_EARLY = 48;
 const K_LATE = 32;
 const EARLY_ATTEMPTS = 20;
-/** Rating gap that gives P = 0.75 (odds 3:1). */
-const TARGET_GAP = 400 * Math.log10(3);
+/** Rating gap that gives P = 0.75 (odds 3:1); the start rating of a «Счёт и логика» exercise is its lowest D + this (0.5.1). */
+export const TARGET_GAP = 400 * Math.log10(3);
 
 /** Probability that a player of rating R solves an item of difficulty D. */
 export function expectedScore(R: number, D: number): number {

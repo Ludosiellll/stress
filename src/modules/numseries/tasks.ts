@@ -14,12 +14,45 @@ import { generateTask } from '../tasks/select';
 import type { TaskItem } from '../tasks/types';
 import { explainSeries, seriesAnswer } from './explain';
 import { TRAINING_FAMILIES } from './families';
-import { generateItem, generateTrainingItem, type SeriesItem } from './generate';
+import { HELD_OUT_MIN_D, generateItem, generateTrainingItem, type SeriesItem } from './generate';
 import { ALPHABET } from './letters';
 import { REPLACE_D_MAX } from './replace';
 
 /** The rating keys of the number series: the 11 training families, then s_replace (§2.11, §4.1). */
 export const TRAINING_SERIES_PATTERNS: readonly SeriesRatingKey[] = [...TRAINING_FAMILIES, 's_replace'];
+
+/**
+ * The D of the easiest item the generator of each kind gives (0.5.1, G4): measured at a very low target over many seeds,
+ * and pinned to the generator by a test. A kind enters the ordinary places of a set once this is at most the exercise
+ * target + KIND_ABOVE_TARGET. The three held-out families never come in a set (they are not in TRAINING_SERIES_PATTERNS):
+ * their HELD_OUT_MIN_D, pinned in generate.test.ts, completes the table for every rating key.
+ */
+export const SERIES_KIND_D_MIN: Readonly<Record<SeriesRatingKey, number>> = {
+  arith: 800,
+  geom: 950,
+  second: 1150,
+  alt: 1050,
+  fib: 1250,
+  linrec: 1350,
+  powers: 1200,
+  opcycle: 1400,
+  letters: 1000,
+  addsub: 1050,
+  primes: 1150,
+  s_replace: 1100,
+  ...HELD_OUT_MIN_D,
+};
+
+/** A kind is allowed while its easiest item is at most this far above the exercise target (G4). */
+const KIND_ABOVE_TARGET = 100;
+
+/** The kinds an ordinary place may take at the exercise target: SERIES_KIND_D_MIN ≤ target + 100; none — the easiest. */
+function allowedKinds(target: number): SeriesRatingKey[] {
+  const fit = TRAINING_SERIES_PATTERNS.filter((k) => SERIES_KIND_D_MIN[k] <= target + KIND_ABOVE_TARGET);
+  if (fit.length > 0) return fit;
+  const lowest = Math.min(...TRAINING_SERIES_PATTERNS.map((k) => SERIES_KIND_D_MIN[k]));
+  return TRAINING_SERIES_PATTERNS.filter((k) => SERIES_KIND_D_MIN[k] === lowest);
+}
 
 /** The base time of a series: the reference of D_eff of the series, 40 s as in 0.3.0 (§2.11, §4.3). */
 const SERIES_BASE_LIMIT_MS = 40_000;
@@ -63,9 +96,11 @@ const isSeriesKey = (p: PatternId): p is SeriesRatingKey => (TRAINING_SERIES_PAT
  * The daily set of «Числовые ряды» (§2.11, §4.3, §4.6 rules 4–5, Р17). The first places are reviews: the first due
  * reviews of different kinds, at most REVIEW_PER_SET (`due` is already sorted, dueReviews), each with new numbers at the
  * D of its chain — a family generateItem(family, difficulty, seed), s_replace generateTask('s_replace', seed,
- * difficulty) — and its review number. Every other place takes its kind by pickWeighted over TRAINING_SERIES_PATTERNS
- * with the familyWeights of their ratings (no alternation of kinds), and asks for targetDifficulty(R) of that kind: a
- * family generateTrainingItem(family, targetD, seed), s_replace generateTask('s_replace', seed, structTarget(targetD,
+ * difficulty) — and its review number; reviews of any kind come, whatever the target. Every other place takes its kind
+ * by pickWeighted over the allowed kinds — SERIES_KIND_D_MIN ≤ `target` + 100, `target` the target of the exercise
+ * (targetDifficulty of its rating); with none, the kinds of the lowest minimum (0.5.1, G4) — with the familyWeights of
+ * their ratings (no alternation of kinds), and asks for targetDifficulty(R) of that kind: a family
+ * generateTrainingItem(family, targetD, seed), s_replace generateTask('s_replace', seed, structTarget(targetD,
  * REPLACE_D_MAX)). A missing rating is R0. Every place, a review too, gets seriesLimitMs(targetDifficulty(R of its kind),
  * the task's D, pace). The rng is drawn in a fixed order — a seed per review, then per ordinary place one next() and a
  * seed — so a set is reproduced from its rng. RangeError for a size that is not a positive integer and for a due review
@@ -77,6 +112,8 @@ export function composeSeriesSet(i: {
   ratings: ReadonlyMap<SeriesRatingKey, Rating>;
   pace: number;
   due: readonly ReviewDue[];
+  /** The target of the exercise: targetDifficulty of the rating of «Числовые ряды» (G4). */
+  target: number;
 }): SeriesSetItem[] {
   if (!Number.isInteger(i.size) || i.size < 1) throw new RangeError(`composeSeriesSet: size must be a positive integer, got ${String(i.size)}`);
   const ratingOf = (k: SeriesRatingKey): number => i.ratings.get(k)?.rating ?? R0;
@@ -100,9 +137,10 @@ export function composeSeriesSet(i: {
     set.push(placed(task, kind, d.stage));
   }
 
-  const weights = familyWeights(TRAINING_SERIES_PATTERNS.map(ratingOf));
+  const allowed = allowedKinds(i.target);
+  const weights = familyWeights(allowed.map(ratingOf));
   while (set.length < i.size) {
-    const kind = pickWeighted(TRAINING_SERIES_PATTERNS, weights, i.rng);
+    const kind = pickWeighted(allowed, weights, i.rng);
     const targetD = targetDifficulty(ratingOf(kind));
     const seed = i.rng.int(0, MAX_SEED);
     const task =

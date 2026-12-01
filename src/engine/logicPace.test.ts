@@ -8,6 +8,7 @@ import {
   PACE_FROM_D,
   PACE_MAX,
   PACE_MAX_SERIES,
+  PACE_MIN,
   PACE_MIN_ITEMS,
   PACE_STEP_D,
   PACE_WINDOW,
@@ -37,6 +38,8 @@ describe('pace constants (spec §4.2, §4.3)', () => {
     expect(PACE_WINDOW).toBe(20);
     expect(PACE_MIN_ITEMS).toBe(10);
     expect(PACE_MAX_SERIES).toBe(8);
+    // 0.5.1 (G1): the pace goes down to −4, twice the base time.
+    expect(PACE_MIN).toBe(-4);
   });
 
   it('has the eight difficulty ranges of §4.2', () => {
@@ -58,6 +61,13 @@ describe('taskLimitMs', () => {
     expect(PACES.map((p) => taskLimitMs(8000, p))).toEqual([8000, 6700, 5700, 4800, 4000, 4000, 4000]);
     expect(PACES.map((p) => taskLimitMs(60000, p))).toEqual([60000, 50500, 42400, 35700, 30000, 25200, 21200]);
     expect(taskLimitMs(6000, 3)).toBe(4000);
+  });
+
+  it('a pace below zero lengthens the limit by the same formula, with no cap: twice the base at PACE_MIN (0.5.1, G1)', () => {
+    // −4 → ×2, −3 → ×1.68, −2 → ×1.41, −1 → ×1.19.
+    expect([-4, -3, -2, -1].map((p) => taskLimitMs(8000, p))).toEqual([16000, 13500, 11300, 9500]);
+    expect(taskLimitMs(60000, PACE_MIN)).toBe(120000);
+    expect(taskLimitMs(3000, PACE_MIN)).toBe(6000);
   });
 
   it('rejects a base limit that is not a finite positive number and a pace that is not finite', () => {
@@ -115,12 +125,24 @@ describe('structTargetFor', () => {
     expect(structTargetFor(1700, 0, MENTAL)).toBe(1260);
     expect(structTargetFor(900, 0, { min: 850, max: 1450 })).toBe(850);
   });
+
+  it('a pace below zero gives time only: the target stays that of pace 0 (0.5.1, G1–G2: the first set is at the lowest D)', () => {
+    // The start rating of «Устный счёт» is 700 + TARGET_GAP: its first set at pace −4 is asked at 700, not 900.
+    for (const pace of [-4, -3, -2, -1]) {
+      expect(structTargetFor(1000, pace, MENTAL), `pace ${String(pace)}`).toBe(structTargetFor(1000, 0, MENTAL));
+      expect(structTargetFor(890.85, pace, MENTAL), `pace ${String(pace)}`).toBeCloseTo(700, 1);
+    }
+    expect(structTargetFor(1000, PACE_MIN, { min: 850, max: 1450 })).toBe(850);
+  });
 });
 
 describe('seriesLimitMs (§4.3 «Числовые ряды»)', () => {
-  /** min(30 000, round100(30 000 · 2^(−pace/4))) for pace 0…8, written out. */
+  /** round100(30 000 · 2^(−pace/4)) for pace 0…8, written out (min(30 000, …) of 0.4.0 changes none of them). */
   const FLOOR = [30000, 25200, 21200, 17800, 15000, 12600, 10600, 8900, 7500];
   const SERIES_PACES = FLOOR.map((_, p) => p);
+  /** round100(30 000 · 2^(−pace/4)) for pace −4…−1, not cut to 30 s (0.5.1, G1). */
+  const FLOOR_BELOW_ZERO: Readonly<Record<number, number>> = { [-4]: 60000, [-3]: 50500, [-2]: 42400, [-1]: 35700 };
+  const floorOf = (pace: number): number => (pace < 0 ? FLOOR_BELOW_ZERO[pace] : FLOOR[pace]) ?? Number.NaN;
 
   it('the pace sets a floor under the old limit', () => {
     // targetD 1800 and D 600: the old limit is at its 8 s minimum, so the floor shows; at pace 8 the 7500 of the floor is
@@ -129,8 +151,14 @@ describe('seriesLimitMs (§4.3 «Числовые ряды»)', () => {
     expect(SERIES_PACES.map((p) => seriesLimitMs(1800, 600, p))).toEqual([30000, 25200, 21200, 17800, 15000, 12600, 10600, 8900, 8000]);
   });
 
-  it('is 30 s at any pace while the target is below 1000', () => {
+  it('is 30 s at any pace from 0 while the target is below 1000', () => {
     for (const p of SERIES_PACES) expect(seriesLimitMs(999, 700, p), `pace ${String(p)}`).toBe(30000);
+  });
+
+  it('below pace 0 the floor passes 30 s: 60 s at PACE_MIN, whatever the target (0.5.1, G1)', () => {
+    expect([-4, -3, -2, -1].map((p) => seriesLimitMs(999, 700, p))).toEqual([60000, 50500, 42400, 35700]);
+    expect(seriesLimitMs(1800, 600, PACE_MIN)).toBe(60000);
+    expect(seriesLimitMs(1200, 1300, -1)).toBe(35700);
   });
 
   it('is the larger of the old limit and the floor of the pace', () => {
@@ -138,9 +166,9 @@ describe('seriesLimitMs (§4.3 «Числовые ряды»)', () => {
       fc.property(
         fc.integer({ min: 600, max: 1800 }),
         fc.integer({ min: 300, max: 1500 }),
-        fc.integer({ min: 0, max: PACE_MAX_SERIES }),
+        fc.integer({ min: PACE_MIN, max: PACE_MAX_SERIES }),
         (targetD, dStruct, pace) => {
-          expect(seriesLimitMs(targetD, dStruct, pace)).toBe(Math.max(itemTimeLimit(targetD, dStruct), FLOOR[pace] ?? Number.NaN));
+          expect(seriesLimitMs(targetD, dStruct, pace)).toBe(Math.max(itemTimeLimit(targetD, dStruct), floorOf(pace)));
         },
       ),
       RUNS,
@@ -174,8 +202,19 @@ describe('paceAfterSet: the seven rules of §4.3', () => {
     expect(paceAfterSet({ pace: 3, window: outcomes(4) }, outcomes(2, 4), 6)).toEqual({ pace: 2, window: [] });
     // 7 of 10 is exactly 0.70: no step down.
     expect(paceAfterSet({ pace: 3, window: [] }, outcomes(7, 3), 3)).toEqual({ pace: 3, window: outcomes(7, 3) });
-    // At pace 0 there is nowhere to go.
-    expect(paceAfterSet({ pace: 0, window: [] }, outcomes(1, 9), 0)).toEqual({ pace: 0, window: outcomes(1, 9) });
+  });
+
+  it('5 below zero: a pace above PACE_MIN steps down past 0; at PACE_MIN there is nowhere to go (0.5.1, G1)', () => {
+    expect(paceAfterSet({ pace: 0, window: [] }, outcomes(1, 9), 0)).toEqual({ pace: -1, window: [] });
+    expect(paceAfterSet({ pace: -3, window: outcomes(4) }, outcomes(2, 4), 6)).toEqual({ pace: -4, window: [] });
+    expect(paceAfterSet({ pace: PACE_MIN, window: [] }, outcomes(1, 9), 0)).toEqual({ pace: PACE_MIN, window: outcomes(1, 9) });
+  });
+
+  it('4 below zero: at accuracy 0.85 a pace below zero rises by one towards the desired pace, never above it', () => {
+    expect(paceAfterSet({ pace: PACE_MIN, window: [] }, outcomes(10), 0)).toEqual({ pace: -3, window: [] });
+    expect(paceAfterSet({ pace: -1, window: outcomes(10) }, outcomes(7, 3), 3)).toEqual({ pace: 0, window: [] });
+    // 0.70 ≤ A < 0.85 below zero: the pace stays (rule 6 needs a pace above the desired one, which is never below 0).
+    expect(paceAfterSet({ pace: -2, window: [] }, outcomes(8, 2), 0)).toEqual({ pace: -2, window: outcomes(8, 2) });
   });
 
   it('6: a pace above the desired one steps down and keeps the window', () => {
@@ -200,7 +239,7 @@ describe('paceAfterSet: properties', () => {
   const input = fc.integer({ min: 1, max: 10 }).chain((max) =>
     fc.record({
       max: fc.constant(max),
-      pace: fc.integer({ min: 0, max }),
+      pace: fc.integer({ min: PACE_MIN, max }),
       desired: fc.integer({ min: 0, max }),
       window: fc.array(fc.boolean(), { maxLength: PACE_WINDOW }),
       successes: fc.array(fc.boolean(), { maxLength: 25 }),
@@ -268,12 +307,12 @@ describe('paceAfterSet: properties', () => {
     );
   });
 
-  it('the pace stays a whole number in [0; max]', () => {
+  it('the pace stays a whole number in [PACE_MIN; max]', () => {
     fc.assert(
       fc.property(input, ({ max, pace, desired, window, successes }) => {
         const after = paceAfterSet({ pace, window }, successes, desired, max);
         expect(Number.isInteger(after.pace)).toBe(true);
-        expect(after.pace).toBeGreaterThanOrEqual(0);
+        expect(after.pace).toBeGreaterThanOrEqual(PACE_MIN);
         expect(after.pace).toBeLessThanOrEqual(max);
       }),
       RUNS,

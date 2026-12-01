@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { R0, familyWeights, pickWeighted, targetDifficulty, type Rating } from '../../engine/elo';
 import { itemTimeLimit, structTarget } from '../../engine/itemLimit';
-import { PACE_MAX_SERIES, seriesLimitMs } from '../../engine/logicPace';
+import { PACE_MAX_SERIES, PACE_MIN, seriesLimitMs } from '../../engine/logicPace';
 import { REVIEW_PER_SET } from '../../engine/logicSet';
 import type { ReviewDue } from '../../engine/review';
 import { createRng } from '../../engine/rng';
@@ -17,7 +17,7 @@ import { HELD_OUT_FAMILIES, TRAINING_FAMILIES, type FamilyId } from './families'
 import { generateItem, generateTrainingItem, type SeriesItem } from './generate';
 import { ALPHABET } from './letters';
 import { REPLACE_D_MAX } from './replace';
-import { TRAINING_SERIES_PATTERNS, composeSeriesSet, seriesTask } from './tasks';
+import { SERIES_KIND_D_MIN, TRAINING_SERIES_PATTERNS, composeSeriesSet, seriesTask } from './tasks';
 
 const RUNS = { numRuns: 1000 };
 const SEED = fc.integer({ min: 0, max: 0x7fffffff });
@@ -58,6 +58,44 @@ describe('TRAINING_SERIES_PATTERNS', () => {
     expect(TRAINING_SERIES_PATTERNS).toHaveLength(12);
     expect(TRAINING_SERIES_PATTERNS).toEqual([...TRAINING_FAMILIES, 's_replace']);
     expect(TRAINING_SERIES_PATTERNS.at(-1)).toBe('s_replace');
+  });
+});
+
+describe('SERIES_KIND_D_MIN (0.5.1, G4)', () => {
+  /** The seeds the table is measured over: each item is already the easiest of up to 200 candidates. */
+  const MEASURED_SEEDS = 40;
+  /** A target below every kind: the generator gives its easiest item. */
+  const LOWEST_TARGET = 0;
+
+  it('holds the D of the easiest item of each kind, written out', () => {
+    expect(SERIES_KIND_D_MIN).toEqual({
+      arith: 800,
+      geom: 950,
+      second: 1150,
+      alt: 1050,
+      fib: 1250,
+      linrec: 1350,
+      powers: 1200,
+      opcycle: 1400,
+      letters: 1000,
+      addsub: 1050,
+      primes: 1150,
+      s_replace: 1100,
+      // The held-out families never come in a set; their lowest D (HELD_OUT_MIN_D) is pinned in generate.test.ts.
+      powstep: 1700,
+      twostep: 1500,
+      digitsum: 1350,
+    });
+    expect(Object.keys(SERIES_KIND_D_MIN).sort()).toEqual([...TRAINING_SERIES_PATTERNS, ...HELD_OUT_FAMILIES].sort());
+  });
+
+  it('is what the generator of each kind gives at a very low target: no item below it, and it is reached', () => {
+    for (const kind of TRAINING_SERIES_PATTERNS) {
+      const ds = Array.from({ length: MEASURED_SEEDS }, (_, seed) =>
+        kind === 's_replace' ? generateTask(kind, seed, LOWEST_TARGET).difficulty : generateTrainingItem(kind, LOWEST_TARGET, seed).difficulty,
+      );
+      expect(Math.min(...ds), kind).toBe(SERIES_KIND_D_MIN[kind]);
+    }
   });
 });
 
@@ -135,7 +173,20 @@ const DUE = fc
 const RATINGS = fc
   .array(fc.tuple(fc.constantFrom(...TRAINING_SERIES_PATTERNS), fc.integer({ min: 700, max: 1800 }), fc.integer({ min: 0, max: 60 })), { maxLength: 12 })
   .map((xs) => new Map<SeriesRatingKey, Rating>(xs.map(([k, rating, n]) => [k, { rating, n }])));
-const PACE = fc.integer({ min: 0, max: PACE_MAX_SERIES });
+const PACE = fc.integer({ min: PACE_MIN, max: PACE_MAX_SERIES });
+/** The target of the exercise (targetDifficulty of its rating): from below every kind to above every kind. */
+const EXERCISE_TARGET = fc.integer({ min: 600, max: 1500 });
+
+/**
+ * The kinds an ordinary place may take at the exercise target `target` (0.5.1, G4), written apart from the code: those
+ * whose easiest item is at most target + 100; with none, those with the lowest minimum.
+ */
+function allowedKinds(target: number): SeriesRatingKey[] {
+  const fit = TRAINING_SERIES_PATTERNS.filter((k) => SERIES_KIND_D_MIN[k] <= target + 100);
+  if (fit.length > 0) return fit;
+  const lowest = Math.min(...TRAINING_SERIES_PATTERNS.map((k) => SERIES_KIND_D_MIN[k]));
+  return TRAINING_SERIES_PATTERNS.filter((k) => SERIES_KIND_D_MIN[k] === lowest);
+}
 
 /** The reviews that take the first places, written apart from the code: the first due ones of different kinds, at most two. */
 function expectedReviews(due: readonly ReviewDue[], size: number): ReviewDue[] {
@@ -161,14 +212,15 @@ function ordinaryTask(k: SeriesRatingKey, ratings: ReadonlyMap<SeriesRatingKey, 
 
 /**
  * The kinds and seeds of the places replayed from the rng, written apart from the code: a seed per review, then per
- * ordinary place pickWeighted by familyWeights over the 12 keys and a seed.
+ * ordinary place pickWeighted by familyWeights over the allowed kinds of the exercise target and a seed.
  */
-function replayedPlaces(rngSeed: number, ratings: ReadonlyMap<SeriesRatingKey, Rating>, reviews: readonly ReviewDue[], size: number): [string, number][] {
+function replayedPlaces(rngSeed: number, ratings: ReadonlyMap<SeriesRatingKey, Rating>, reviews: readonly ReviewDue[], size: number, target: number): [string, number][] {
   const rng = createRng(rngSeed);
   const out: [string, number][] = reviews.map((d) => [d.pattern, rng.int(0, 0x7fffffff)]);
-  const weights = familyWeights(TRAINING_SERIES_PATTERNS.map((k) => ratingOf(ratings, k)));
+  const allowed = allowedKinds(target);
+  const weights = familyWeights(allowed.map((k) => ratingOf(ratings, k)));
   while (out.length < size) {
-    const kind = pickWeighted(TRAINING_SERIES_PATTERNS, weights, rng);
+    const kind = pickWeighted(allowed, weights, rng);
     out.push([kind, rng.int(0, 0x7fffffff)]);
   }
   return out;
@@ -179,12 +231,12 @@ const sameRatings = (r: number): Map<SeriesRatingKey, Rating> => new Map(TRAININ
 describe('composeSeriesSet', () => {
   it('puts the due reviews first: new numbers at the D of the chain, the review number, the limit at the target of the kind', () => {
     fc.assert(
-      fc.property(fc.integer({ min: 1, max: 3 }), SEED, RATINGS, PACE, fc.array(DUE, { minLength: 1, maxLength: 4 }), (size, rngSeed, ratings, pace, due) => {
-        const set = composeSeriesSet({ size, rng: createRng(rngSeed), ratings, pace, due });
+      fc.property(fc.integer({ min: 1, max: 3 }), SEED, RATINGS, PACE, fc.array(DUE, { minLength: 1, maxLength: 4 }), EXERCISE_TARGET, (size, rngSeed, ratings, pace, due, target) => {
+        const set = composeSeriesSet({ size, rng: createRng(rngSeed), ratings, pace, due, target });
         expect(set).toHaveLength(size);
         const reviews = expectedReviews(due, size);
         expect(set.map((p) => p.review)).toEqual([...reviews.map((d) => d.stage), ...Array<null>(size - reviews.length).fill(null)]);
-        expect(set.map((p) => [p.task.pattern, p.task.seed])).toEqual(replayedPlaces(rngSeed, ratings, reviews, size));
+        expect(set.map((p) => [p.task.pattern, p.task.seed])).toEqual(replayedPlaces(rngSeed, ratings, reviews, size, target));
         for (const [k, place] of set.entries()) {
           const d = reviews[k];
           const kind = place.task.pattern as SeriesRatingKey;
@@ -198,11 +250,11 @@ describe('composeSeriesSet', () => {
 
   it('at its real size (3–10 places, with and without reviews) every place asks for its own target and seed, and no task repeats', () => {
     fc.assert(
-      fc.property(fc.integer({ min: 3, max: 10 }), SEED, RATINGS, PACE, fc.array(DUE, { maxLength: 4 }), (size, rngSeed, ratings, pace, due) => {
-        const set = composeSeriesSet({ size, rng: createRng(rngSeed), ratings, pace, due });
+      fc.property(fc.integer({ min: 3, max: 10 }), SEED, RATINGS, PACE, fc.array(DUE, { maxLength: 4 }), EXERCISE_TARGET, (size, rngSeed, ratings, pace, due, target) => {
+        const set = composeSeriesSet({ size, rng: createRng(rngSeed), ratings, pace, due, target });
         expect(set).toHaveLength(size);
         const reviews = expectedReviews(due, size);
-        expect(set.map((p) => [p.task.pattern, p.task.seed])).toEqual(replayedPlaces(rngSeed, ratings, reviews, size));
+        expect(set.map((p) => [p.task.pattern, p.task.seed])).toEqual(replayedPlaces(rngSeed, ratings, reviews, size, target));
         for (const [k, place] of set.entries()) {
           const d = reviews[k];
           const kind = place.task.pattern as SeriesRatingKey;
@@ -222,17 +274,17 @@ describe('composeSeriesSet', () => {
     // (a drifted target, a reused seed from the third ordinary place on) show on the first set that is long enough.
   });
 
-  it('fills the other places with a kind of TRAINING_SERIES_PATTERNS at the target of its rating, drawn in a fixed order from the rng', () => {
+  it('fills the other places with an allowed kind at the target of its rating, drawn in a fixed order from the rng', () => {
     fc.assert(
       // Sizes 1–2 only: each place is generated twice here, and an s_replace place below its dMin costs about 12 ms; the
       // sizes 3–10 are covered by the property of the real size above.
-      fc.property(fc.integer({ min: 1, max: 2 }), SEED, RATINGS, PACE, (size, rngSeed, ratings, pace) => {
-        const set = composeSeriesSet({ size, rng: createRng(rngSeed), ratings, pace, due: [] });
+      fc.property(fc.integer({ min: 1, max: 2 }), SEED, RATINGS, PACE, EXERCISE_TARGET, (size, rngSeed, ratings, pace, target) => {
+        const set = composeSeriesSet({ size, rng: createRng(rngSeed), ratings, pace, due: [], target });
         expect(set).toHaveLength(size);
-        expect(set.map((p) => [p.task.pattern, p.task.seed])).toEqual(replayedPlaces(rngSeed, ratings, [], size));
+        expect(set.map((p) => [p.task.pattern, p.task.seed])).toEqual(replayedPlaces(rngSeed, ratings, [], size, target));
         for (const place of set) {
           const kind = place.task.pattern as SeriesRatingKey;
-          expect(TRAINING_SERIES_PATTERNS).toContain(kind);
+          expect(allowedKinds(target)).toContain(kind);
           expect(place.review).toBeNull();
           expect(place.task).toEqual(ordinaryTask(kind, ratings, place.task.seed));
           expect(place.timeLimitMs).toBe(seriesLimitMs(targetDifficulty(ratingOf(ratings, kind)), place.task.difficulty, pace));
@@ -245,7 +297,7 @@ describe('composeSeriesSet', () => {
   it('is a pure function of its input: the same rng seed gives the same set', () => {
     const due: ReviewDue[] = [{ key: 'fib', pattern: 'fib', seed: 9, difficulty: 1200, errorDay: 3, done: 0, lastReviewDay: null, stage: 1, dueDay: 4 }];
     for (let s = 0; s < 5; s++) {
-      const input = { size: 6, ratings: sameRatings(1300), pace: 3, due };
+      const input = { size: 6, ratings: sameRatings(1300), pace: 3, due, target: targetDifficulty(1300) };
       expect(composeSeriesSet({ ...input, rng: createRng(s) })).toEqual(composeSeriesSet({ ...input, rng: createRng(s) }));
     }
   });
@@ -254,19 +306,19 @@ describe('composeSeriesSet', () => {
     const due = (pattern: SeriesRatingKey, seed: number): ReviewDue => ({
       key: pattern, pattern, seed, difficulty: 1100, errorDay: 10, done: 1, lastReviewDay: 11, stage: 2, dueDay: 13,
     });
-    const set = composeSeriesSet({ size: 6, rng: createRng(5), ratings: new Map(), pace: 0, due: [due('geom', 1), due('geom', 2), due('s_replace', 3), due('arith', 4)] });
+    const set = composeSeriesSet({ size: 6, rng: createRng(5), ratings: new Map(), pace: 0, due: [due('geom', 1), due('geom', 2), due('s_replace', 3), due('arith', 4)], target: targetDifficulty(R0) });
     expect(set.map((p) => p.review)).toEqual([2, 2, null, null, null, null]);
     expect(set.slice(0, 2).map((p) => p.task.pattern)).toEqual(['geom', 's_replace']);
     expect(set[0]?.task.targetD).toBe(1100);
     expect(set[1]?.task.targetD).toBe(1100);
-    const one = composeSeriesSet({ size: 1, rng: createRng(5), ratings: new Map(), pace: 0, due: [due('geom', 1), due('s_replace', 3)] });
+    const one = composeSeriesSet({ size: 1, rng: createRng(5), ratings: new Map(), pace: 0, due: [due('geom', 1), due('s_replace', 3)], target: targetDifficulty(R0) });
     expect(one.map((p) => [p.task.pattern, p.review])).toEqual([['geom', 2]]);
   });
 
   it('gives 30 s to every task at ratings 1000 (missing ratings are R0) and at rating 1500 with pace 0', () => {
-    for (const ratings of [sameRatings(1000), new Map<SeriesRatingKey, Rating>(), sameRatings(1500)]) {
+    for (const [ratings, rating] of [[sameRatings(1000), 1000], [new Map<SeriesRatingKey, Rating>(), R0], [sameRatings(1500), 1500]] as const) {
       for (let s = 0; s < 8; s++) {
-        const set = composeSeriesSet({ size: 10, rng: createRng(s), ratings, pace: 0, due: [] });
+        const set = composeSeriesSet({ size: 10, rng: createRng(s), ratings, pace: 0, due: [], target: targetDifficulty(rating) });
         for (const p of set) expect(p.timeLimitMs).toBe(30_000);
       }
     }
@@ -276,7 +328,7 @@ describe('composeSeriesSet', () => {
     const ratings = sameRatings(1500);
     const target = targetDifficulty(1500);
     for (let s = 0; s < 8; s++) {
-      const set = composeSeriesSet({ size: 10, rng: createRng(s), ratings, pace: 8, due: [] });
+      const set = composeSeriesSet({ size: 10, rng: createRng(s), ratings, pace: 8, due: [], target });
       for (const p of set) {
         expect(p.timeLimitMs).toBeGreaterThanOrEqual(7500);
         expect(p.timeLimitMs).toBe(Math.max(itemTimeLimit(target, p.task.difficulty), 7500));
@@ -284,13 +336,13 @@ describe('composeSeriesSet', () => {
     }
   });
 
-  it('brings a weak kind more often than a strong one (familyWeights over the 12 keys)', () => {
+  it('brings a weak kind more often than a strong one (familyWeights over the 12 keys, all allowed at the target 1400)', () => {
     const ratings = sameRatings(1400);
     ratings.set('arith', { rating: 800, n: 30 });
     ratings.set('s_replace', { rating: 1000, n: 30 });
     const count = new Map<string, number>();
     for (let s = 0; s < 40; s++) {
-      for (const p of composeSeriesSet({ size: 10, rng: createRng(s), ratings, pace: 0, due: [] })) count.set(p.task.pattern, (count.get(p.task.pattern) ?? 0) + 1);
+      for (const p of composeSeriesSet({ size: 10, rng: createRng(s), ratings, pace: 0, due: [], target: 1400 })) count.set(p.task.pattern, (count.get(p.task.pattern) ?? 0) + 1);
     }
     // weights: arith 4, s_replace 3, the others 1 (of 17): about 94, 71 and 24 of 400.
     expect(count.get('arith') ?? 0).toBeGreaterThan(2 * (count.get('geom') ?? 0));
@@ -298,8 +350,40 @@ describe('composeSeriesSet', () => {
     expect(count.get('geom') ?? 0).toBeGreaterThan(0);
   });
 
+  it('a new learner (no ratings, target 809) gets arith only, the one kind whose easiest item is within target + 100 (0.5.1, G4)', () => {
+    for (let s = 0; s < 8; s++) {
+      const set = composeSeriesSet({ size: 10, rng: createRng(s), ratings: new Map(), pace: PACE_MIN, due: [], target: targetDifficulty(R0) });
+      expect(new Set(set.map((p) => p.task.pattern))).toEqual(new Set(['arith']));
+      // At PACE_MIN the limit of a series is 60 s.
+      for (const p of set) expect(p.timeLimitMs).toBe(60_000);
+    }
+  });
+
+  it('the kinds come in one by one as the exercise target rises: at 850 geom joins, at 1299 all but opcycle (1400)', () => {
+    const kindsAt = (target: number): Set<string> => {
+      const kinds = new Set<string>();
+      for (let s = 0; s < 12; s++) for (const p of composeSeriesSet({ size: 10, rng: createRng(s), ratings: new Map(), pace: 0, due: [], target })) kinds.add(p.task.pattern);
+      return kinds;
+    };
+    expect(kindsAt(850)).toEqual(new Set(['arith', 'geom']));
+    expect(kindsAt(900)).toEqual(new Set(['arith', 'geom', 'letters']));
+    expect(kindsAt(1299)).toEqual(new Set(TRAINING_SERIES_PATTERNS.filter((k) => k !== 'opcycle')));
+  });
+
+  it('with no kind within target + 100 the kind with the lowest minimum (arith) fills the set', () => {
+    const set = composeSeriesSet({ size: 10, rng: createRng(3), ratings: new Map(), pace: 0, due: [], target: 650 });
+    expect(new Set(set.map((p) => p.task.pattern))).toEqual(new Set(['arith']));
+  });
+
+  it('reviews are not held back by the target: a review of opcycle comes in a set that is otherwise arith', () => {
+    const review: ReviewDue = { key: 'opcycle', pattern: 'opcycle', seed: 4, difficulty: 1450, errorDay: 1, done: 0, lastReviewDay: null, stage: 1, dueDay: 2 };
+    const set = composeSeriesSet({ size: 5, rng: createRng(2), ratings: new Map(), pace: 0, due: [review], target: targetDifficulty(R0) });
+    expect(set.map((p) => p.task.pattern)).toEqual(['opcycle', 'arith', 'arith', 'arith', 'arith']);
+    expect(set[0]?.review).toBe(1);
+  });
+
   it('throws RangeError for a size that is not a positive integer and for a review of a kind that is not a series kind', () => {
-    const base = { rng: createRng(1), ratings: new Map<SeriesRatingKey, Rating>(), pace: 0, due: [] };
+    const base = { rng: createRng(1), ratings: new Map<SeriesRatingKey, Rating>(), pace: 0, due: [], target: targetDifficulty(R0) };
     for (const size of [0, -1, 1.5, Number.NaN]) expect(() => composeSeriesSet({ ...base, size })).toThrow(RangeError);
     const review = (pattern: PatternId): ReviewDue => ({ key: pattern, pattern, seed: 1, difficulty: 1000, errorDay: 0, done: 0, lastReviewDay: null, stage: 1, dueDay: 1 });
     for (const p of ['m_addsub', 'powstep'] as const) expect(() => composeSeriesSet({ ...base, size: 3, due: [review(p)] })).toThrow(RangeError);

@@ -31,7 +31,8 @@ function plain(patterns: readonly PatternMeta[], over: Partial<Plain> = {}): Pla
 // ---------------------------------------------------------------------------------------------------------------
 // The rules, written again for the properties (independently of logicSet.ts)
 
-const isAvailable = (m: PatternMeta, t: number): boolean => m.dMin <= t + 100 && m.dMax >= t - 150;
+/** 0.5.1 (G3): dMin ≤ T + 50 (was + 100), dMax ≥ T − 150. */
+const isAvailable = (m: PatternMeta, t: number): boolean => m.dMin <= t + 50 && m.dMax >= t - 150;
 
 /** Rule 2: the available kinds; none — the kinds with the nearest end of their range. */
 function availableOf(p: Plain): PatternMeta[] {
@@ -286,10 +287,13 @@ describe('composeSet: properties', () => {
 const kindsOf = (slots: readonly SetSlot[]): PatternId[] => slots.map((s) => s.pattern);
 
 describe('composeSet: available kinds (rule 2)', () => {
-  it('takes a kind with dMin ≤ T + 100 and dMax ≥ T − 150, not one a step further', () => {
-    const patterns = [meta('t_price', 1100, 1300), meta('t_age', 700, 850), meta('t_units', 1101, 1300), meta('t_work', 700, 849)];
+  it('takes a kind with dMin ≤ T + 50 and dMax ≥ T − 150, not one a step further (0.5.1, G3: new kinds one by one)', () => {
+    const patterns = [meta('t_price', 1050, 1300), meta('t_age', 700, 850), meta('t_units', 1051, 1300), meta('t_work', 700, 849)];
     const used = new Set(kindsOf(compose(plain(patterns, { size: 20 }))));
     expect(used).toEqual(new Set(['t_price', 't_age']));
+    // A kind 51–100 above the target, available in 0.4.0, waits now.
+    const waits = [meta('t_price', 900, 1100), meta('t_units', 1100, 1300)];
+    expect(new Set(kindsOf(compose(plain(waits, { size: 20 }))))).toEqual(new Set(['t_price']));
   });
 
   it('with no available kind takes the kinds whose range ends nearest to the target', () => {

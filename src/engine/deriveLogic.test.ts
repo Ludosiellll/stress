@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import type { Rating } from './elo';
+import { R0, TARGET_GAP, targetDifficulty, type Rating } from './elo';
+import { EXERCISE_D_RANGE, PACE_MIN } from './logicPace';
 import {
   PATTERN_WINDOW,
   applySet,
@@ -42,17 +43,34 @@ const defaults = (): Record<LogicExerciseId, ExerciseState> =>
 /** n successes followed by m failures. */
 const outcomes = (n: number, m = 0): boolean[] => [...Array<boolean>(n).fill(true), ...Array<boolean>(m).fill(false)];
 
-describe('defaultExerciseState', () => {
-  it('starts at rating 1000, no items, pace 0, an empty window, never trained, no sets', () => {
+describe('defaultExerciseState (0.5.1, G1–G2)', () => {
+  it('starts at rating 1000, no items, pace −4 (twice the time), an empty window, never trained, no sets', () => {
     expect(defaultExerciseState('percent')).toEqual({
       exercise: 'percent',
       rating: 1000,
       n: 0,
-      pace: 0,
+      pace: -4,
       paceWindow: [],
       lastTrainedAt: null,
       sets: 0,
     });
+  });
+
+  it('every exercise, number series too, starts at PACE_MIN', () => {
+    for (const e of LOGIC_EXERCISE_IDS) expect(defaultExerciseState(e).pace, e).toBe(PACE_MIN);
+  });
+
+  it('the start rating is min(R0, the lowest D of the exercise + TARGET_GAP): the first target is the lowest D or below R0 − TARGET_GAP', () => {
+    // «Устный счёт» starts at 700 + 190.85 ≈ 890.85: its first target is 700, not 809.
+    expect(defaultExerciseState('mental').rating).toBeCloseTo(890.85, 2);
+    expect(targetDifficulty(defaultExerciseState('mental').rating)).toBeCloseTo(700, 9);
+    // The other seven have their lowest D at 850 and above: min + TARGET_GAP passes R0, so they keep R0.
+    for (const e of ['written', 'percent', 'problems', 'words', 'proverbs', 'inference', 'details'] as const) {
+      expect(EXERCISE_D_RANGE[e].min + TARGET_GAP, e).toBeGreaterThan(R0);
+      expect(defaultExerciseState(e).rating, e).toBe(R0);
+    }
+    // Number series have no range: R0, as their rating with no kind of 10 tasks (seriesRating).
+    expect(defaultExerciseState('numseries').rating).toBe(R0);
   });
 });
 
@@ -127,14 +145,16 @@ describe('deriveExerciseStates', () => {
   });
 
   it('K = 48 on the first 20 items of the exercise, across its sets, then 32', () => {
-    // Each item is a success at D_eff equal to the rating: P = 0.5, so the step is K/2.
-    const first = Array.from({ length: 20 }, (_, k) => item('a', k + 1, { dEff: 1000 + 24 * k }));
+    // Each item is a success at D_eff equal to the rating: P = 0.5, so the step is K/2. «Устный счёт» starts at
+    // 700 + TARGET_GAP (0.5.1, G2).
+    const start = 700 + TARGET_GAP;
+    const first = Array.from({ length: 20 }, (_, k) => item('a', k + 1, { dEff: start + 24 * k }));
     const sets = [set('a', 'mental', 0), set('b', 'mental', 100)];
     const afterFirst = deriveExerciseStates(first, sets).mental;
-    expect(afterFirst.rating).toBe(1480);
+    expect(afterFirst.rating).toBeCloseTo(start + 480, 9);
     expect(afterFirst.n).toBe(20);
-    const after = deriveExerciseStates([...first, item('b', 101, { dEff: 1480 })], sets).mental;
-    expect(after.rating).toBe(1496);
+    const after = deriveExerciseStates([...first, item('b', 101, { dEff: afterFirst.rating })], sets).mental;
+    expect(after.rating).toBeCloseTo(start + 496, 9);
     expect(after.n).toBe(21);
   });
 
@@ -204,8 +224,9 @@ describe('applySet', () => {
   });
 
   it('the desired pace comes from the rating after the set', () => {
-    // Rating 1170: targetD ≈ 979, desired pace 0. One success at D_eff 2000 lifts it to ≈ 1202: desired 1.
-    const prev: ExerciseState = { ...defaultExerciseState('mental'), rating: 1170, n: 100, paceWindow: outcomes(9) };
+    // Rating 1170: targetD ≈ 979, desired pace 0. One success at D_eff 2000 lifts it to ≈ 1202: desired 1. Pace 0 is
+    // named: a new exercise starts at PACE_MIN.
+    const prev: ExerciseState = { ...defaultExerciseState('mental'), rating: 1170, n: 100, pace: 0, paceWindow: outcomes(9) };
     const up = applySet(prev, new Map(), set('a', 'mental', 0), [item('a', 1, { dEff: 2000 })]).state;
     expect(up.rating).toBeGreaterThan(1191);
     expect(up.pace).toBe(1);
@@ -231,7 +252,7 @@ describe('applySet', () => {
   });
 
   it('a set without items keeps the pace and its window (L-R6), yet counts and sets lastTrainedAt', () => {
-    // With these windows paceAfterSet would move the pace: up for rating 2500 and the series, down for rating 1000.
+    // With these windows paceAfterSet would move the pace: up for rating 2500 and the series, down for the start rating.
     const window = outcomes(10);
     const up: ExerciseState = { ...defaultExerciseState('mental'), rating: 2500, n: 500, pace: 0, paceWindow: window, sets: 2 };
     const down: ExerciseState = { ...defaultExerciseState('mental'), pace: 3, paceWindow: window };

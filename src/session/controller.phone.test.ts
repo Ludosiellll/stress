@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryRepository } from '../data/memoryRepository';
 import type { LogicItemRow } from '../data/rows';
 import { R0, targetDifficulty } from '../engine/elo';
-import { phoneLimitMs, seriesLimitMs, taskEffectiveDifficulty, taskLimitMs } from '../engine/logicPace';
+import { PACE_MIN, phoneLimitMs, seriesLimitMs, taskEffectiveDifficulty, taskLimitMs } from '../engine/logicPace';
 import { onProfile, planFreeSet, type SessionPlan } from '../engine/planner';
 import { patternOwner, type LogicExerciseId } from '../engine/types';
 import { encodeAnswer } from '../modules/tasks/answer';
@@ -42,12 +42,13 @@ async function playFreeSet(plan: SessionPlan): Promise<{ step: StepOf<'task_set'
 
 describe('the device of the plan in a set (phone spec §6, Review Focus 2)', () => {
   for (const exercise of ['problems', 'numseries', 'details', 'words'] satisfies LogicExerciseId[]) {
-    it(`${exercise}: the phone’s plan stores the phone’s limits and their D_eff; the laptop’s plan those of 0.4.0`, async () => {
+    it(`${exercise}: the phone’s plan stores the phone’s limits and their D_eff; the laptop’s plan the limits without the quarter`, async () => {
       const laptop = await playFreeSet(planFreeSet(exercise, 11));
       const phone = await playFreeSet(onProfile(planFreeSet(exercise, 11), 'mobile'));
-      // The limit of 0.4.0 on a first day (rating R0, pace 0): a series by its target, any other task by its base time.
+      // The limit of the laptop on a first day (0.5.1: pace PACE_MIN, twice the time): a series by its target (60 s), any
+      // other task twice its base time.
       const before = (item: SetItem): number =>
-        patternOwner(item.task.pattern) === 'numseries' ? seriesLimitMs(targetDifficulty(R0), item.task.difficulty, 0) : taskLimitMs(item.task.baseLimitMs, 0);
+        patternOwner(item.task.pattern) === 'numseries' ? seriesLimitMs(targetDifficulty(R0), item.task.difficulty, PACE_MIN) : taskLimitMs(item.task.baseLimitMs, PACE_MIN);
       for (const item of laptop.step.items) expect(item.timeLimitMs, item.task.id).toBe(before(item));
       let longer = 0;
       for (const item of phone.step.items) {

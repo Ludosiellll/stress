@@ -94,14 +94,21 @@ describe('FULL_BANKS: the banks of the release', () => {
     const patterns = patternsOf(exercise).map((d) => ({ id: d.id, dMin: d.dMin, dMax: d.dMax, lesson: d.lesson }));
     const stats = new Map<PatternId, { n: number; correct: number; sinceLast: number }>(patterns.map((m, k) => [m.id, { n: 6, correct: 3, sinceLast: k }]));
     const { min, max } = EXERCISE_D_RANGE[exercise];
+    let withRecords = 0;
     for (let k = 0; k < 100; k++) {
       const rng = createRng(deriveSeed(k, 'full-banks:' + exercise));
       const structTarget = min + Math.round(((max - min) * k) / 99);
       const slots = composeSet({ size: SET_SIZE[exercise], structTarget, rng, patterns, stats, due: [], lessonsSeen: new Set() });
       const records = recordsOf(assembleSet(slots, { blockSeed: k, lastShown: NEVER, flagged: [] }));
-      expect(records.length).toBeGreaterThan(0);
+      // A set has bank records once a bank kind is within reach, dMin ≤ structTarget + 50 (0.5.1, G3): the first ten
+      // targets of «Логические выводы» (850–895) bring its generated kinds only (l_order, l_rel).
+      const bankWithin = patterns.some((m) => definitionOf(m.id)?.source === 'bank' && m.dMin <= structTarget + 50);
+      if (bankWithin) expect(records.length, `${exercise}, set ${String(k)}`).toBeGreaterThan(0);
+      if (records.length > 0) withRecords++;
       expect(new Set(records).size, `${exercise}, set ${String(k)}`).toBe(records.length);
     }
+    // The check is not empty: 90 sets and more of each exercise take bank records.
+    expect(withRecords).toBeGreaterThanOrEqual(90);
   });
 });
 

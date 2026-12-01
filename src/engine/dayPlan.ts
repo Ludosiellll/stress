@@ -247,8 +247,9 @@ export function logicPriority(s: ExerciseState, todayIso: string, untrainedDays:
 
 /**
  * The days an exercise of `pool` without a set counts as (§6.2, ruling U-R47): the larger of 8 and the most days since the
- * last set among the exercises of the pool that have one. With R0 it is also as weak as can be, and the tie-break puts the
- * one never trained first: an exercise without a set comes before any other of its group.
+ * last set among the exercises of the pool that have one. At its start rating (R0; «Устный счёт» below it, 0.5.1) it is
+ * also as weak as can be, and the tie-break puts the one never trained first: an exercise without a set comes before any
+ * other of its group.
  */
 function untrainedDays(pool: readonly LogicExerciseId[], states: Record<LogicExerciseId, ExerciseState>, todayIso: string): number {
   return pool.reduce((most, e) => {

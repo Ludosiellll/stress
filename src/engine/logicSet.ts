@@ -31,8 +31,8 @@ export interface SetSlot {
   bankSeed: number | null;
 }
 
-/** Rule 2: a kind is available when dMin ≤ structTarget + 100 and dMax ≥ structTarget − 150. */
-const AVAILABLE_ABOVE = 100;
+/** Rule 2: a kind is available when dMin ≤ structTarget + 50 and dMax ≥ structTarget − 150 (0.5.1, G3: was + 100). */
+const AVAILABLE_ABOVE = 50;
 const AVAILABLE_BELOW = 150;
 /** Rule 4: at most two forced kinds. */
 const MAX_STARVING = 2;
@@ -72,7 +72,7 @@ const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.m
 /**
  * The places of a set, by the seven rules of §4.4 in their order. (1) The first places are reviews: the first due
  * reviews of different kinds, at most REVIEW_PER_SET (`due` is already sorted, dueReviews). (2) The available kinds:
- * dMin ≤ structTarget + 100 and dMax ≥ structTarget − 150; with none, the kinds whose range ends nearest to the target.
+ * dMin ≤ structTarget + 50 and dMax ≥ structTarget − 150; with none, the kinds whose range ends nearest to the target.
  * (4) Right after the reviews, at most two available kinds never seen or not seen in the last STARVE_AFTER items — never
  * seen first (in the order of PATTERN_IDS), then the longest ago, ties by PATTERN_IDS; not a kind a review took. (5) Every
  * other place is pickWeighted over the available kinds by the weights of rule 3, without the kind of the place before

@@ -1,7 +1,8 @@
 /**
  * Adaptation of «Счёт и логика» (spec §4.2–§4.3): the difficulty the items of a set are asked at and the per-item time
  * limit. The limit shortens only while recent accuracy is 85 % or higher: the pace is a whole number of steps, each
- * multiplies the time by 2^(−1/4) and adds 50 to D_eff.
+ * multiplies the time by 2^(−1/4) and adds 50 to D_eff. A new exercise starts at PACE_MIN, twice the time, and an
+ * accuracy below 70 % takes the pace down to it again (0.5.1, G1).
  */
 import { targetDifficulty } from './elo';
 import { ITEM_LIMIT_START_MS, itemTimeLimit } from './itemLimit';
@@ -11,6 +12,8 @@ import type { LogicExerciseId } from './types';
 export const PACE_STEP_D = 50;
 /** The time is never below 0.354 of the base. */
 export const PACE_MAX = 6;
+/** The start of every exercise and the lowest pace: twice the base time (0.5.1, G1). */
+export const PACE_MIN = -4;
 /** From this target on the desired pace grows. */
 export const PACE_FROM_D = 900;
 /** One pace step per 100 of the target: half of the rise goes into the time. */
@@ -58,9 +61,12 @@ function checkPace(name: string, pace: number): void {
   if (!Number.isFinite(pace)) throw new RangeError(`${name}: pace must be finite, got ${String(pace)}`);
 }
 
-/** The D the items of a set are asked at: targetDifficulty(rating) − 50·pace, within the range of the exercise. */
+/**
+ * The D the items of a set are asked at: targetDifficulty(rating) − 50·max(pace, 0), within the range of the exercise.
+ * A pace below zero gives time only, never a harder task: the first set of an exercise is asked at its target (0.5.1, G2).
+ */
 export function structTargetFor(rating: number, pace: number, range: { min: number; max: number }): number {
-  return clamp(targetDifficulty(rating) - PACE_STEP_D * pace, range.min, range.max);
+  return clamp(targetDifficulty(rating) - PACE_STEP_D * Math.max(pace, 0), range.min, range.max);
 }
 
 /**
@@ -74,7 +80,7 @@ export function desiredPace(rating: number, range: { min: number; max: number })
   return clamp(Math.max(byTarget, byRange), 0, PACE_MAX);
 }
 
-/** max(4000, round100(baseLimitMs · 2^(−pace/4))). */
+/** max(4000, round100(baseLimitMs · 2^(−pace/4))): a pace below zero lengthens it, up to twice the base at PACE_MIN. */
 export function taskLimitMs(baseLimitMs: number, pace: number): number {
   checkPositive('taskLimitMs', baseLimitMs);
   checkPace('taskLimitMs', pace);
@@ -100,13 +106,13 @@ export function taskEffectiveDifficulty(difficulty: number, baseLimitMs: number,
 }
 
 /**
- * max(itemTimeLimit(targetD, dStruct), min(30 000, round100(30 000 · 2^(−pace/4)))): the limit of number series shortens
- * by the rule of 0.3.0, but not faster than accuracy allowed (§4.3).
+ * max(itemTimeLimit(targetD, dStruct), round100(30 000 · 2^(−pace/4))): the limit of number series shortens by the rule of
+ * 0.3.0, but not faster than accuracy allowed (§4.3). From pace 0 the floor is at most 30 s, as min(30 000, …) of 0.4.0;
+ * below pace 0 it passes 30 s, up to 60 s at PACE_MIN (0.5.1, G1).
  */
 export function seriesLimitMs(targetD: number, dStruct: number, pace: number): number {
   checkPace('seriesLimitMs', pace);
-  const floor = Math.min(ITEM_LIMIT_START_MS, round100(ITEM_LIMIT_START_MS * 2 ** (-pace / STEPS_PER_HALVING)));
-  return Math.max(itemTimeLimit(targetD, dStruct), floor);
+  return Math.max(itemTimeLimit(targetD, dStruct), round100(ITEM_LIMIT_START_MS * 2 ** (-pace / STEPS_PER_HALVING)));
 }
 
 export interface PaceState {
@@ -117,8 +123,8 @@ export interface PaceState {
 /**
  * The pace after a set (§4.3): (1) the successes of the set join the window, which keeps its last 20; (2) below 10 items
  * the pace stays; (3) A is the share of successes; (4) A ≥ 0.85 and pace < desired: pace + 1, the window empties;
- * (5) else A < 0.70 and pace > 0: pace − 1, the window empties; (6) else pace > desired: pace − 1, the window stays;
- * (7) else nothing changes. `desired` is taken within [0; max], so the pace stays within it.
+ * (5) else A < 0.70 and pace > PACE_MIN: pace − 1, the window empties; (6) else pace > desired: pace − 1, the window
+ * stays; (7) else nothing changes. `desired` is taken within [0; max], so a pace in [PACE_MIN; max] stays within it.
  */
 export function paceAfterSet(s: PaceState, successes: readonly boolean[], desired: number, max: number = PACE_MAX): PaceState {
   const window = [...s.window, ...successes].slice(-PACE_WINDOW);
@@ -126,7 +132,7 @@ export function paceAfterSet(s: PaceState, successes: readonly boolean[], desire
   const goal = clamp(desired, 0, max);
   const hits = window.filter(Boolean).length;
   if (hits * 100 >= UP_PERCENT * window.length && s.pace < goal) return { pace: s.pace + 1, window: [] };
-  if (hits * 100 < DOWN_PERCENT * window.length && s.pace > 0) return { pace: s.pace - 1, window: [] };
+  if (hits * 100 < DOWN_PERCENT * window.length && s.pace > PACE_MIN) return { pace: s.pace - 1, window: [] };
   if (s.pace > goal) return { pace: s.pace - 1, window };
   return { pace: s.pace, window };
 }

@@ -2,9 +2,9 @@ import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { localDayNumber } from '../engine/dates';
 import { applySet, defaultExerciseState, deriveExerciseStates, type ExerciseState, type LogicDeriveItem, type SetBoundary } from '../engine/deriveLogic';
-import type { Rating } from '../engine/elo';
+import { targetDifficulty, type Rating } from '../engine/elo';
 import { itemEffectiveDifficulty } from '../engine/itemLimit';
-import { PHONE_TYPED_LIMIT_FACTOR, phoneLimitMs, taskEffectiveDifficulty, taskLimitMs } from '../engine/logicPace';
+import { PACE_MIN, PHONE_TYPED_LIMIT_FACTOR, phoneLimitMs, taskEffectiveDifficulty, taskLimitMs } from '../engine/logicPace';
 import { createRng, deriveSeed } from '../engine/rng';
 import { LOGIC_EXERCISE_IDS, patternOwner, type LogicExerciseId, type SeriesRatingKey } from '../engine/types';
 import { composeSeriesSet } from '../modules/numseries/tasks';
@@ -57,7 +57,8 @@ const ctxArb = fc
     exercise: fc.constantFrom(...LOGIC_EXERCISE_IDS),
     blockSeed: fc.nat(),
     rating: fc.integer({ min: 700, max: 1500 }),
-    pace: fc.nat(6),
+    // From PACE_MIN (0.5.1): the start of every exercise.
+    pace: fc.integer({ min: PACE_MIN, max: 6 }),
     size: fc.integer({ min: 1, max: 16 }),
   })
   .map(({ exercise, blockSeed, rating, pace, size }) =>
@@ -154,7 +155,8 @@ describe('buildSet on the phone (phone spec §6, Review Focus 2)', () => {
   it('a series of letters gets the quarter too (the system keyboard)', () => {
     let letters = 0;
     for (let seed = 1; seed <= 40; seed++) {
-      const ctx = ctxOf('numseries', { blockSeed: seed, ratings: new Map([['letters', { rating: 1000, n: 30 }]]) });
+      // Letter series come in once the target of the exercise is 900 or more (G4, 0.5.1): rating 1100, target ≈ 909.
+      const ctx = ctxOf('numseries', { blockSeed: seed, state: { ...defaultExerciseState('numseries'), rating: 1100 }, ratings: new Map([['letters', { rating: 1000, n: 30 }]]) });
       const laptop = buildSet(ctx).items;
       buildSet({ ...ctx, profile: 'mobile' }).items.forEach((item, i) => {
         if (item.task.answer.kind !== 'letter') return;
@@ -172,7 +174,7 @@ describe('buildSet on the phone (phone spec §6, Review Focus 2)', () => {
         expect(buildSet({ ...ctx, profile: 'desktop' })).toEqual(none);
         if (ctx.exercise === 'numseries') {
           const rng = createRng(deriveSeed(ctx.blockSeed, 'set'));
-          expect(none.items).toEqual(composeSeriesSet({ size: ctx.size, rng, ratings: ctx.ratings, pace: ctx.state.pace, due: [] }));
+          expect(none.items).toEqual(composeSeriesSet({ size: ctx.size, rng, ratings: ctx.ratings, pace: ctx.state.pace, due: [], target: targetDifficulty(ctx.state.rating) }));
         } else {
           for (const item of none.items) expect(item.timeLimitMs).toBe(taskLimitMs(item.task.baseLimitMs, ctx.state.pace));
         }

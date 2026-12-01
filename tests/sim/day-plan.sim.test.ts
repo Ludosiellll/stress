@@ -33,7 +33,7 @@ const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 type Ratings = (e: LogicExerciseId, sets: number) => number;
 interface Model {
   name: string;
-  /** The rating of each exercise after its `sets` sets (one or more), for one seed; before its first set it is R0. */
+  /** The rating of each exercise after its `sets` sets (one or more), for one seed; before its first set it is its start rating. */
   ratings: (rand: Rand, seed: number) => Ratings;
 }
 
@@ -102,7 +102,7 @@ interface Rhythm {
  * first `k` of them and `p` tasks of the next are stored, the day is read again (its plan must be the rest), then the
  * rest is stored and the session finishes; the test is taken on its day (`mock: false` — no input for it; `logicDays`
  * counts the days of sets since the last test, as Home reads it, ruling U-R50). Card 2: a check on the day it is due, else a training (no state of the card changes: only its schedule is
- * checked here). An exercise without a set has the rating R0, as the cache gives it.
+ * checked here). An exercise without a set has its start rating (defaultExerciseState), as the cache gives it.
  */
 function simulate(model: Model, seed: number, rhythm: Rhythm): DaySeen[] {
   const { testDay, every = 1, sessions = DAYS, mock: withMock = true } = rhythm;
