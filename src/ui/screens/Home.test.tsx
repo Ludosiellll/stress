@@ -89,7 +89,7 @@ describe('Home: the day (spec §8.2; mockup frames 1а, 1б)', () => {
     expect(screen.queryByRole('list', { name: 'План на сегодня' })).toBeNull();
   });
 
-  it('a usual day: «Счёт и логика» expanded, «{название} — {строка}» and «около 21 минуты»; card 2 in one line with a quiet button', async () => {
+  it('a usual day: «Счёт и логика» expanded, «{название} — {строка}» and «около 38 минут» (a new learner, 0.5.1); card 2 in one line with a quiet button', async () => {
     const repo = await usualDay();
     await renderHome(repo);
     const model = await loadHomeModel(repo, localDate());
@@ -102,7 +102,7 @@ describe('Home: the day (spec §8.2; mockup frames 1а, 1б)', () => {
       ['Слова', 'близкие и противоположные по смыслу'],
       ['Проценты и дроби', 'скидки, доли, пропорции'],
     ]);
-    expect(within(logic).getByText('около 21 минуты')).toBeTruthy();
+    expect(within(logic).getByText('около 38 минут')).toBeTruthy();
     expect(within(logic).getByRole('button', { name: 'Начать (Enter)' }).getAttribute('data-action')).toBe('primary');
     const reaction = screen.getByRole('region', { name: 'Реакция и внимание' });
     expect(within(reaction).queryAllByRole('listitem')).toHaveLength(0);
@@ -146,7 +146,7 @@ describe('Home: the day (spec §8.2; mockup frames 1а, 1б)', () => {
     expect(card('logic')?.getAttribute('data-state')).toBe('started');
     const logic = screen.getByRole('region', { name: 'Счёт и логика' });
     expect(within(logic).getAllByRole('listitem').map((li) => li.querySelector('b')?.textContent)).toEqual(['Счёт на бумаге', 'Слова', 'Проценты и дроби']);
-    expect(within(logic).getByText('около 17 минут')).toBeTruthy();
+    expect(within(logic).getByText('около 31 минуты')).toBeTruthy();
     fireEvent.click(within(logic).getByRole('button', { name: 'Продолжить (Enter)' }));
     expect((onStart.mock.calls[0]?.[0] as SessionPlan).segments.map((s) => s.module)).toEqual(['written', 'words', 'percent']);
   });
@@ -292,7 +292,7 @@ describe('Home: the day (spec §8.2; mockup frames 1а, 1б)', () => {
     expect(screen.getByText('Тренируешься 2 дня подряд')).toBeTruthy();
     const logic = screen.getByRole('region', { name: 'Счёт и логика' });
     expect(within(logic).getAllByRole('listitem')).toHaveLength(3);
-    expect(within(logic).getByText('около 15 минут')).toBeTruthy();
+    expect(within(logic).getByText('около 27 минут')).toBeTruthy();
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { checkAnswer, encodeAnswer, encodeChoice, encodeGiven } from '../../modules/tasks/answer';
 import type { AnswerSpec, Prompt, TaskItem } from '../../modules/tasks/types';
 import type { StepOf, TaskAnswer } from '../../session/steps';
@@ -22,9 +22,12 @@ import {
   taskHeader,
 } from '../../session/wording/task';
 import { phoneInput } from '../../session/taskSet';
+import { AppContext } from '../AppContext';
+import { logEvent } from '../errorLog';
 import { fromControl, ignoreRepeat, isEnter, useKeyDown } from '../keys';
 import { applyKey } from '../keypad';
 import { pressEscape } from '../phone/escape';
+import { holdScreenOn } from '../phone/wakeLock';
 import { useProfile } from '../profile';
 import { dataAction, dataScreen } from '../screenIds';
 import AnswerField from './AnswerField';
@@ -120,6 +123,7 @@ export default function TaskSetView({ step, exposeAnswer, busy, onProgress, onSu
   // The phone (phone spec §4.7, §4.8): the text of the field is the screen's (its keypad writes it), so is the number of
   // the row «0…N»; both belong to the task on screen.
   const phone = useProfile() === 'mobile';
+  const repo = useContext(AppContext)?.repo;
   const [typedText, setTypedText] = useState<{ index: number; text: string }>({ index: 0, text: '' });
   const [counted, setCounted] = useState<{ index: number; n: number | null }>({ index: 0, n: null });
   const reviewSince = useRef(0);
@@ -161,6 +165,19 @@ export default function TaskSetView({ step, exposeAnswer, busy, onProgress, onSu
   const onTimeout = useEffectEvent(() => {
     record({ given: null, reason: 'timeout' }, 'timeout');
   });
+
+  // The phone (0.5.1): the screen stays on while the set is on screen, its tasks and their feedback — a task may get twice
+  // its time, and the screen going off hides the app, which pauses the set and drops the task. The pause, the result and
+  // leaving take this screen away and let the screen go off again. A failure is one line of the app's log.
+  useEffect(() => {
+    if (!phone) return undefined;
+    return holdScreenOn(navigator, {
+      during: 'набора',
+      log: (line) => {
+        if (repo !== undefined) void logEvent(repo, 'warn', line);
+      },
+    });
+  }, [phone, repo]);
 
   // The time of the task on screen; it stops on the feedback.
   useEffect(() => {

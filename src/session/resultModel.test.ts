@@ -1431,14 +1431,48 @@ describe('«Счёт и логика» sets: the tip (spec §7.4)', () => {
 describe('«Счёт и логика» sets: the difficulty in words (spec §7.5)', () => {
   const change = (state: Parameters<typeof logicSet>[2], history: ResultHistory = new Map()): ExerciseOutcome['difficulty'] => outcome([logicSet('mental', ALL_RIGHT(10), state)], history).difficulty;
 
-  it('harder: the rating rose by 15 or more or the pace rose, and neither fell; easier the mirror; otherwise the same', () => {
+  it('harder: the target of the next set rose by 15 or more or the pace rose, and neither fell; easier the mirror; otherwise the same', () => {
+    // The target is structTargetFor(rating, pace, range) (0.5.1): at pace 0 it moves with the rating.
     expect(change({ ratingBefore: 1000, ratingAfter: 1015 })).toEqual({ change: 'harder', reason: null });
     expect(change({ ratingBefore: 1000, ratingAfter: 1014.9 })).toEqual({ change: 'same', reason: null });
-    expect(change({ paceBefore: 1, paceAfter: 2 })).toEqual({ change: 'harder', reason: null });
+    // From pace 0 on a step of the pace takes 50 off the target: the pace alone moves the words when the target stays.
+    expect(change({ paceBefore: 1, paceAfter: 2, ratingBefore: 1000, ratingAfter: 1050 })).toEqual({ change: 'harder', reason: null });
     expect(change({ paceBefore: 1, paceAfter: 2, ratingBefore: 1000, ratingAfter: 985 })).toEqual({ change: 'same', reason: null });
     expect(change({ ratingBefore: 1000, ratingAfter: 985 })?.change).toBe('easier');
-    expect(change({ paceBefore: 2, paceAfter: 1 })?.change).toBe('easier');
+    expect(change({ paceBefore: 2, paceAfter: 1, ratingBefore: 1000, ratingAfter: 950 })?.change).toBe('easier');
     expect(change({ paceBefore: 2, paceAfter: 1, ratingBefore: 1000, ratingAfter: 1020 })).toEqual({ change: 'same', reason: null });
+  });
+
+  it('what the next set asks (0.5.1): less time with a target 50 lower, or more time with a target 50 higher, is the same', () => {
+    expect(change({ paceBefore: 1, paceAfter: 2 })).toEqual({ change: 'same', reason: null });
+    expect(change({ paceBefore: 2, paceAfter: 1 })).toEqual({ change: 'same', reason: null });
+  });
+
+  it('a beginner at 60 % at the floor (target 700, pace −4 before and after): the next set is the same, whatever the rating did', () => {
+    const sixty = outcome([logicSet('mental', [...ALL_RIGHT(12), ...many(8, { pattern: 'm_mul', wrong: true })], { ratingBefore: 890.85, ratingAfter: 683, paceBefore: -4, paceAfter: -4 })]);
+    expect(sixty.difficulty).toEqual({ change: 'same', reason: null });
+  });
+
+  it('a beginner at 90 % at the floor whose pace rises from −4 to −3: harder (less time), though his rating fell', () => {
+    const ninety = outcome([logicSet('mental', [...ALL_RIGHT(9), { pattern: 'm_mul', wrong: true }], { ratingBefore: 890.85, ratingAfter: 870, paceBefore: -4, paceAfter: -3 })]);
+    expect(ninety.difficulty).toEqual({ change: 'harder', reason: null });
+  });
+
+  it('a mid-level learner whose target falls 40 at the same pace: easier', () => {
+    // «Проценты и дроби», pace 1: 1250 − 191 − 50 ≈ 1009 → 969.
+    const o = outcome([logicSet('percent', [...ALL_RIGHT(6, 'p_of'), ...many(4, { pattern: 'p_of', wrong: true })], { ratingBefore: 1250, ratingAfter: 1210, paceBefore: 1, paceAfter: 1 })]);
+    expect(o.difficulty).toEqual({ change: 'easier', reason: 'errors' });
+  });
+
+  it('number series: the target of the exercise, never below 800 (the easiest kind), and the pace', () => {
+    const seriesChange = (state: Parameters<typeof logicSet>[2]): ExerciseOutcome['difficulty'] =>
+      outcome([logicSet('numseries', [...ALL_RIGHT(6, 'arith'), ...many(4, { pattern: 'arith', wrong: true })], state)]).difficulty;
+    // 1000 → 905: the target 809 → 714 is 800 → 800 at the floor, the pace stays −4: the next set is the same arith.
+    expect(seriesChange({ ratingBefore: 1000, ratingAfter: 905, paceBefore: -4, paceAfter: -4 })).toEqual({ change: 'same', reason: null });
+    expect(seriesChange({ ratingBefore: 950, ratingAfter: 900, paceBefore: -4, paceAfter: -4 })).toEqual({ change: 'same', reason: null });
+    expect(seriesChange({ ratingBefore: 1000, ratingAfter: 990, paceBefore: -4, paceAfter: -3 })).toEqual({ change: 'harder', reason: null });
+    expect(seriesChange({ ratingBefore: 1100, ratingAfter: 1050, paceBefore: 2, paceAfter: 2 })).toEqual({ change: 'easier', reason: 'errors' });
+    expect(seriesChange({ ratingBefore: 1100, ratingAfter: 1150, paceBefore: 2, paceAfter: 1 })).toEqual({ change: 'same', reason: null });
   });
 
   it('before the first block of the result, after its last', () => {

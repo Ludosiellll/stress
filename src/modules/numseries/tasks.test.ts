@@ -62,7 +62,7 @@ describe('TRAINING_SERIES_PATTERNS', () => {
 });
 
 describe('SERIES_KIND_D_MIN (0.5.1, G4)', () => {
-  /** The seeds the table is measured over: each item is already the easiest of up to 200 candidates. */
+  /** The table was measured over seeds 0–199; seeds 0–39 check it here, each item already the easiest of up to 200 candidates. */
   const MEASURED_SEEDS = 40;
   /** A target below every kind: the generator gives its easiest item. */
   const LOWEST_TARGET = 0;

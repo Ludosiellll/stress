@@ -17,7 +17,9 @@ import {
   type SessionKind,
 } from '../engine/types';
 import { EPS, higherIsBetter, shownValue, USUAL_DAYS, usualOf, verdictOf, whole, type KeyKind, type VerdictId } from '../engine/verdict';
-import { TRAINING_SERIES_PATTERNS } from '../modules/numseries/tasks';
+import { targetDifficulty } from '../engine/elo';
+import { EXERCISE_D_RANGE, structTargetFor } from '../engine/logicPace';
+import { SERIES_KIND_D_MIN, TRAINING_SERIES_PATTERNS } from '../modules/numseries/tasks';
 import { definitionOf } from '../modules/tasks/registry';
 import type { TaskItem } from '../modules/tasks/types';
 import { normSamples, parseObject } from './blockHistory';
@@ -796,8 +798,10 @@ function tipOf(s: Selection, verdict: Verdict | null): TipRef | null {
 }
 
 const LEVEL_STEP = 0.5;
-/** §7.5, sets: the rating moves the words from 15 on. */
-const RATING_STEP = 15;
+/** §7.5, sets: the target of the next set moves the words from 15 on. */
+const TARGET_STEP = 15;
+/** Number series ask no kind below its easiest item: the lowest SERIES_KIND_D_MIN of the kinds a set offers (arith, 800). */
+const SERIES_TARGET_FLOOR = Math.min(...TRAINING_SERIES_PATTERNS.map((k) => SERIES_KIND_D_MIN[k]));
 
 type Difficulty = NonNullable<ExerciseOutcome['difficulty']>;
 
@@ -823,17 +827,30 @@ function reasonOf(s: Selection, change: Difficulty['change'], verdict: Verdict |
 }
 
 /**
- * §7.5, sets: the rating and the pace before the first block of the result and after its last (summaryJson). Harder: the
- * rating rose by 15 or more or the pace rose, and neither the rating fell by 15 nor the pace; easier the mirror; else the
- * same. None for a block without them (number series of 0.3.0).
+ * The D a set of `exercise` asks for at this rating and pace (0.5.1): structTargetFor within the range of the eight
+ * exercises that have one; number series (the only set without a range) the target of the exercise, never below
+ * SERIES_TARGET_FLOOR (no kind is easier).
+ */
+function setTarget(exercise: ExerciseId, rating: number, pace: number): number {
+  const ranged = isLogicExerciseId(exercise) && exercise !== 'numseries' ? exercise : null;
+  return ranged === null ? Math.max(SERIES_TARGET_FLOOR, targetDifficulty(rating)) : structTargetFor(rating, pace, EXERCISE_D_RANGE[ranged]);
+}
+
+/**
+ * §7.5, sets: what the next set will ask against this one (0.5.1) — the target of the set (setTarget) and the time (the
+ * pace) of the rating and the pace before the first block of the result and after its last (summaryJson). Harder: the
+ * target rose by 15 or more or the pace rose (less time), and neither the target fell by 15 nor the pace; easier the
+ * mirror; else — the floors included, where neither moves — the same, with no reason. None for a block without them
+ * (number series of 0.3.0).
  */
 function setDifficulty(s: Selection, verdict: Verdict | null): ExerciseOutcome['difficulty'] {
   const first = s.result[0]?.summary ?? null;
   const last = s.result.at(-1)?.summary ?? null;
   const [rb, ra, pb, pa] = [num(first, 'ratingBefore'), num(last, 'ratingAfter'), num(first, 'paceBefore'), num(last, 'paceAfter')];
   if (rb === null || ra === null || pb === null || pa === null) return null;
-  const up = ra - rb >= RATING_STEP - EPS || pa > pb;
-  const down = ra - rb <= -RATING_STEP + EPS || pa < pb;
+  const moved = setTarget(s.exercise, ra, pa) - setTarget(s.exercise, rb, pb);
+  const up = moved >= TARGET_STEP - EPS || pa > pb;
+  const down = moved <= -TARGET_STEP + EPS || pa < pb;
   const change = up && !down ? 'harder' : down && !up ? 'easier' : 'same';
   // A set's «сложнее» while worse speaks of the recent sets, never of today's count (U-R35): no tip is passed.
   return { change, reason: reasonOf(s, change, verdict, false, null) };

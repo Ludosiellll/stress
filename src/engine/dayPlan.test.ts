@@ -488,15 +488,15 @@ describe('logicPriority (spec §6.2, ruling U-R47): staleness without a cap plus
 });
 
 describe('planLogic and the card «Счёт и логика» on a usual day (spec §6.2, §2.1)', () => {
-  it('a fresh start: «Устный счёт», then the numeric, verbal and numeric exercises first in their lists; about 21 minutes', () => {
+  it('a fresh start: «Устный счёт», then the numeric, verbal and numeric exercises first in their lists; about 38 minutes at twice the time (0.5.1)', () => {
     const day = planDay(input());
     const plan = { kind: 'logic', seed: hashString('2026-11-27:logic:4'), phase: 'base', segments: [set('mental'), set('written'), set('words'), set('percent')] };
-    expect(day.logic).toEqual({ part: 'logic', mode: 'sets', plan, state: 'todo', minutes: 3 + 6 + 3 + 5 + 4, exercises: ['mental', 'written', 'words', 'percent'] });
+    expect(day.logic).toEqual({ part: 'logic', mode: 'sets', plan, state: 'todo', minutes: 6 + 12 + 6 + 10 + 4, exercises: ['mental', 'written', 'words', 'percent'] });
     expect(planLogic({ states: LOGIC_FRESH.states, today: TODAY, seed: plan.seed, phase: BASE })).toEqual(plan);
     expect(day.next).toBe('logic');
   });
 
-  it('the order: «Устный счёт» → the first numeric → the verbal one → the second numeric, by priority; 21 minutes for the example of §6.1', () => {
+  it('the order: «Устный счёт» → the first numeric → the verbal one → the second numeric, by priority; 38 minutes for the example of §6.1 without durations', () => {
     const states = exercises({
       written: { lastTrainedAt: daysAgo(1) },
       percent: { lastTrainedAt: daysAgo(6) },
@@ -509,7 +509,8 @@ describe('planLogic and the card «Счёт и логика» on a usual day (sp
     });
     const day = planDay(input({ logic: { states, setDurationsMs: {} } })).logic;
     expect(day.exercises).toEqual(['mental', 'percent', 'words', 'problems']);
-    expect(day.minutes).toBe(21);
+    // No durations: the defaults at twice the time (0.5.1), 6 + 10 + 6 + 12 and a minute a set; 21 at the base time.
+    expect(day.minutes).toBe(38);
     // The numeric and the verbal exercises come from their own lists only; «Устный счёт» from neither.
     expect(NUMERIC_EXERCISES).toEqual(['written', 'percent', 'problems', 'numseries']);
     expect(VERBAL_EXERCISES).toEqual(['words', 'proverbs', 'inference', 'details']);
@@ -571,11 +572,11 @@ describe('planLogic and the card «Счёт и логика» on a usual day (sp
     for (const daysToTest of [9, 5, 1]) {
       const taper = planDay(input({ phase: phase('taper', { reason: 'taper', daysToTest }), testDate: shift(-daysToTest) })).logic;
       expect(taper.exercises, String(daysToTest)).toEqual(['mental', 'written', 'words']);
-      expect(taper.minutes).toBe(3 + 6 + 3 + 3);
+      expect(taper.minutes).toBe(6 + 12 + 6 + 3);
       expect(taper.plan).toMatchObject({ kind: 'logic', phase: 'taper' });
     }
     const testDay = planDay(input({ phase: phase('taper', { reason: 'taper', daysToTest: 0 }), testDate: TODAY })).logic;
-    expect(testDay).toMatchObject({ mode: 'sets', state: 'todo', exercises: ['mental'], minutes: 3 + 1 });
+    expect(testDay).toMatchObject({ mode: 'sets', state: 'todo', exercises: ['mental'], minutes: 6 + 1 });
     expect(setsOf(testDay)).toEqual(['mental:20']);
     // Ten days before the test is «Перегрузка»: the usual four.
     expect(planDay(input({ phase: phase('overload', { reason: 'test_soon', daysToTest: 10 }) })).logic.exercises).toHaveLength(4);
@@ -583,10 +584,11 @@ describe('planLogic and the card «Счёт и логика» on a usual day (sp
 });
 
 describe('setMinutes and the minutes of card 1 (§2.1 «Минут (оценка)», §6.2)', () => {
-  it('the default of the table of §2.1 until two sets are behind', () => {
-    expect(SET_MINUTES).toEqual({ mental: 3, written: 6, percent: 5, problems: 6, numseries: 4, words: 3, proverbs: 4, inference: 4, details: 3 });
+  it('the default until two sets are behind: the table of §2.1 at twice the time, the start pace PACE_MIN (0.5.1)', () => {
+    // §2.1 at the base time: mental 3, written 6, percent 5, problems 6, numseries 4, words 3, proverbs 4, inference 4, details 3.
+    expect(SET_MINUTES).toEqual({ mental: 6, written: 12, percent: 10, problems: 12, numseries: 8, words: 6, proverbs: 8, inference: 8, details: 6 });
     for (const e of LOGIC_EXERCISE_IDS) expect(setMinutes(e, []), e).toBe(SET_MINUTES[e]);
-    expect(setMinutes('percent', [60_000])).toBe(5);
+    expect(setMinutes('percent', [60_000])).toBe(10);
   });
 
   it('from the third set on: the median of the last five durations at most, rounded up to a minute', () => {
@@ -599,13 +601,14 @@ describe('setMinutes and the minutes of card 1 (§2.1 «Минут (оценка
   });
 
   it('a duration that cannot be one (a clock moved back, a damaged date) is left out', () => {
-    expect(setMinutes('words', [Number.NaN, -5_000, 0, 300_000])).toBe(3);
+    expect(setMinutes('words', [Number.NaN, -5_000, 0, 300_000])).toBe(6);
     expect(setMinutes('words', [Number.NaN, 300_000, Number.POSITIVE_INFINITY, 360_000])).toBe(6);
   });
 
   it('the card: the sum of the estimates plus a minute for each exercise (its rule and its result)', () => {
     const logic: LogicDayInput = { states: exercises(), setDurationsMs: { mental: [240_000, 300_000, 200_000], written: [400_000, 410_000], details: [900_000, 900_000] } };
-    expect(planDay(input({ logic })).logic.minutes).toBe(4 + 7 + 3 + 5 + 4);
+    // mental and written by their durations; words and percent have fewer than two: the defaults, 6 and 10.
+    expect(planDay(input({ logic })).logic.minutes).toBe(4 + 7 + 6 + 10 + 4);
   });
 });
 
@@ -619,7 +622,7 @@ describe('the card «Счёт и логика»: what was done today (§6.6)', (
     expect(setsOf(day)).toEqual(['written:2', 'words:16', 'percent:10']);
     expect(day.exercises).toEqual(['written', 'words', 'percent']);
     // A part of a set counts its share of the estimate, and its minute.
-    expect(day.minutes).toBe(2 + 1 + (3 + 1) + (5 + 1));
+    expect(day.minutes).toBe(4 + 1 + (6 + 1) + (10 + 1));
     const base = planDay(input()).logic.plan;
     expect(day.plan.seed).toBe(deriveSeed(base.seed, 'resume:1'));
     expect({ ...day.plan, seed: 0, segments: [] }).toEqual({ ...base, seed: 0, segments: [] });

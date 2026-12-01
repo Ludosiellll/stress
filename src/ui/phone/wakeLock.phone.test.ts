@@ -89,6 +89,12 @@ describe('holdScreenOn (§4.13)', () => {
     expect(log.mock.calls[0]?.[0]).toBe('Экран может погаснуть во время теста: удержание экрана недоступно');
   });
 
+  it('the line names what the screen is held for: «набора» for a set (0.5.1)', () => {
+    const log = vi.fn();
+    holdScreenOn({} as Navigator, { native: null, log, during: 'набора' });
+    expect(log.mock.calls).toEqual([['Экран может погаснуть во время набора: удержание экрана недоступно']]);
+  });
+
   it('a refused request: nothing breaks, one line in the log, also when asked again', async () => {
     const { n } = nav(new DOMException('not visible', 'NotAllowedError'));
     const log = vi.fn();

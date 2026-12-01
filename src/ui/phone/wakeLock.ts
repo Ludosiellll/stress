@@ -1,6 +1,8 @@
 /**
  * The screen stays on during «Как на тесте» on the phone (phone spec §4.13, M-R14): fifteen minutes of thinking without a
- * touch would otherwise let the phone dim and lock the screen in the middle of the test, while its clock runs on.
+ * touch would otherwise let the phone dim and lock the screen in the middle of the test, while its clock runs on. So it
+ * does during a set (0.5.1): a task may get up to twice its time, and the screen going off hides the app, which pauses
+ * the set and drops the task on screen.
  *
  * Two ways, neither needs a permission:
  * - In the Android app the window flag FLAG_KEEP_SCREEN_ON, set and cleared by MainActivity through its JavaScript
@@ -30,6 +32,8 @@ export interface HoldOptions {
   doc?: Document;
   /** One line to the app's log when the screen cannot be kept on (at most one per hold). */
   log?: (line: string) => void;
+  /** What the screen is held for, in the log line «Экран может погаснуть во время {during}»: «теста» by default. */
+  during?: string;
 }
 
 const reasonOf = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
@@ -38,17 +42,19 @@ const reasonOf = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.m
 export function holdScreenOn(nav: Navigator = navigator, o: HoldOptions = {}): () => void {
   const native = o.native === undefined ? (typeof window === 'undefined' ? null : (window.TrainerScreen ?? null)) : o.native;
   let logged = false;
-  const log = (line: string): void => {
+  const during = o.during ?? 'теста';
+  /** «Экран может погаснуть во время {during}: {reason}», once per hold. */
+  const log = (reason: string): void => {
     if (logged) return;
     logged = true;
-    o.log?.(line);
+    o.log?.(`Экран может погаснуть во время ${during}: ${reason}`);
   };
 
   if (native !== null) {
     try {
       native.keepOn(true);
     } catch (e) {
-      log(`Экран может погаснуть во время теста: ${reasonOf(e)}`);
+      log(reasonOf(e));
     }
     let held = true;
     return () => {
@@ -64,7 +70,7 @@ export function holdScreenOn(nav: Navigator = navigator, o: HoldOptions = {}): (
 
   const lock = (nav as Partial<Pick<Navigator, 'wakeLock'>>).wakeLock;
   if (lock === undefined) {
-    log('Экран может погаснуть во время теста: удержание экрана недоступно');
+    log('удержание экрана недоступно');
     return () => undefined;
   }
 
@@ -83,7 +89,7 @@ export function holdScreenOn(nav: Navigator = navigator, o: HoldOptions = {}): (
       },
       (e: unknown) => {
         asking = false;
-        log(`Экран может погаснуть во время теста: ${reasonOf(e)}`);
+        log(reasonOf(e));
       },
     );
   };

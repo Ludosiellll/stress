@@ -22,10 +22,11 @@ import { REPLACE_D_MAX } from './replace';
 export const TRAINING_SERIES_PATTERNS: readonly SeriesRatingKey[] = [...TRAINING_FAMILIES, 's_replace'];
 
 /**
- * The D of the easiest item the generator of each kind gives (0.5.1, G4): measured at a very low target over many seeds,
- * and pinned to the generator by a test. A kind enters the ordinary places of a set once this is at most the exercise
- * target + KIND_ABOVE_TARGET. The three held-out families never come in a set (they are not in TRAINING_SERIES_PATTERNS):
- * their HELD_OUT_MIN_D, pinned in generate.test.ts, completes the table for every rating key.
+ * The D of the easiest item the generator of each kind gives (0.5.1, G4): measured at target 0 over seeds 0–199 (each
+ * item the easiest of up to 200 candidates); tasks.test.ts checks seeds 0–39 against it. A kind enters the ordinary
+ * places of a set once this is at most the exercise target + KIND_ABOVE_TARGET. The three held-out families never come in
+ * a set (they are not in TRAINING_SERIES_PATTERNS): their HELD_OUT_MIN_D, pinned in generate.test.ts, completes the table
+ * for every rating key.
  */
 export const SERIES_KIND_D_MIN: Readonly<Record<SeriesRatingKey, number>> = {
   arith: 800,

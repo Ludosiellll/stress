@@ -82,6 +82,7 @@ interface Shown {
   onProgress: ReturnType<typeof vi.fn>;
   root: () => HTMLElement;
   rerender: (busy: boolean) => void;
+  unmount: () => void;
 }
 
 function show(s: StepOf<'task_set'>, profile: Profile | null = 'mobile', exposeAnswer = false): Shown {
@@ -91,7 +92,7 @@ function show(s: StepOf<'task_set'>, profile: Profile | null = 'mobile', exposeA
     const set = <TaskSetView step={s} exposeAnswer={exposeAnswer} busy={busy} onProgress={onProgress} onSubmit={onSubmit} />;
     return profile === null ? set : <ProfileContext.Provider value={profile}>{set}</ProfileContext.Provider>;
   };
-  const { container, rerender } = render(view(false));
+  const { container, rerender, unmount } = render(view(false));
   return {
     onSubmit,
     onProgress,
@@ -99,6 +100,7 @@ function show(s: StepOf<'task_set'>, profile: Profile | null = 'mobile', exposeA
     rerender: (busy) => {
       rerender(view(busy));
     },
+    unmount,
   };
 }
 
@@ -444,6 +446,47 @@ describe('the set on the phone: a letter, options, the row «0…N» (phone spec
     const root = document.querySelector('[data-screen="taskset"]');
     expect(root?.getAttribute('data-answer-kind')).toBe('number');
     expect(root?.getAttribute('data-e2e-answer')).toBe(encodeAnswer(PAIRS.answer));
+  });
+});
+
+describe('the screen is kept on while a set is on screen (0.5.1): a task may get twice its time', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'TrainerScreen');
+    Reflect.deleteProperty(navigator, 'wakeLock');
+  });
+
+  it('the app’s window flag: on while the set’s tasks and feedback are on screen, off when the set screen goes; never on the laptop', () => {
+    const keepOn = vi.fn();
+    Object.defineProperty(window, 'TrainerScreen', { value: { keepOn }, configurable: true });
+    const laptop = show(step([NUMBER, SECOND]), null);
+    laptop.unmount();
+    expect(keepOn).not.toHaveBeenCalled();
+    const v = show(step([NUMBER, SECOND]));
+    expect(keepOn.mock.calls).toEqual([[true]]);
+    // The feedback of a skipped task and the next task: still held, never let go and asked again.
+    tap(action('skip'));
+    expect(phase(v)).toBe('feedback');
+    // Past the guard of a double tap on «Дальше».
+    pass(1000);
+    tap(action('primary'));
+    expect(phase(v)).toBe('task');
+    expect(keepOn.mock.calls).toEqual([[true]]);
+    // A pause, the result or leaving takes the set screen away: the screen may go off again.
+    v.unmount();
+    expect(keepOn.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('a browser: the Wake Lock is asked when the set comes and let go when it goes', async () => {
+    const release = vi.fn(() => Promise.resolve());
+    const request = vi.fn(() => Promise.resolve({ released: false, release }));
+    Object.defineProperty(navigator, 'wakeLock', { value: { request }, configurable: true });
+    const v = show(step([NUMBER]));
+    expect(request).toHaveBeenCalledWith('screen');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    v.unmount();
+    expect(release).toHaveBeenCalledTimes(1);
   });
 });
 

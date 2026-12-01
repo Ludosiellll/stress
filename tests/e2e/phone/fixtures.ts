@@ -39,8 +39,41 @@ declare global {
   interface Window {
     /** How many times the app asked to be left (window event `trainer:left`). */
     __left?: number;
+    /** The stand-in of the Screen Wake Lock: how many times it was asked and let go. */
+    __wake?: { requests: number; releases: number };
   }
 }
+
+/**
+ * navigator.wakeLock replaced before the app loads: the browser's own may refuse a headless page. «Как на тесте» and the
+ * sets (0.5.1) hold the screen on the phone.
+ */
+export async function stubWakeLock(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const wake = { requests: 0, releases: 0 };
+    window.__wake = wake;
+    Object.defineProperty(navigator, 'wakeLock', {
+      configurable: true,
+      value: {
+        request: () => {
+          wake.requests++;
+          const sentinel = {
+            released: false,
+            release: () => {
+              if (!sentinel.released) wake.releases++;
+              sentinel.released = true;
+              return Promise.resolve();
+            },
+          };
+          return Promise.resolve(sentinel);
+        },
+      },
+    });
+  });
+}
+
+/** How many times the stand-in was asked and let go; −1 without the stand-in. */
+export const wake = (page: Page): Promise<{ requests: number; releases: number }> => page.evaluate(() => window.__wake ?? { requests: -1, releases: -1 });
 
 /** Opens the phone and waits for «Сегодня» with its card; counts the app's requests to be left from then on. */
 export async function openPhone(page: Page): Promise<void> {

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { shot } from '../fixtures';
-import { expect, openPhone, test } from './fixtures';
+import { expect, openPhone, stubWakeLock, test, wake } from './fixtures';
 import { playSetByTouch, tapAnswer } from './touch';
 
 /**
@@ -40,6 +40,7 @@ async function expectNoKeys(page: Page, what: string): Promise<void> {
 }
 
 test('the card «Счёт и логика» by touch: four sets, each rule and result, to «Готово» and the card done', async ({ page }) => {
+  await stubWakeLock(page);
   await openPhone(page);
   await page.locator('[data-part="logic"] [data-action="primary"]').tap();
 
@@ -64,6 +65,9 @@ test('the card «Счёт и логика» by touch: four sets, each rule and r
         await session.locator('[data-action="primary"]').tap();
         break;
       case 'taskset':
+        // The screen is held while the set is on screen (0.5.1): asked when the set comes, let go before the next one.
+        await expect.poll(async () => (await wake(page)).requests, { message: 'the screen is held from the first task of the set' }).toBe(sets.length + 1);
+        expect((await wake(page)).releases).toBe(sets.length);
         sets.push(
           await playSetByTouch(page, {
             onTask: async () => {
@@ -95,6 +99,8 @@ test('the card «Счёт и логика» by touch: four sets, each rule and r
   expect(sets).toHaveLength(4);
   expect(results).toBe(4);
   expect(sets.flat()).toEqual(expect.arrayContaining(['keypad', 'choice']));
+  // Each set held the screen once and let it go when its result came.
+  expect(await wake(page)).toEqual({ requests: 4, releases: 4 });
   await expect(page.locator('[data-part="logic"]')).toHaveAttribute('data-state', 'done');
   await expect(page.locator('[data-part="logic"] .done')).toHaveText(/^Сделано/u);
 });

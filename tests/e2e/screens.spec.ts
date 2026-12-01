@@ -655,7 +655,8 @@ test('screens: «Сегодня» — the first day, the taper, both cards to do
   await expect(logic).toHaveAttribute('data-state', 'todo');
   await expect(logic.locator('li b')).toHaveText(['Устный счёт', 'Счёт на бумаге', 'Слова', 'Проценты и дроби']);
   await expect(logic.locator('li span')).toHaveText(['быстрый счёт в уме', 'умножение и деление в столбик', 'близкие и противоположные по смыслу', 'скидки, доли, пропорции']);
-  await expect(minutes(logic)).toHaveText('около 21 минуты');
+  // A new learner's sets at twice the time (0.5.1): 6 + 12 + 6 + 10 and a minute a set.
+  await expect(minutes(logic)).toHaveText('около 38 минут');
   await expect(card).toHaveAttribute('data-state', 'todo');
   await expect(card).toContainText('Первый замер: с ним будем сравнивать следующие.');
   await expect(card.locator('li')).toHaveCount(0);
@@ -678,7 +679,7 @@ test('screens: «Сегодня» — the first day, the taper, both cards to do
   await goTo(page, 'home');
   await postponeCheck(page);
   await expect(logic.locator('li b')).toHaveText(['Устный счёт', 'Счёт на бумаге', 'Слова']);
-  await expect(minutes(logic)).toHaveText('около 15 минут');
+  await expect(minutes(logic)).toHaveText('около 27 минут');
   await expect(minutes(card)).toHaveText('около 9 минут');
   await expect(page.getByText('Последние дни перед тестом: тренировки короче. Тренируйся утром и высыпайся.')).toBeVisible();
   await shot(page, 'home-taper');
@@ -687,13 +688,13 @@ test('screens: «Сегодня» — the first day, the taper, both cards to do
   await page.getByLabel('Дата теста').fill(await pageDate(page, 0));
   await goTo(page, 'home');
   await expect(logic.locator('li b')).toHaveText(['Устный счёт']);
-  await expect(minutes(logic)).toHaveText('около 4 минут');
+  await expect(minutes(logic)).toHaveText('около 7 минут');
 
   // A usual day of the first weeks (frame 1а): both cards to do, card 1 expanded, card 2 in one line.
   await goTo(page, 'settings');
   await page.getByRole('button', { name: 'Убрать дату' }).click();
   await goTo(page, 'home');
-  await expect(minutes(logic)).toHaveText('около 21 минуты');
+  await expect(minutes(logic)).toHaveText('около 38 минут');
   await expect(minutes(card)).toHaveText('около 15 минут');
   await expect(card.locator('.part p')).toHaveText(/^Разминка · Реакция с выбором · /);
   await expect(card.locator('[data-action]')).toHaveAttribute('data-action', 'secondary');

@@ -195,7 +195,8 @@ describe('loadHomeModel (spec §8.2, §11.5)', () => {
           mode: 'sets',
           state: 'todo',
           title: 'Счёт и логика',
-          minutesText: `около 21${NB}минуты`,
+          // A new learner: the sets' defaults at twice the time (0.5.1), 6 + 12 + 6 + 10 and a minute a set.
+          minutesText: `около 38${NB}минут`,
           expanded: true,
           rows: [
             { name: 'Устный счёт', line: 'быстрый счёт в уме' },
@@ -501,7 +502,7 @@ describe('the card «Счёт и логика» on «Сегодня» (spec §6.
     await storedSet(repo, 'y3', 'y', at(1, '10:14:00'), 'numseries', 7, 10);
     const m = await loadHomeModel(repo, TODAY);
     const plan = planDay(await loadDayInput(repo, TODAY)).logic.plan;
-    expect(m.cards.logic).toMatchObject({ part: 'logic', mode: 'sets', state: 'todo', title: 'Счёт и логика', expanded: true, minutesText: `около 21${NB}минуты`, plan });
+    expect(m.cards.logic).toMatchObject({ part: 'logic', mode: 'sets', state: 'todo', title: 'Счёт и логика', expanded: true, minutesText: `около 38${NB}минут`, plan });
     // The example of §8.2: the two exercises of yesterday wait; the verbal set is the third.
     expect(m.cards.logic.rows).toEqual([
       { name: 'Устный счёт', line: 'быстрый счёт в уме' },
@@ -527,7 +528,8 @@ describe('the card «Счёт и логика» on «Сегодня» (spec §6.
     expect(later.cards.logic.state).toBe('started');
     expect(later.cards.logic.plan.segments.map((s) => `${s.module}:${String(s.items)}`)).toEqual(['written:3', 'words:16', 'percent:10']);
     expect(later.cards.logic.rows).toEqual(first.cards.logic.rows.slice(1));
-    expect(later.cards.logic.minutesText).toBe(`около 14${NB}минут`);
+    // written 3 of 6 at 12 (two sets not yet behind: twice the time, 0.5.1), words 6, percent 10, a minute a set.
+    expect(later.cards.logic.minutesText).toBe(`около 25${NB}минут`);
     expect(later.cards.logic.plan.seed).toBe(deriveSeed(first.cards.logic.plan.seed, 'resume:1'));
     expect(later.next).toBe('logic');
   });
@@ -573,13 +575,13 @@ describe('the card «Счёт и логика» on «Сегодня» (spec §6.
     expect(m).toMatchObject({ next: null, allDoneLine: 'На сегодня всё. До завтра.' });
   });
 
-  it('the taper: three sets; the test day: «Устный счёт» only, about 4 minutes', async () => {
+  it('the taper: three sets; the test day: «Устный счёт» only, about 7 minutes at twice the time (0.5.1)', async () => {
     const repo = await usualDay();
     await repo.saveSettings({ testDate: dayOf(-5) });
     expect((await loadHomeModel(repo, TODAY)).cards.logic.rows.map((r) => r.name)).toEqual(['Устный счёт', 'Счёт на бумаге', 'Слова']);
-    expect((await loadHomeModel(repo, TODAY)).cards.logic.minutesText).toBe(`около 15${NB}минут`);
+    expect((await loadHomeModel(repo, TODAY)).cards.logic.minutesText).toBe(`около 27${NB}минут`);
     await repo.saveSettings({ testDate: TODAY });
-    expect((await loadHomeModel(repo, TODAY)).cards.logic).toMatchObject({ rows: [{ name: 'Устный счёт', line: 'быстрый счёт в уме' }], minutesText: `около 4${NB}минут` });
+    expect((await loadHomeModel(repo, TODAY)).cards.logic).toMatchObject({ rows: [{ name: 'Устный счёт', line: 'быстрый счёт в уме' }], minutesText: `около 7${NB}минут` });
   });
 });
 

@@ -1,6 +1,7 @@
 import { daysBetween, localDayNumber, signedDaysBetween } from './dates';
 import type { ExerciseState } from './deriveLogic';
 import { planDiagnostic } from './diagnostic';
+import { PACE_MIN } from './logicPace';
 import type { PhaseId, PhaseInfo } from './phases';
 import {
   PART_MINUTES,
@@ -17,6 +18,7 @@ import {
 import { deriveSeed, hashString } from './rng';
 import { median } from './stats';
 import {
+  LOGIC_EXERCISE_IDS,
   NUMERIC_EXERCISES,
   SET_SIZE,
   VERBAL_EXERCISES,
@@ -312,8 +314,8 @@ export function planLogic(i: { states: Record<LogicExerciseId, ExerciseState>; t
   return onProfile(logicPlan(i.seed, i.phase, cardSets(i.states, i.today, i.phase, profile)), profile);
 }
 
-/** «Минут (оценка)» of a set (§2.1): the default until the user's own durations say more. */
-export const SET_MINUTES: Readonly<Record<LogicExerciseId, number>> = {
+/** «Минут (оценка)» of a set at the base time (§2.1). */
+const BASE_SET_MINUTES: Readonly<Record<LogicExerciseId, number>> = {
   mental: 3,
   written: 6,
   percent: 5,
@@ -324,6 +326,15 @@ export const SET_MINUTES: Readonly<Record<LogicExerciseId, number>> = {
   inference: 4,
   details: 3,
 };
+/** The time of a task at the start pace against the base: 2^(−PACE_MIN/4) = 2 (0.5.1). */
+const START_TIME_FACTOR = 2 ** (-PACE_MIN / 4);
+/**
+ * «Минут (оценка)» of a set: the default until the user's own durations say more. It counts only before two sets of the
+ * exercise are behind, and those are played from PACE_MIN: the table of §2.1 at twice the time (0.5.1).
+ */
+export const SET_MINUTES: Readonly<Record<LogicExerciseId, number>> = Object.fromEntries(
+  LOGIC_EXERCISE_IDS.map((e) => [e, BASE_SET_MINUTES[e] * START_TIME_FACTOR]),
+) as Record<LogicExerciseId, number>;
 /** From the third set of an exercise on, its estimate is from history (§2.1): two durations are behind. */
 const OWN_ESTIMATE_FROM = 2;
 /** The median of at most this many last durations. */

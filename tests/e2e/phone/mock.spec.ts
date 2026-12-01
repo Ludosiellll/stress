@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { shot } from '../fixtures';
-import { back, backUntil, expect, hide, openPhone, show, tab, test } from './fixtures';
+import { back, backUntil, expect, hide, openPhone, show, stubWakeLock, tab, test, wake } from './fixtures';
 import { playMockByTouch, tapUntil } from './touch';
 
 /**
@@ -11,40 +11,6 @@ import { playMockByTouch, tapUntil } from './touch';
  */
 
 test.describe.configure({ timeout: 240_000 });
-
-declare global {
-  interface Window {
-    /** The stand-in of the Screen Wake Lock: how many times it was asked and let go. */
-    __wake?: { requests: number; releases: number };
-  }
-}
-
-/** navigator.wakeLock replaced before the app loads: the browser's own may refuse a headless page. */
-async function stubWakeLock(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const wake = { requests: 0, releases: 0 };
-    window.__wake = wake;
-    Object.defineProperty(navigator, 'wakeLock', {
-      configurable: true,
-      value: {
-        request: () => {
-          wake.requests++;
-          const sentinel = {
-            released: false,
-            release: () => {
-              if (!sentinel.released) wake.releases++;
-              sentinel.released = true;
-              return Promise.resolve();
-            },
-          };
-          return Promise.resolve(sentinel);
-        },
-      },
-    });
-  });
-}
-
-const wake = (page: Page): Promise<{ requests: number; releases: number }> => page.evaluate(() => window.__wake ?? { requests: -1, releases: -1 });
 
 /** A screenshot in the phone window (390 × 844) and in the small one (360 × 640). */
 async function shots(page: Page, name: string, check?: () => Promise<void>): Promise<void> {
